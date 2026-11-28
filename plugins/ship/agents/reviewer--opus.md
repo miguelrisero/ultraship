@@ -75,6 +75,7 @@ Read no file under `.git`.
 
 For each tool re-anchor or restoration, require the generated record fields that the brief copies from the tool output.
 Confirm that those fields name the frozen head, the row ID, the expected count, an unchanged mutant and zero changed statements.
+Verify any tool retry and its prior refusal proof under [pre-write refusal accounting](../skills/ship/references/owner-decisions.md#tool-re-anchor-pre-write-refusals).
 
 For a CoC-approved native exact-pair edit, require zero counted tool runs and no generated authorization record.
 Require zero row re-anchor tool admissions on the native route.

@@ -323,15 +323,30 @@ The record grants zero authority.
 Apply the [existing refusal rules](#loaded-instructions-and-refusals) to the referenced refusal.
 The record authorizes zero retries and gives zero retry credit.
 
+## Tool re-anchor pre-write refusals
+
+Allow one counted edit run per row. Keep the required post-commit authorization check separate.
+Apply the [pre-write proof](#pre-write-proof) to count a refusal as zero.
+Keep the exit status and refusal in the lane receipt, including `attempt=pre-write-refusal` when the tool emits it.
+The flag marks an anchor uniqueness refusal. Verify the refusal against the named tool version.
+Reference that proof in `prior_tool_refusal` for independent review.
+Keep the row pending until the driver verifies the proof and verifies that the refusal condition clears.
+Apply [the refusal rule](#loaded-instructions-and-refusals).
+Remove the prior admission and issue a fresh one bound to the verified scope before one retry on the same route.
+Keep the row pending after a second refusal. Keep all independent review, admission and publication checks.
+
 ## Native exact-pair tool attempt accounting
 
-Use this rule only to count earlier row re-anchor tool invocations for a lane-owned CoC-approved native exact-pair edit.
+Use this rule to count prior tool invocations for a separately CoC-approved lane-owned native exact-pair edit.
 Keep any prior tool admission with the earlier tool route and its refusal.
 Bind any prior tool admission to the invocation through the historical evidence referenced by `prior_tool_refusal`.
 Verify that the driver removed that admission before the native edit.
 Apply the removal step in the [row re-anchor tool admission record](#row-re-anchor-tool-admission-record).
 Use historical evidence only. Read no live admission store.
 The native route admits and runs no row re-anchor tool.
+Apply the [pre-write proof](#pre-write-proof). Keep all applicable gates and require separate authority for any route change.
+
+### Pre-write proof
 
 Count a prior invocation as zero runs only when all checks below pass.
 
@@ -341,8 +356,8 @@ Count a prior invocation as zero runs only when all checks below pass.
 - Require identical row-file blob IDs immediately before and after that same invocation.
 
 Use content-free evidence from a producer with existing read authority.
-Confirm that the tool refused before any write to the row file. Equal blob IDs alone prove no write order.
-Record the full head SHA frozen for the invocation. Verify its link to the native edit under review.
+Confirm that the tool refused before any file write. Equal row blob IDs alone prove no write order.
+Record the full head SHA frozen for the invocation. Verify its link to the row edit under review.
 Identify the exact tool version by a commit SHA or file digest.
 Count every successful invocation and every invocation that writes, even if a later action restores the file.
 Count the invocation if evidence is missing, ambiguous, or belongs to a different invocation.
@@ -499,6 +514,7 @@ Decision:
 - Run once, alone: `<tool command>`.
 - A hook denial before the tool starts counts as zero runs.
 - After that denial, the writer may retry once in a compliant form; the driver re-dispatches it.
+- For a pre-write refusal, follow the rule for tool re-anchor pre-write refusals in this reference.
 - The decision-defect rule requires a CoC decision defect as the sole stated cause, with zero bytes written and zero commits.
 - After the writer verifies the frozen corrected decision under that rule, the refused attempt counts as zero runs.
 - The writer gets one new attempt under the corrected decision.
