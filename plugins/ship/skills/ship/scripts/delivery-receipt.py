@@ -17,6 +17,10 @@ class Refused(Exception):
     pass
 
 
+class Cancelled(Exception):
+    pass
+
+
 def require(condition, reason):
     if not condition:
         raise Refused(reason)
@@ -59,17 +63,30 @@ def process_start(process):
     return fields[19]
 
 
-def stop_group(process, boot, start):
-    # Keep the direct child waitable so its PID anchors the group through cleanup.
+def stop_child(process, boot, start):
+    # Keep the direct child waitable so its PID anchors any verified group.
+    if process.returncode is not None:
+        return
+    lost_group = False
     for signum in (signal.SIGTERM, signal.SIGKILL):
         try:
-            os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
-            require(BOOT_ID.read_text() == boot and process_start(process) == start,
-                    'receipt cannot verify subprocess ownership')
-        except (OSError, ValueError, IndexError):
-            raise Refused('receipt cannot verify subprocess ownership') from None
+            exited = os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+        except OSError:
+            raise Refused('receipt cannot verify direct-child ownership') from None
+        group = False
+        if start is not None and not lost_group:
+            try:
+                group = BOOT_ID.read_text() == boot and process_start(process) == start
+            except (Refused, OSError, ValueError, IndexError):
+                pass
+            lost_group = not group
+        if not group and exited is not None:
+            break
         try:
-            os.killpg(process.pid, signum)
+            if group:
+                os.killpg(process.pid, signum)
+            else:
+                os.kill(process.pid, signum)
         except ProcessLookupError:
             break
         except OSError:
@@ -80,39 +97,70 @@ def stop_group(process, boot, start):
         process.wait(timeout=1)
     except subprocess.TimeoutExpired:
         raise Refused('receipt could not reap subprocess') from None
+    if lost_group:
+        raise Refused('receipt could only verify and clean up the direct child')
 
 
 def read_command(argv, reason, timeout):
+    cancelled = False
+
+    def cancel(_signum, _frame):
+        nonlocal cancelled
+        cancelled = True
+
     try:
         boot = BOOT_ID.read_text()
     except OSError:
         raise Refused('receipt requires Linux process information') from None
-    try:
-        process = subprocess.Popen(argv, env={**os.environ, 'GH_HOST': 'github.com', 'GH_PROMPT_DISABLED': '1'},
-                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                   start_new_session=True)
-    except OSError:
-        raise Refused(reason) from None
+    # Defer SIGTERM until Popen returns and the child has an ownership record.
+    previous = signal.signal(signal.SIGTERM, cancel)
     try:
         try:
-            start = process_start(process)
-        except (OSError, ValueError, IndexError):
-            raise Refused('receipt cannot verify subprocess ownership') from None
+            process = subprocess.Popen(argv, env={**os.environ, 'GH_HOST': 'github.com', 'GH_PROMPT_DISABLED': '1'},
+                                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                       start_new_session=True)
+        except OSError:
+            if cancelled:
+                raise Cancelled from None
+            raise Refused(reason) from None
+        start = None
         try:
-            output, errors = process.communicate(timeout=timeout)
+            try:
+                start = process_start(process)
+            except (OSError, ValueError, IndexError):
+                raise Refused('receipt cannot verify subprocess ownership') from None
+            # Poll cancellation without interrupting subprocess while it reaps the child.
+            deadline = time.monotonic() + timeout
+            while not cancelled:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise subprocess.TimeoutExpired(argv, timeout)
+                try:
+                    output, errors = process.communicate(timeout=min(remaining, 0.25))
+                except subprocess.TimeoutExpired:
+                    continue
+                break
+            if cancelled:
+                raise Cancelled
         except BaseException as error:
-            stop_group(process, boot, start)
+            stop_child(process, boot, start)
+            if cancelled:
+                raise Cancelled from None
             if isinstance(error, subprocess.TimeoutExpired):
                 raise Refused('receipt observation timed out') from None
             raise
-        require(process.returncode == 0 and not errors, reason)
+        finally:
+            process.stdout.close()
+            process.stderr.close()
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+    if cancelled:
+        raise Cancelled
+    require(process.returncode == 0 and not errors, reason)
+    try:
         return output.decode('utf-8')
     except UnicodeError:
         raise Refused(reason) from None
-    finally:
-        process.stdout.close()
-        process.stderr.close()
-        process.poll()
 
 
 def named_attempts(args, policy_path, count):
@@ -193,6 +241,9 @@ def main():
     parser.add_argument('--verified-review-sha256', required=True)
     try:
         output = receipt(parser.parse_args())
+    except Cancelled:
+        print('delivery-receipt: cancelled', file=sys.stderr)
+        return 128 + signal.SIGTERM
     except Refused as error:
         print(f'delivery-receipt: {error}', file=sys.stderr)
         return 1

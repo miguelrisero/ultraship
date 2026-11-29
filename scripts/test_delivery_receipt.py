@@ -4,7 +4,7 @@ The watcher tests own GitHub validation; they cannot catch a receipt emitted aft
 refusal or a misbound review, policy, or attempt. Reuse their GitHub responses
 and subprocess stub without adding a production test seam. Each call is synchronous.
 """
-from contextlib import chdir, redirect_stderr, redirect_stdout
+from contextlib import chdir, contextmanager, redirect_stderr, redirect_stdout
 import copy
 from datetime import datetime
 import hashlib
@@ -31,10 +31,6 @@ RECEIPT_GH_STUB = GH_STUB.replace(
     values = fixture.get('after_canonical_lookup', {{}}).get(key, values)
 if key == fixture.get('stall_endpoint'):
     import signal
-    def stopped(_signum, _frame):
-        (root / 'stub-stopped').touch()
-        sys.exit(1)
-    signal.signal(signal.SIGTERM, stopped)
     print('synthetic API output must stay private', flush=True)
     signal.alarm(75)
     while True:
@@ -100,10 +96,58 @@ class DeliveryReceiptTests(unittest.TestCase):
                 signal.setitimer(signal.ITIMER_REAL, 0)
                 signal.signal(signal.SIGALRM, previous)
             result = subprocess.CompletedProcess(args, exit_result.exception.code, output.getvalue(), errors.getvalue())
-            if self.data.get('stall_endpoint'):
-                self.assertTrue((directory / 'stub-stopped').exists(), 'receipt did not stop its GitHub child')
             counts = directory / 'counts.json'
             return result, json.loads(counts.read_text()) if counts.exists() else {}
+
+    @contextmanager
+    def watch_children(self, *, cancel=False, fail_stat=False):
+        children = []
+        launch = subprocess.Popen
+        read_text = Path.read_text
+        boot_path = Path('/proc/sys/kernel/random/boot_id')
+        boot = boot_path.read_text()
+
+        def started(*args, **kwargs):
+            child = launch(*args, **kwargs)
+            children.append(child)
+            if cancel and len(children) == 1:
+                signal.raise_signal(signal.SIGTERM)
+            return child
+
+        def read(path, *args, **kwargs):
+            if fail_stat and children and path == Path(f'/proc/{children[0].pid}/stat'):
+                raise PermissionError('synthetic process stat denial')
+            return read_text(path, *args, **kwargs)
+
+        previous = signal.signal(signal.SIGTERM, lambda *_: None)
+        handler = signal.getsignal(signal.SIGTERM)
+        try:
+            with (patch.object(subprocess, 'Popen', side_effect=started), patch.object(Path, 'read_text', read),
+                  patch.object(os, 'killpg', wraps=os.killpg) as group_signal):
+                yield children, group_signal
+            self.assertIs(signal.getsignal(signal.SIGTERM), handler)
+        finally:
+            signal.signal(signal.SIGTERM, previous)
+            for child in children:
+                if child.poll() is None:
+                    # The test owns this direct child even if the receipt fails to reap it.
+                    for signum, grace in ((signal.SIGTERM, 5), (signal.SIGKILL, 1)):
+                        self.assertEqual(boot_path.read_text(), boot)
+                        exited = os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+                        if exited is None:
+                            child.send_signal(signum)
+                        try:
+                            child.wait(timeout=grace)
+                        except subprocess.TimeoutExpired:
+                            if signum == signal.SIGKILL:
+                                raise
+                        else:
+                            break
+
+    def assert_reaped(self, child):
+        self.assertIn(child.returncode, (-signal.SIGTERM, -signal.SIGKILL))
+        with self.assertRaises(ChildProcessError):
+            os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
 
     def refuse(self, reason, **kwargs):
         result, counts = self.run_receipt(**kwargs)
@@ -243,11 +287,33 @@ class DeliveryReceiptTests(unittest.TestCase):
 
     def test_timeout_refuses_without_printing_child_output(self):
         self.data['stall_endpoint'] = PR_ENDPOINT
-        result, _ = self.run_receipt()
-        self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(result.stdout, '')
-        self.assertIn('timed out', result.stderr)
-        self.assertNotIn('synthetic API output must stay private', result.stderr)
+        with self.watch_children() as (children, _):
+            result, _ = self.run_receipt()
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(result.stdout, '')
+            self.assertIn('timed out', result.stderr)
+            self.assertNotIn('synthetic API output must stay private', result.stderr)
+            self.assertEqual(len(children), 1)
+            self.assert_reaped(children[0])
+
+    def test_term_during_launch_reaps_the_child_and_yields_no_receipt(self):
+        self.data['stall_endpoint'] = PR_ENDPOINT
+        with self.watch_children(cancel=True) as (children, group_signal):
+            result, _ = self.run_receipt()
+            self.assertEqual(result.returncode, 143)
+            self.assertEqual(result.stdout, '')
+            self.assertIn('cancelled', result.stderr)
+            self.assertEqual(len(children), 1)
+            self.assert_reaped(children[0])
+            group_signal.assert_any_call(children[0].pid, signal.SIGTERM)
+
+    def test_unreadable_group_identity_reaps_only_the_direct_child(self):
+        self.data['stall_endpoint'] = PR_ENDPOINT
+        with self.watch_children(fail_stat=True) as (children, group_signal):
+            self.refuse('cannot verify subprocess ownership')
+            self.assertEqual(len(children), 1)
+            self.assert_reaped(children[0])
+            group_signal.assert_not_called()
 
     def test_missing_review_yields_no_receipt(self):
         self.review = None
