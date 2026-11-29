@@ -494,6 +494,21 @@ class ApprovedTestAdaptationsTests(unittest.TestCase):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, rule)
 
+    def test_pre_write_proof_accepts_two_forms_of_after_evidence(self):
+        reference = (SHIP / 'skills/ship/references/owner-decisions.md').read_text()
+        rule = section(reference, '### Pre-write proof')
+        blob = rule.split('- Require identical row-file blob IDs immediately before and after that same invocation.', 1)[1]
+        blob = blob.split('\n- ', 1)[0].split('\n\n', 1)[0]
+        for requirement in (
+            'Accept either record as the after blob for that invocation:',
+            "the same tool version's passing working-file head check at the start of the next invocation on the same row file, worktree and frozen head;",
+            'a later recorded clean worktree status at the same frozen head, with the row-file blob ID unchanged.',
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertIn(requirement, blob)
+        self.assertIn('Confirm that the tool refused before any file write. Equal row blob IDs alone prove no write order.', rule)
+        self.assertIn('Count every successful invocation and every invocation that writes, even if a later action restores the file.', rule)
+
     def test_native_exact_pair_attempt_accounting_counts_writes_and_uncertain_refusals(self):
         reference = (SHIP / 'skills/ship/references/owner-decisions.md').read_text()
         rule = section(reference, '### Pre-write proof')

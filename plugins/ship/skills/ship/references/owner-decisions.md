@@ -354,6 +354,9 @@ Count a prior invocation as zero runs only when all checks below pass.
 - Verify the exact refusal against the named tool version's pre-write checks.
 - Require a nonzero exit and zero generated authorization records from that invocation.
 - Require identical row-file blob IDs immediately before and after that same invocation.
+  Accept either record as the after blob for that invocation:
+  - the same tool version's passing working-file head check at the start of the next invocation on the same row file, worktree and frozen head;
+  - a later recorded clean worktree status at the same frozen head, with the row-file blob ID unchanged.
 
 Use content-free evidence from a producer with existing read authority.
 Confirm that the tool refused before any file write. Equal row blob IDs alone prove no write order.
