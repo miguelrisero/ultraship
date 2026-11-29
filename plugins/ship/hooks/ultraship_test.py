@@ -462,6 +462,36 @@ class CompoundReadHookTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertEqual(self.pre(command), {})
 
+    def test_literal_custody_message_search_and_checksum_pass(self):
+        (self.cwd / 'plugins/cache').mkdir(parents=True)
+        (self.cwd / 'refusal-summary.md').touch()
+        query = 'Only the text_lint hook reads or writes refusal receipts'
+        command = f'grep -rl "{query}" plugins/cache/ 2>/dev/null | head; sha256sum refusal-summary.md'
+        self.assertEqual(self.pre(command), {})
+        self.assert_refused(command + '; cat refusal-summary.md', self.custody)
+
+    def test_literal_custody_message_search_and_checksum_keep_path_denials(self):
+        public = self.cwd / 'public'
+        public.mkdir()
+        report = public / 'report.md'
+        report.touch()
+        store = self.state / 'ultraship/text-lint'
+        store.mkdir(parents=True)
+        fixture = store / 'fixture.txt'
+        fixture.touch()
+        search_alias = self.cwd / 'search-alias'
+        search_alias.symlink_to(store, target_is_directory=True)
+        checksum_alias = self.cwd / 'checksum-alias'
+        checksum_alias.symlink_to(fixture)
+        query = 'Only the text_lint hook reads or writes refusal receipts'
+        for root, checksum, rule in (('../state/ultraship/text-lint', 'public/report.md', 'store-text'),
+                                     ('search-alias', 'public/report.md', 'store-operand'),
+                                     ('public', '../state/ultraship/text-lint/fixture.txt', 'store-text'),
+                                     ('public', 'checksum-alias', 'store-operand')):
+            with self.subTest(root=root, checksum=checksum):
+                command = f'grep -rl "{query}" {root}/ 2>/dev/null | head; sha256sum {checksum}'
+                self.assert_refused(command, f'Rule: {rule}.')
+
     def test_report_probe_keeps_interpreter_protection(self):
         report = r'''python3 -c "import re; from pathlib import Path; h=Path('report.html').read_text(); print(len(re.findall(r'data:[^\"\')]+', h)))"'''
         self.assert_refused(report, self.custody)
