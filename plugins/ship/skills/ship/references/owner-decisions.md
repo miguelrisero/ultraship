@@ -561,6 +561,8 @@ For a policy change, supply its applicable dedicated authority; a register label
 
 ## Loaded instructions and refusals
 
+Use [Decision recovery](decision-recovery.md) for the Bash custody diagnostic and the offline CoC draft preflight.
+
 An explicit owner refusal blocks all routes for that edit until applicable owner authority resolves it. Apply your own loaded definition; a checkout, cache entry, or version supplies zero additional authority. Prospective source changes and their delivery supply zero runtime-adoption, affected-retry, or action authority. Preserve existing loaded-session restrictions and affected-session holds. Keep each helper within its assigned lane and authority. When diagnosing a contract mismatch, report the loaded identity evidence available and identify unknown fields without inference. Repairing missing verification evidence resolves only that evidence gap; it cannot override a binding prohibition or tool denial.
 Retry rule: after a hook or permission refusal, an agent may retry in another form when the refusal reason is fixed or the new form meets the rule the refusal names. A script file, another interpreter, a module flag or a wrapper command is another form; it must meet that rule too. An agent may always ask its superior for permission to run the refused command.
 A refusal never ends the work. Keep the refused step pending and continue independent work. Preserve every action gate. A compliant retry never bypasses a hook, uses a different credential, or edits a guard.

@@ -1,0 +1,129 @@
+# Decision recovery
+
+## Bash custody denial
+
+Keep the denied command unexecuted. Keep receipt state private.
+Never read, write or reset the receipt store. Use only the diagnostic the hook returned.
+
+1. Record the exact diagnostic and the blocked scope in the private lane record.
+2. Include the loaded hook identity only if verified.
+3. Mark the identity unknown when evidence is missing.
+4. Send the record to the driver.
+
+The driver routes the record to the hook maintainer. Continue independent work.
+Keep the denial in force until its cause is fixed or the named rule permits the new form.
+Follow the [loaded refusal rules](owner-decisions.md#loaded-instructions-and-refusals) and preserve every gate.
+
+## CoC draft preflight
+
+1. Apply the [loaded refusal rules](owner-decisions.md#loaded-instructions-and-refusals) to select the applicable route.
+2. Copy the nine parts below into the operative Markdown draft.
+3. Replace the synthetic values with the exact decision text and bindings.
+4. Create a separate JSON reference from independently verified evidence.
+5. Run the checker on these two ordinary UTF-8 files before the CoC freezes the decision.
+
+```sh
+python3 -I <ship-root>/skills/ship/scripts/check-coc-decision.py <draft.md> <expected.json>
+```
+
+The checker reads up to 64 KiB per file. It rejects a symlink at either named file.
+It treats cited paths as text and never opens them. Errors name only a field or section and a generic problem.
+A pass grants zero access or retry authority. Keep the refusal pending on any mismatch.
+
+Verify every grant term through its applicable route. Verify the cited decisions, their digests and the proposal separately.
+Keep the CoC freeze and all applicable writer verification steps. A custody denial stays in force independently of this check.
+
+## Operative draft template
+
+Keep the title labels, the eight section headings, the blank lines and the `json` fences in this order.
+Use LF for the Markdown structure. Use one JSON value per section and keep object keys unique.
+Use a JSON string to quote the verbatim refusal and a JSON array of strings for the conditions.
+Keep each condition in its recorded order. Encode line breaks as `\n` or `\r\n` and tabs as `\t`.
+Keep all original spaces and backticks inside the quoted strings. Use JSON escaping for quotes and backslashes.
+
+Use an absolute path and a lowercase SHA-256 for each citation. List each past decision path once.
+Use the full GitHub PR URL and its exact `owner/repository`. Use full lowercase Git commit IDs.
+Use the lane's exact branch name and the applying writer's exact role, such as `writer--sol`.
+Match the ruling's scope and integer ordinal to the title. Use the exact applicable grant in the ruling.
+Name one corrected field in the ruling and supply its new value in `Corrected field`.
+Repeat the exact value for a corrected binding. Use a JSON string for a field specific to the underlying decision.
+Verify the single-field scope and the grant separately. The checker compares only the six reference fields with external evidence.
+
+````markdown
+# CoC decision: PR #7 | Scope: fixture row | Correction: 2 | UTC: 2026-11-29T12:34:56Z
+
+## Ruling
+
+```json
+{"scope": "fixture row", "grant": "CoC decisions (standing grant)", "ordinal": 2, "field": "pr_url"}
+```
+
+## Writer refusal
+
+```json
+"  The `pr_url` field is missing.\nKeep this attempt pending."
+```
+
+## Past decisions
+
+```json
+[
+  {"path": "/synthetic/absent/prior.md", "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"}
+]
+```
+
+## Corrected field
+
+```json
+{"field": "pr_url", "value": "https://github.com/bettergroupinc/fixture/pull/7"}
+```
+
+## Bindings
+
+```json
+{
+  "repository": "bettergroupinc/fixture",
+  "pr_url": "https://github.com/bettergroupinc/fixture/pull/7",
+  "branch": "fix/fixture",
+  "writer": "writer--sol",
+  "source_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+}
+```
+
+## Frozen proposal
+
+```json
+{
+  "path": "/synthetic/absent/proposal.md",
+  "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+  "head": "dddddddddddddddddddddddddddddddddddddddd"
+}
+```
+
+## Unchanged conditions
+
+```json
+["Keep the `test` field.  \n\tKeep its selector.", "Keep publication blocked."]
+```
+
+## Next action
+
+```json
+"Verify the complete grant."
+```
+````
+
+## Separate reference
+
+Include exactly these six keys. Copy the exact values from the verified evidence for each key.
+
+```json
+{
+  "pr_url": "https://github.com/bettergroupinc/fixture/pull/7",
+  "branch": "fix/fixture",
+  "writer": "writer--sol",
+  "source_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "refusal": "  The `pr_url` field is missing.\nKeep this attempt pending.",
+  "conditions": ["Keep the `test` field.  \n\tKeep its selector.", "Keep publication blocked."]
+}
+```

@@ -1,0 +1,190 @@
+"""Exercise the offline CoC draft contract with synthetic files."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+SHIP = Path(__file__).resolve().parents[1] / 'plugins/ship/skills/ship'
+SCRIPT = SHIP / 'scripts/check-coc-decision.py'
+GUIDE = SHIP / 'references/decision-recovery.md'
+TITLE = '# CoC decision: PR #7 | Scope: fixture row | Correction: 2 | UTC: 2026-11-29T12:34:56Z'
+SECTION = '\n\n## '
+
+
+class DecisionTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.draft = Path(directory.name) / 'draft.md'
+        self.reference = Path(directory.name) / 'expected.json'
+        self.expected = {
+            'pr_url': 'https://github.com/bettergroupinc/fixture/pull/7',
+            'branch': 'fix/fixture', 'writer': 'writer--sol', 'source_commit': 'a' * 40,
+            'refusal': '  The `pr_url` field is missing.\r\n\n## Bindings\n```\n\t',
+            'conditions': ['Keep the `test` field.  \n\tKeep its selector.', 'Keep publication blocked.'],
+        }
+        self.sections = {
+            'Ruling': {'scope': 'fixture row', 'grant': 'CoC decisions (standing grant)',
+                       'ordinal': 2, 'field': 'pr_url'},
+            'Writer refusal': self.expected['refusal'],
+            'Past decisions': [{'path': '/synthetic/absent/prior.md', 'sha256': 'b' * 64}],
+            'Corrected field': {'field': 'pr_url', 'value': self.expected['pr_url']},
+            'Bindings': {'repository': 'bettergroupinc/fixture', **{
+                key: self.expected[key] for key in ('pr_url', 'branch', 'writer', 'source_commit')
+            }},
+            'Frozen proposal': {'path': '/synthetic/absent/proposal.md', 'sha256': 'c' * 64, 'head': 'd' * 40},
+            'Unchanged conditions': self.expected['conditions'][:],
+            'Next action': 'Verify the complete grant.',
+        }
+
+    def document(self):
+        return TITLE + ''.join(
+            f'{SECTION}{name}\n\n```json\n{json.dumps(value)}\n```' for name, value in self.sections.items()
+        ) + '\n'
+
+    def run_checker(self, *, draft=None, reference=None):
+        if draft is not None:
+            self.draft.write_text(draft, encoding='utf-8')
+        if reference is not None:
+            self.reference.write_text(reference, encoding='utf-8')
+        return subprocess.run([sys.executable, '-I', str(SCRIPT), str(self.draft), str(self.reference)],
+                              capture_output=True, text=True, timeout=5)
+
+    def assert_refused(self, field, *, draft=None, reference=None):
+        result = self.run_checker(draft=self.document() if draft is None else draft,
+                                  reference=json.dumps(self.expected) if reference is None else reference)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout, '')
+        self.assertTrue(result.stderr.startswith(f'{field}: '), result.stderr)
+        self.assertEqual(len(result.stderr.splitlines()), 1)
+        for value in ('fixture', 'synthetic', str(self.draft), str(self.reference)):
+            self.assertNotIn(value, result.stderr)
+
+    def test_matching_document_preserves_text_and_accepts_inert_paths(self):
+        result = self.run_checker(draft=self.document(), reference=json.dumps(self.expected))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, '')
+        self.assertEqual(result.stdout, 'preflight passed; zero access or retry authority\n')
+
+    def test_required_url_cannot_be_omitted(self):
+        del self.sections['Bindings']['pr_url']
+        self.assert_refused('pr_url')
+
+    def test_binding_values_must_match_the_separate_reference(self):
+        for key, value in {'branch': 'fix/elsewhere', 'writer': 'writer--sonnet',
+                           'source_commit': 'e' * 40}.items():
+            with self.subTest(key=key):
+                self.sections['Bindings'][key] = value
+                self.assert_refused(key)
+                self.sections['Bindings'][key] = self.expected[key]
+        self.expected['pr_url'] = 'https://github.com/bettergroupinc/fixture/pull/8'
+        self.assert_refused('pr_url')
+
+    def test_condition_text_and_order_must_match(self):
+        for conditions in (['Keep the `test` field.\n\tKeep its selector.', self.expected['conditions'][1]],
+                           self.expected['conditions'][::-1]):
+            with self.subTest(conditions=conditions):
+                self.sections['Unchanged conditions'] = conditions
+                self.assert_refused('conditions')
+
+    def test_refusal_must_keep_backticks_and_newlines(self):
+        for refusal in (self.expected['refusal'].replace('`', '', 1),
+                        self.expected['refusal'].replace('\r\n', '\n')):
+            with self.subTest(refusal=refusal):
+                self.sections['Writer refusal'] = refusal
+                self.assert_refused('refusal')
+
+    def test_duplicate_keys_are_ambiguous(self):
+        self.assert_refused('Bindings', draft=self.document().replace('"pr_url":', '"pr_url": "x", "pr_url":', 1))
+        extra = json.dumps(self.expected).replace('"branch":', '"branch": "x", "branch":', 1)
+        self.assert_refused('reference', reference=extra)
+
+    def test_extra_missing_or_misplaced_sections_fail(self):
+        original = self.document()
+        end = original.index(SECTION + 'Next action')
+        for case, draft in {'duplicate': original + original[end:], 'missing': original[:end],
+                            'misplaced': original.replace(SECTION + 'Bindings', SECTION + 'Frozen proposal', 1)}.items():
+            with self.subTest(case=case):
+                self.assert_refused('draft', draft=draft)
+
+    def test_title_repository_and_value_must_agree_with_full_url(self):
+        self.assert_refused('title', draft=self.document().replace('PR #7', 'PR #17'))
+        self.sections['Bindings']['repository'] = 'bettergroupinc/elsewhere'
+        self.assert_refused('repository')
+        self.sections['Bindings']['repository'] = 'bettergroupinc/fixture'
+        self.sections['Corrected field']['value'] = 'https://github.com/bettergroupinc/elsewhere/pull/7'
+        self.assert_refused('value')
+
+    def test_ruling_names_the_only_corrected_field_and_matches_the_title(self):
+        self.sections['Corrected field']['field'] = 'branch'
+        self.assert_refused('field')
+        self.sections['Corrected field']['field'] = 'pr_url'
+        self.assert_refused('title', draft=self.document().replace('Correction: 2', 'Correction: 3'))
+        self.assert_refused('title', draft=self.document().replace('Scope: fixture row', 'Scope: else'))
+
+    def test_reference_has_exactly_six_fields(self):
+        self.expected['repository'] = 'bettergroupinc/fixture'
+        self.assert_refused('reference')
+        del self.expected['repository']
+        del self.expected['refusal']
+        self.assert_refused('refusal')
+
+    def test_unknown_binding_and_text_outside_fences_fail(self):
+        self.sections['Bindings']['url'] = 'https://github.com/bettergroupinc/another/pull/7'
+        self.assert_refused('Bindings')
+        del self.sections['Bindings']['url']
+        self.assert_refused('Next action', draft=self.document() + 'Another instruction.\n')
+
+    def test_noncanonical_url_and_invalid_text_fail(self):
+        self.sections['Bindings']['pr_url'] += '?tab=files'
+        self.assert_refused('pr_url')
+        self.sections['Bindings']['pr_url'] = self.expected['pr_url']
+        self.sections['Writer refusal'] = '\ud800'
+        self.assert_refused('refusal')
+        self.sections['Writer refusal'] = self.expected['refusal']
+        self.assert_refused('reference', reference='[' * 2048 + ']' * 2048)
+
+    def test_reads_are_bounded_and_reject_nonregular_inputs(self):
+        self.assert_refused('draft', draft=' ' * (64 * 1024 + 1))
+        self.assert_refused('reference', reference=' ' * (64 * 1024 + 1))
+        self.draft.unlink()
+        self.draft.symlink_to(self.reference)
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stderr, 'draft: cannot read file\n')
+        self.draft.unlink()
+        os.mkfifo(self.draft)
+        result = self.run_checker()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stderr, 'draft: regular file required\n')
+
+    def test_required_metadata_has_one_unambiguous_form(self):
+        self.assert_refused('title', draft=self.document().replace('11-29T', '11-31T'))
+        self.sections['Ruling']['grant'] = ''
+        self.assert_refused('grant')
+        self.sections['Ruling']['grant'] = 'CoC decisions (standing grant)'
+        del self.sections['Frozen proposal']['head']
+        self.assert_refused('head')
+        self.sections['Frozen proposal']['head'] = 'd' * 40
+        self.sections['Past decisions'] *= 2
+        self.assert_refused('Past decisions')
+
+    def test_documented_template_runs_and_custody_route_preserves_denial(self):
+        self.assertTrue(GUIDE.is_file(), 'the recovery reference is missing')
+        guide = GUIDE.read_text(encoding='utf-8')
+        draft = guide.split('````markdown\n', 1)[1].split('\n````', 1)[0]
+        reference = guide.split('\n````\n', 1)[1].split('\n```json\n', 1)[1].split('\n```', 1)[0]
+        result = self.run_checker(draft=draft, reference=reference)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for rule in ('Keep the denied command unexecuted.', 'Send the record to the driver.',
+                     'The driver routes the record to the hook maintainer.',
+                     'Keep receipt state private.'):
+            self.assertIn(rule, guide)
+
+
+if __name__ == '__main__':
+    unittest.main()
