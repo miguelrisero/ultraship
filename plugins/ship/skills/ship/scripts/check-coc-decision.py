@@ -120,7 +120,7 @@ def draft_fields(content):
             and ruling['scope'] == scope, 'title', 'differs from ruling')
     text(ruling['grant'], 'grant')
     field = ruling['field']
-    match(field, r'[a-z][a-z0-9_.]*', 'field')
+    require(isinstance(field, str), 'field', 'invalid correction label')
     correction = record(parts['Corrected field'], 'Corrected field', ('field', 'value'))
     require(correction['field'] == field, 'field', 'differs from ruling')
 
@@ -139,13 +139,22 @@ def draft_fields(content):
     repository, pull = validate_fields(fields)
     require(number == pull, 'title', 'PR number differs from PR URL')
     require(bindings['repository'] == repository, 'repository', 'differs from PR URL')
-    repeated = {**fields, 'repository': repository, 'scope': scope, 'grant': ruling['grant'],
-                'ordinal': ruling['ordinal'], 'head': proposal['head']}
+    canonical = {
+        **fields, 'repository': repository, 'scope': scope, 'grant': ruling['grant'],
+        'ordinal': ruling['ordinal'], 'utc': utc, 'past_decisions': past,
+        'proposal_path': proposal['path'], 'proposal_sha256': proposal['sha256'],
+        'head': proposal['head'], 'next_action': parts['Next action'],
+    }
     value = correction['value']
-    if field in repeated:
-        require(type(value) is type(repeated[field]) and value == repeated[field],
+    if field in canonical:
+        require(type(value) is type(canonical[field]) and value == canonical[field],
                 'value', 'differs from the named field')
     else:
+        reserved = canonical.keys() | {'pr', 'pr_number', 'pull_request_url', 'path', 'sha256',
+                                       'field', 'value', 'proposal_head'}
+        require(re.fullmatch(r'decision\.[a-z][a-z0-9]*(?:_[a-z0-9]+)*', field)
+                and field.removeprefix('decision.') not in reserved,
+                'field', 'invalid correction label')
         text(value, 'value')
     return fields
 

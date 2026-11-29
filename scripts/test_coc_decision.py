@@ -126,6 +126,34 @@ class DecisionTests(unittest.TestCase):
         self.assert_refused('title', draft=self.document().replace('Correction: 2', 'Correction: 3'))
         self.assert_refused('title', draft=self.document().replace('Scope: fixture row', 'Scope: else'))
 
+    def test_ambiguous_correction_labels_fail_without_echoing_input(self):
+        for field in ('bindings.pr_url', 'pull_request_url', 'row_extent', 'decision.pr_url',
+                      'decision.path', 'decision..row_extent'):
+            with self.subTest(field=field):
+                self.sections['Ruling']['field'] = field
+                self.sections['Corrected field'] = {'field': field, 'value': 'synthetic value'}
+                result = self.run_checker(draft=self.document(), reference=json.dumps(self.expected))
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertEqual(result.stderr, 'field: invalid correction label\n')
+
+    def test_canonical_proposal_digest_correction_matches_its_section(self):
+        field = 'proposal_sha256'
+        self.sections['Ruling']['field'] = field
+        self.sections['Corrected field'] = {'field': field, 'value': 'e' * 64}
+        self.assert_refused('value')
+        self.sections['Corrected field']['value'] = self.sections['Frozen proposal']['sha256']
+        result = self.run_checker(draft=self.document(), reference=json.dumps(self.expected))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_namespaced_decision_field_passes(self):
+        field = 'decision.row_extent'
+        self.sections['Ruling']['field'] = field
+        self.sections['Corrected field'] = {'field': field, 'value': 'lines 7–12'}
+        result = self.run_checker(draft=self.document(), reference=json.dumps(self.expected))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, '')
+
     def test_reference_has_exactly_six_fields(self):
         self.expected['repository'] = 'bettergroupinc/fixture'
         self.assert_refused('reference')

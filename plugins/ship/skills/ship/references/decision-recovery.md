@@ -16,11 +16,19 @@ Follow the [loaded refusal rules](owner-decisions.md#loaded-instructions-and-ref
 
 ## CoC draft preflight
 
+The CoC owns this pre-freeze check. A writer's pass supplies zero evidence for this requirement.
+
+The CoC performs these steps:
+
 1. Apply the [loaded refusal rules](owner-decisions.md#loaded-instructions-and-refusals) to select the applicable route.
 2. Copy the nine parts below into the operative Markdown draft.
 3. Replace the synthetic values with the exact decision text and bindings.
-4. Create a separate JSON reference from independently verified evidence.
-5. Run the checker on these two ordinary UTF-8 files before the CoC freezes the decision.
+4. Obtain all six reference values independently of the draft.
+5. Put those values in a separate JSON reference.
+6. Run the checker on the exact draft to freeze and the separate reference.
+7. Freeze only the exact bytes that passed the check.
+
+Require a new CoC check if any draft byte changes before freeze. Use ordinary UTF-8 files for both inputs.
 
 ```sh
 python3 -I <ship-root>/skills/ship/scripts/check-coc-decision.py <draft.md> <expected.json>
@@ -45,8 +53,21 @@ Use an absolute path and a lowercase SHA-256 for each citation. List each past d
 Use the full GitHub PR URL and its exact `owner/repository`. Use full lowercase Git commit IDs.
 Use the lane's exact branch name and the applying writer's exact role, such as `writer--sol`.
 Match the ruling's scope and integer ordinal to the title. Use the exact applicable grant in the ruling.
-Name one corrected field in the ruling and supply its new value in `Corrected field`.
-Repeat the exact value for a corrected binding. Use a JSON string for a field specific to the underlying decision.
+Use the same correction label in `Ruling` and `Corrected field`.
+
+| Template part | Canonical correction labels |
+| --- | --- |
+| Title and ruling | `scope`, `ordinal`, `utc`, `grant` |
+| Writer refusal | `refusal` |
+| Past decisions | `past_decisions` |
+| Bindings | `repository`, `pr_url`, `branch`, `writer`, `source_commit` |
+| Frozen proposal | `proposal_path`, `proposal_sha256`, `head` |
+| Unchanged conditions | `conditions` |
+| Next action | `next_action` |
+
+Repeat the exact template value for its canonical label. Use `pr_url` for the PR identity, including the title's PR number.
+Use `decision.<lowercase_snake_case>` only for a field unique to the underlying decision, such as `decision.row_extent`.
+Use a JSON string for that field's new value. Keep template labels and aliases out of the `decision.` namespace.
 Verify the single-field scope and the grant separately. The checker compares only the six reference fields with external evidence.
 
 ````markdown
