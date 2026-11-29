@@ -173,6 +173,51 @@ The reader opens a regular file owned by the caller with one link and a maximum 
 
 The browser image-width probe requires managed executables at `/usr/bin/timeout` and `/usr/local/bin/agent-browser`. The caller must use the complete probe argument list. Keep the probe pending when the managed browser is unavailable.
 
+## Record a final-head delivery receipt
+
+The receipt is advisory. Existing CI, review, permission, and merge rules apply independently.
+Use a trusted Ship installation, Python interpreter, and `gh` client.
+Run the receipt from the checkout for the pull request.
+
+```bash
+python3 -I <trusted ship plugin root>/skills/ship/scripts/delivery-receipt.py \
+  --pr https://github.com/example/repo/pull/7 --head <full-head-sha> \
+  --named-checks <absolute-policy-path> --approved-policy-sha256 <approved-policy-digest> \
+  --review <absolute-review-path> --verified-review-sha256 <verified-review-digest>
+```
+
+Use the [approved named-check policy](skills/ship/SKILL.md#explicit-checks-on-an-unprotected-branch) for the exact pull request and head.
+Get the approved policy digest through its existing approval route.
+Keep `WATCH_CHECKS_IGNORE` unset or empty.
+The receipt takes one observation and requires a successful result from the named checker.
+The ordinary check route remains available. Its output cannot certify workflow identity or rerun freshness.
+
+Have a verifier check the verdict in a separately authenticated review record for the exact pull request and head.
+The verifier confirms the repository ID and that the reviewer is authorized, independent of the author and writer, and reviewed the stated head.
+Use the verifier's copy of the record and get its SHA256 digest through a separate trusted channel.
+Keep the files outside author-controlled source. A matching digest binds bytes only.
+An author's packet or ledger entry alone has zero review authority.
+
+Use these fields for the review record:
+
+```json
+{
+  "schema_version": 1,
+  "repository_id": 17,
+  "pr_url": "https://github.com/example/repo/pull/7",
+  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "reviewer": "sol-reviewer-2",
+  "verdict": "pass",
+  "evidence_ref": "review:sol:record-42"
+}
+```
+
+Use a stable reviewer ID and a stable record reference. Use up to 200 ASCII letters, digits, or `._:/#-` in each field.
+Start each field with a letter or digit. Use the exact fields shown, with a passing verdict.
+Success prints one JSON receipt with the observation time, policy, workflow identity and run attempt for each check, and review reference.
+A refusal exits nonzero and prints zero receipts. The receipt describes one point in time.
+Recheck evidence after a head change, CI rerun, or change to protection or review.
+
 ## Test
 
 ```bash

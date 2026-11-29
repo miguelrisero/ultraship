@@ -1,0 +1,201 @@
+"""The receipt CLI owns the join between verified CI and independently verified review.
+
+The watcher tests own GitHub validation; they cannot catch a receipt emitted after
+refusal or a misbound review, policy, or attempt. Reuse their GitHub responses
+and subprocess stub without adding a production test seam. Each call is synchronous.
+"""
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from test_named_watch_checks import BRANCH, CHECK, GH_STUB, HEAD, JOBS, REPO, ROOT, RUN, RUNS, WORKFLOW, fixture, response
+
+RECEIPT = ROOT / 'plugins/ship/skills/ship/scripts/delivery-receipt.py'
+PR = 'https://github.com/example/repo/pull/7'
+
+
+class DeliveryReceiptTests(unittest.TestCase):
+    def setUp(self):
+        self.policy, self.data = fixture()
+        self.review = {
+            'schema_version': 1, 'repository_id': 17, 'pr_url': PR, 'head': HEAD,
+            'reviewer': 'sol-reviewer-2', 'verdict': 'pass', 'evidence_ref': 'review:sol:record-42',
+        }
+        self.data['api'][f'{REPO}/pulls/7'] = [response({
+            'html_url': PR, 'number': 7, 'head': {'sha': HEAD}, 'base': {'repo': {'id': 17}, 'ref': 'main'},
+        })]
+
+    def run_receipt(self, *, pr=PR, head=HEAD, policy_digest=None, review_digest=None, review_bytes=None):
+        scratch = ROOT.parent / '.scratch'
+        scratch.mkdir(exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=scratch) as tmp:
+            directory = Path(tmp)
+            gh = directory / 'gh'
+            gh.write_text(GH_STUB, encoding='utf-8')
+            gh.chmod(0o755)
+            sleep = directory / 'sleep'
+            sleep.write_text('#!/bin/sh\nexit 99\n', encoding='utf-8')
+            sleep.chmod(0o755)
+            (directory / 'responses.json').write_text(json.dumps(self.data), encoding='utf-8')
+            policy = directory / 'policy.json'
+            policy_bytes = json.dumps(self.policy).encode()
+            policy.write_bytes(policy_bytes)
+            review = directory / 'review.json'
+            if self.review is not None:
+                if review_bytes is None:
+                    review_bytes = json.dumps(self.review).encode()
+                review.write_bytes(review_bytes)
+            result = subprocess.run([
+                sys.executable, '-I', str(RECEIPT), '--pr', pr, '--head', head,
+                '--named-checks', str(policy), '--approved-policy-sha256',
+                policy_digest or hashlib.sha256(policy_bytes).hexdigest(),
+                '--review', str(review), '--verified-review-sha256',
+                review_digest or hashlib.sha256(review_bytes or b'').hexdigest(),
+            ], cwd=ROOT, env={**os.environ, 'PATH': f'{directory}{os.pathsep}{os.environ["PATH"]}',
+                              'WATCH_CHECKS_IGNORE': ''}, capture_output=True, text=True)
+            counts = directory / 'counts.json'
+            return result, json.loads(counts.read_text()) if counts.exists() else {}
+
+    def refuse(self, reason, **kwargs):
+        result, counts = self.run_receipt(**kwargs)
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout, '')
+        self.assertIn(reason, result.stderr)
+        return counts
+
+    def test_receipt_binds_the_exact_pr_head_policy_workflow_attempt_and_review(self):
+        # This is the current successful attempt of the same run, not a new run.
+        self.data['api'][RUN][0]['body']['run_attempt'] = 3
+        self.data['api'][RUNS][0]['body']['workflow_runs'][0]['run_attempt'] = 3
+        job = self.data['api'].pop(JOBS)[0]['body']['jobs'][0]
+        job['run_attempt'] = 3
+        self.data['api'][JOBS.replace('/attempts/2/', '/attempts/3/')] = [response({
+            'total_count': 1, 'jobs': [job],
+        })]
+        result, _ = self.run_receipt()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stderr, '')
+        receipt = json.loads(result.stdout)
+        self.assertEqual(receipt['kind'], 'advisory-delivery-receipt')
+        self.assertEqual((receipt['pr_url'], receipt['repository_id'], receipt['head']), (PR, 17, HEAD))
+        self.assertEqual(receipt['policy_sha256'], hashlib.sha256(json.dumps(self.policy).encode()).hexdigest())
+        self.assertEqual(receipt['checks'], [{**self.policy['checks'][0], 'run_id': 41, 'run_attempt': 3}])
+        self.assertEqual(receipt['review'], {
+            'reviewer': 'sol-reviewer-2', 'verdict': 'pass', 'evidence_ref': 'review:sol:record-42',
+            'sha256': hashlib.sha256(json.dumps(self.review).encode()).hexdigest(),
+        })
+
+    def test_expected_head_must_match_the_approved_policy(self):
+        self.assertEqual(self.refuse('policy does not match the expected PR and head', head='c' * 40), {})
+
+    def test_policy_bytes_must_match_the_approved_digest(self):
+        self.assertEqual(self.refuse('policy digest does not match', policy_digest='0' * 64), {})
+
+    def test_each_workflow_keeps_its_own_run_and_attempt(self):
+        second = {**self.policy['checks'][0], 'workflow_id': 24,
+                  'workflow_path': '.github/workflows/other.yml'}
+        self.policy['checks'].insert(0, second)
+        self.data['api'][WORKFLOW.replace('/23', '/24')] = [response({
+            'id': 24, 'path': second['workflow_path'], 'state': 'active',
+        })]
+        self.data['api'][f'{REPO}/contents/{second["workflow_path"]}?ref={HEAD}'] = [response({
+            'type': 'file', 'path': second['workflow_path'], 'sha': second['workflow_blob_sha'],
+        })]
+        run = {**self.data['api'][RUN][0]['body'], 'id': 42, 'workflow_id': 24,
+               'path': second['workflow_path'], 'run_attempt': 1, 'check_suite_id': 52}
+        self.data['api'][RUN.replace('/41', '/42')] = [response(run)]
+        self.data['api'][RUNS.replace('/23/', '/24/')] = [response({'total_count': 1, 'workflow_runs': [run]})]
+        job = {**self.data['api'][JOBS][0]['body']['jobs'][0], 'id': 72, 'run_id': 42, 'run_attempt': 1,
+               'check_run_url': 'https://api.github.com/repos/example/repo/check-runs/62'}
+        self.data['api'][JOBS.replace('/41/attempts/2/', '/42/attempts/1/')] = [response({
+            'total_count': 1, 'jobs': [job],
+        })]
+        check = {**self.data['api'][CHECK][0]['body'], 'id': 62, 'check_suite': {'id': 52}}
+        self.data['api'][f'{REPO}/check-runs/62'] = [response(check)]
+        self.data['api'][f'{REPO}/check-suites/52'] = [response({
+            'id': 52, 'head_sha': HEAD, 'app': {'id': 31},
+        })]
+        result, _ = self.run_receipt()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)['checks'], [
+            {**second, 'run_id': 42, 'run_attempt': 1},
+            {**self.policy['checks'][1], 'run_id': 41, 'run_attempt': 2},
+        ])
+
+    def test_one_workflow_cannot_certify_checks_from_different_attempts(self):
+        self.policy['checks'].append({**self.policy['checks'][0], 'check_name': 'second'})
+        original = self.data['api'][RUN][0]['body']
+        rerun = {**original, 'run_attempt': 3}
+        self.data['api'][RUN] = [response(run) for run in (original, rerun, original, rerun)]
+        self.data['api'][RUNS] = [response({'total_count': 1, 'workflow_runs': [run]})
+                                 for run in (original, rerun, original, rerun)]
+        job = {**self.data['api'][JOBS][0]['body']['jobs'][0], 'id': 72, 'run_attempt': 3,
+               'name': 'second', 'check_run_url': f'https://api.github.com/{REPO}/check-runs/62'}
+        self.data['api'][JOBS.replace('/attempts/2/', '/attempts/3/')] = [response({
+            'total_count': 1, 'jobs': [job],
+        })]
+        check = {**self.data['api'][CHECK][0]['body'], 'id': 62, 'name': 'second'}
+        self.data['api'][f'{REPO}/check-runs/62'] = [response(check)]
+        self.assertEqual(self.refuse('named checker reported different attempts for one workflow')[RUN], 4)
+
+    def test_noncanonical_pr_is_rejected_before_ci_reads(self):
+        self.assertEqual(self.refuse('canonical GitHub PR URL and full head required', pr='7'), {})
+
+    def test_pr_url_must_match_the_canonical_github_target(self):
+        redirected = PR.replace('/example/repo/', '/example/other/')
+        self.review['pr_url'] = redirected
+        endpoint = 'repos/example/other/pulls/7'
+        self.data['api'][endpoint] = self.data['api'][f'{REPO}/pulls/7']
+        self.assertEqual(self.refuse('GitHub PR does not match the expected URL and head', pr=redirected)[endpoint], 1)
+
+    def test_live_head_change_yields_no_receipt(self):
+        self.data['pr'].append({**self.data['pr'][0], 'headRefOid': 'c' * 40})
+        self.assertEqual(self.refuse('named checker did not confirm success')['pr'], 2)
+
+    def test_new_attempt_under_same_run_id_yields_no_receipt(self):
+        rerun = {**self.data['api'][RUN][0]['body'], 'run_attempt': 3}
+        self.data['api'][RUN].append(response(rerun))
+        self.data['api'][RUNS].append(response({'total_count': 1, 'workflow_runs': [rerun]}))
+        self.assertEqual(self.refuse('named checker did not confirm success')[RUN], 2)
+
+    def test_wrong_workflow_identity_yields_no_receipt(self):
+        self.data['api'][WORKFLOW][0]['body']['id'] = 99
+        self.assertEqual(self.refuse('named checker did not confirm success')[WORKFLOW], 1)
+
+    def test_missing_or_unreadable_protection_yields_no_receipt(self):
+        self.data['api'][f'{BRANCH}/protection'] = [response({'message': 'Forbidden'}, 403)]
+        self.assertEqual(self.refuse('named checker did not confirm success')[f'{BRANCH}/protection'], 1)
+
+    def test_zero_checks_yields_no_receipt(self):
+        self.policy['checks'] = []
+        self.assertEqual(self.refuse('policy has no checks'), {})
+
+    def test_pending_and_failed_ci_yield_no_receipt(self):
+        for status, conclusion in (('queued', None), ('completed', 'failure')):
+            with self.subTest(status=status):
+                self.data['api'][RUN][0]['body'].update(status=status, conclusion=conclusion)
+                self.assertEqual(self.refuse('named checker did not confirm success')[RUN], 1)
+
+    def test_missing_review_yields_no_receipt(self):
+        self.review = None
+        self.assertEqual(self.refuse('review file is unavailable'), {})
+
+    def test_review_requires_matching_verdict_scope_and_independent_digest(self):
+        baseline = copy.deepcopy(self.review)
+        for change in ({'verdict': 'fail'}, {'pr_url': PR[:-1] + '8'}, {'repository_id': 99},
+                       {'head': 'c' * 40}, {'reviewer': ''}, {'evidence_ref': ''}):
+            with self.subTest(change=change):
+                self.review = {**baseline, **change}
+                self.assertEqual(self.refuse('review does not confirm the expected PR and head'), {})
+        self.review = baseline
+        self.assertEqual(self.refuse('review digest does not match', review_digest='0' * 64), {})
+        duplicate = json.dumps(baseline).replace('"verdict": "pass"', '"verdict": "fail", "verdict": "pass"')
+        self.assertEqual(self.refuse('review JSON is invalid', review_bytes=duplicate.encode()), {})
+        self.review['verified'] = True
+        self.assertEqual(self.refuse('review does not confirm the expected PR and head'), {})
