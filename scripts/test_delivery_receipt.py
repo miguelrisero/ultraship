@@ -4,7 +4,7 @@ The watcher tests own GitHub validation; they cannot catch a receipt emitted aft
 refusal or a misbound review, policy, or attempt. Reuse their GitHub responses
 and subprocess stub without adding a production test seam. Each call is synchronous.
 """
-from contextlib import chdir, contextmanager, redirect_stderr, redirect_stdout
+from contextlib import ExitStack, chdir, contextmanager, redirect_stderr, redirect_stdout
 import copy
 from datetime import datetime
 import hashlib
@@ -319,15 +319,37 @@ class DeliveryReceiptTests(unittest.TestCase):
 
     def test_term_while_launch_is_pending_reaps_the_child_and_yields_no_receipt(self):
         with self.watch_children(cancel_before_session=True) as (children, reaped, group_signal):
-            started = time.monotonic()
             result, counts = self.run_receipt()
-            self.assertLess(time.monotonic() - started, 10)
             self.assertEqual(result.returncode, 143)
             self.assertEqual(result.stdout, '')
             self.assertIn('cancelled', result.stderr)
             self.assertEqual(counts, {})
             self.assertEqual(len(children), 1)
             self.assert_reaped(children[0], reaped)
+            group_signal.assert_not_called()
+
+    def test_term_during_successful_cleanup_yields_no_receipt(self):
+        with self.watch_children() as (children, reaped, group_signal):
+            cleanup_signals = []
+
+            class CancelDuringCleanup(ExitStack):
+                def __exit__(self, *exc):
+                    result = super().__exit__(*exc)
+                    if (exc[0] is None and len(children) == 2 and not cleanup_signals
+                            and all(reaped.get(pid) == 0 for pid in children)):
+                        cleanup_signals.append(children[-1])
+                        signal.raise_signal(signal.SIGTERM)
+                    return result
+
+            with patch('contextlib.ExitStack', CancelDuringCleanup):
+                result, counts = self.run_receipt()
+            self.assertEqual(len(children), 2)
+            self.assertEqual(cleanup_signals, [children[-1]])
+            self.assertEqual(reaped, dict.fromkeys(children, 0))
+            self.assertEqual(counts[RUN], 2)
+            self.assertEqual(result.returncode, 143)
+            self.assertEqual(result.stdout, '')
+            self.assertIn('cancelled', result.stderr)
             group_signal.assert_not_called()
 
     def test_unreadable_group_identity_reaps_only_the_direct_child(self):

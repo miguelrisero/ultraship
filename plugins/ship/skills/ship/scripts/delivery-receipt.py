@@ -121,17 +121,11 @@ def exec_child(argv, env, gate, stdin, stdout, stderr):
         os.execvpe(argv[0], argv, env)
 
 
-def read_command(argv, reason, timeout):
+def read_command(argv, reason, timeout, check_cancelled):
     deadline = time.monotonic() + timeout
-    cancelled = False
-
-    def cancel(_signum, _frame):
-        nonlocal cancelled
-        cancelled = True
 
     def remaining():
-        if cancelled:
-            raise Cancelled
+        check_cancelled()
         seconds = deadline - time.monotonic()
         require(seconds > 0, 'receipt observation timed out')
         return min(seconds, 0.25)
@@ -140,7 +134,6 @@ def read_command(argv, reason, timeout):
         boot = BOOT_ID.read_text()
     except OSError:
         raise Refused('receipt requires Linux process information') from None
-    previous = signal.signal(signal.SIGTERM, cancel)
     try:
         with ExitStack() as stack:
             for fd in (0, 1, 2):
@@ -211,19 +204,19 @@ def read_command(argv, reason, timeout):
                         gate.close()
             remaining()
             require(os.waitstatus_to_exitcode(status) == 0 and not buffers[1], reason)
-            return buffers[0].decode('utf-8')
+            output = buffers[0].decode('utf-8')
     except (OSError, UnicodeError):
         raise Refused(reason) from None
-    finally:
-        signal.signal(signal.SIGTERM, previous)
+    check_cancelled()
+    return output
 
 
-def named_attempts(args, policy_path, count):
+def named_attempts(args, policy_path, count, check_cancelled):
     checker = Path(__file__).resolve().with_name('named-checks.py')
     output = read_command([
         sys.executable, '-I', str(checker), args.pr, '0', '0',
         '--named-checks', str(policy_path), '--approved-policy-sha256', args.approved_policy_sha256,
-    ], 'named checker did not confirm success', timeout=60)
+    ], 'named checker did not confirm success', timeout=60, check_cancelled=check_cancelled)
     terminal = re.fullmatch(
         r'named-checks: success head=([0-9a-f]{40}) policy_sha256=([0-9a-f]{64})'
         r'((?: run=[1-9][0-9]* attempt=[1-9][0-9]*)+)\n', output)
@@ -235,7 +228,7 @@ def named_attempts(args, policy_path, count):
     return [(int(run), int(attempt)) for run, attempt in pairs]
 
 
-def receipt(args):
+def receipt(args, check_cancelled):
     pr = re.fullmatch(r'https://github\.com/([A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)',
                       args.pr)
     require(pr and pr[1].rsplit('/', 1)[1] not in {'.', '..'} and re.fullmatch(r'[0-9a-f]{40}', args.head),
@@ -262,12 +255,12 @@ def receipt(args):
     reason = 'GitHub PR does not match the expected URL and head'
     current = json.loads(read_command([
         'gh', 'api', '--hostname', 'github.com', '--method', 'GET', f'repos/{pr[1]}/pulls/{pr[2]}',
-    ], reason, timeout=10), object_pairs_hook=unique_object)
+    ], reason, timeout=10, check_cancelled=check_cancelled), object_pairs_hook=unique_object)
     require(current['html_url'] == args.pr and type(current['number']) is int and current['number'] == policy['pr']
             and current['head']['sha'] == args.head and current['base']['ref'] == policy['base']
             and type(current['base']['repo']['id']) is int and current['base']['repo']['id'] == repository_id,
             reason)
-    attempts = named_attempts(args, policy_path, len(checks))
+    attempts = named_attempts(args, policy_path, len(checks), check_cancelled)
     finished_at = datetime.now(timezone.utc)
     require(finished_at >= started_at, 'receipt clock moved backwards')
     workflow_attempts = {}
@@ -294,8 +287,23 @@ def main():
     parser.add_argument('--approved-policy-sha256', required=True)
     parser.add_argument('--review', type=Path, required=True)
     parser.add_argument('--verified-review-sha256', required=True)
+    cancelled = False
+
+    # A signal must not interrupt child ownership registration or cleanup.
+    def cancel(_signum, _frame):
+        nonlocal cancelled
+        cancelled = True
+
+    def check_cancelled():
+        if cancelled:
+            raise Cancelled
+
+    previous = signal.signal(signal.SIGTERM, cancel)
     try:
-        output = receipt(parser.parse_args())
+        output = json.dumps(receipt(parser.parse_args(), check_cancelled))
+        check_cancelled()
+        print(output)
+        return 0
     except Cancelled:
         print('delivery-receipt: cancelled', file=sys.stderr)
         return 128 + signal.SIGTERM
@@ -305,8 +313,8 @@ def main():
     except (KeyError, TypeError, ValueError):
         print('delivery-receipt: evidence is malformed', file=sys.stderr)
         return 1
-    print(json.dumps(output))
-    return 0
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 if __name__ == '__main__':
