@@ -630,10 +630,12 @@ class LiteralCustodyTests(unittest.TestCase):
                     search + ' | cat', search + '\ntrue', search.replace('hook', 'hook $X'),
                     search.replace('hook', 'hook `pwd`'), search.replace('README.md', 'fixture-alias/fixture.py'),
                     f'python3 {writer} hook < draft.txt', f'python3 {writer} peer < fixture-alias/fixture.py',
-                    f'P={self.cwd}/fixture-alias/fixture.py; python3 $P',
-                    f'P={self.cwd}/$CHILD; python3 $P', 'python3 $P', "python3 -c 'import text_lint'"):
+                    f'P={self.cwd}/fixture-alias/fixture.py; python3 $P', "python3 -c 'import text_lint'"):
                 with self.subTest(caller=caller, command=command):
                     self.assert_denied(command, ultraship.RECEIPT_CUSTODY, caller)
+            for command in (f'P={self.cwd}/$CHILD; python3 $P', 'python3 $P'):
+                with self.subTest(caller=caller, command=command):
+                    self.assert_denied(command, ultraship.CUSTODY_UNRESOLVED, caller)
         for command in (
                 f'P={self.cwd}/a.py; P={self.cwd}/b.py; python3 $P',
                 f'P={self.cwd}/a.py; python3 ${{P}}', f'P={self.cwd}/a.py; python3 $P:h',
@@ -692,7 +694,7 @@ class LiteralCustodyTests(unittest.TestCase):
             with self.subTest(directory=directory):
                 self.assertIsNone(ultraship.custody_bound_command(command))
                 for caller in ('', 'ship:driver--sol'):
-                    self.assert_denied(command, ultraship.RECEIPT_CUSTODY, caller)
+                    self.assert_denied(command, 'Rule: custody-scope.', caller)
 
     def test_bound_command_with_literal_cdpath_keeps_the_original_custody_verdict(self):
         grant = self.home / '.local/state/ultraship/account-grants/fixture.json'
@@ -715,10 +717,11 @@ class LiteralCustodyTests(unittest.TestCase):
                     self.assertIn('Rule: store-operand.', output.getvalue())
                 else:
                     self.assertEqual(ultraship.receipt_custody(event, exact_forms=False, verified_cd=str(directory)), 'soft')
+                reason = ultraship.RECEIPT_CUSTODY if draft == 'draft.txt' else ultraship.CUSTODY_UNRESOLVED
                 for caller in ('', 'ship:driver--sol'):
-                    self.assert_denied(command, 'Rule: custody-scope.', caller)
+                    self.assert_denied(command, reason, caller)
 
-    def test_clean_custody_rescan_discards_warning_and_emitted_decision(self):
+    def test_custody_rescan_discards_warning_and_emitted_decision(self):
         def warning(*args, **kwargs):
             ultraship.warn('S2', 'fixture warning')
 
@@ -728,7 +731,7 @@ class LiteralCustodyTests(unittest.TestCase):
         with patch.object(ultraship, 'WARNINGS', ['existing warning']), redirect_stdout(io.StringIO()) as output:
             for scan in (warning, ask):
                 with self.subTest(scan=scan.__name__), patch.object(ultraship, 'receipt_custody', side_effect=scan):
-                    self.assertFalse(ultraship.clean_custody_rescan({'tool_name': 'Bash'}, None))
+                    self.assertIsNone(ultraship.custody_rescan({'tool_name': 'Bash'}, None))
                     self.assertEqual(ultraship.WARNINGS, ['existing warning'])
             self.assertEqual(output.getvalue(), '')
 
@@ -780,7 +783,11 @@ class ReceiptCustodyTests(unittest.TestCase):
         self.assertEqual(exit.exception.code, 0)
         result = json.loads(output.getvalue())['hookSpecificOutput']
         self.assertEqual(result['permissionDecision'], 'deny')
-        self.assertEqual(result['permissionDecisionReason'].split('\n', 1)[0], reason)
+        first_line = result['permissionDecisionReason'].split('\n', 1)[0]
+        if isinstance(reason, tuple):
+            self.assertIn(first_line, reason)
+        else:
+            self.assertEqual(first_line, reason)
 
     def assert_custody_warning(self, event):
         """The call proceeds with an advisory S2 warning and no permission decision."""
@@ -1951,12 +1958,15 @@ class ReceiptCustodyTests(unittest.TestCase):
         grants = shlex.quote(str(self.ledger.grant_store().parent.parent.parent))
         for command in (f'S={store}; cat "$S"/key', f'S={store}; echo forged > "$S/key"',
                         'L="$PWD/ledger.py"; python3 "$L" account-auto pending.tsv',
-                        'H=./hook-alias; python3 "$H" pre', 'H="$PWD/hook-alias"; python3 "$H" pre',
-                        'H="$PWD/hook-alias"; "$H" pre', 'H=./hook-alias; env -C . python3 "$H" pre',
-                        'A=./hook-; B=alias; python3 "$A$B" pre',
+                        'H="$PWD/hook-alias"; python3 "$H" pre', 'H="$PWD/hook-alias"; "$H" pre',
                         f'D={grants}; rm -rf "$D"', 'D=~/.local; rm -rf "$D"'):
             with self.subTest(command=command):
                 self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}})
+        for command in ('H=./hook-alias; python3 "$H" pre', 'H=./hook-alias; env -C . python3 "$H" pre',
+                        'A=./hook-; B=alias; python3 "$A$B" pre'):
+            with self.subTest(command=command):
+                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}},
+                                           ultraship.CUSTODY_UNRESOLVED)
         self.assert_account_custody_denial('L="$PWD/ledger.py"; python3 "$L" account pending.tsv x')
 
     def test_only_a_binding_that_always_runs_first_resolves_a_variable(self):
@@ -1977,7 +1987,8 @@ class ReceiptCustodyTests(unittest.TestCase):
                         'RANDOM=/a.py; python3 "$RANDOM"', 'H=/a.py # note\npython3 "$H"',
                         'for f in ./a.sh; do bash "$f"; done', 'bash -n "$f"'):
             with self.subTest(command=command):
-                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}})
+                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}},
+                                           (ultraship.RECEIPT_CUSTODY, ultraship.CUSTODY_UNRESOLVED))
 
     def batch_script(self):
         """Make the regular `.py` file that a batch binds to a variable."""
@@ -2071,7 +2082,8 @@ class ReceiptCustodyTests(unittest.TestCase):
                         'S=/opt/x.sh; for t in a; do bash "$S" "$t"; done'):
             with self.subTest(command=command):
                 self.assert_custody_denial({'agent_type': 'general-purpose', 'tool_name': 'Bash',
-                                            'tool_input': {'command': command}})
+                                            'tool_input': {'command': command}},
+                                           (ultraship.RECEIPT_CUSTODY, ultraship.CUSTODY_UNRESOLVED))
         self.assert_account_custody_denial(
             f'L={shlex.quote(str(LEDGER))}; for t in a; do python3 "$L" account "$t"; done')
 
