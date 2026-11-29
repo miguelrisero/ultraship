@@ -357,7 +357,7 @@ Count a prior invocation as zero runs only when all checks below pass.
   For native exact-pair tool attempt accounting only, accept either record as the after blob:
   - the next invocation on the same row file, worktree and frozen head by the same tool version, when it ends in success or in a refusal that this tool version raises only after its working-file head check;
   - a later recorded row-file blob ID or clean status in the same worktree at the same frozen head, read with fsmonitor disabled or unconfigured, that shows the row file equal to the head blob.
-  Require for either record that no recorded command wrote or restored that row file in that worktree between the invocation and the record.
+  Require for either record a record of every agent that ran commands in that worktree between the invocation and the record, with no command that wrote or restored that row file.
   Require a blob ID recorded immediately after the invocation when its refusal names only an exception type.
   Require a blob ID recorded immediately after the invocation before a tool re-anchor retry is admitted.
 
