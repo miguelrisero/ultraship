@@ -353,17 +353,20 @@ Count a prior invocation as zero runs only when all checks below pass.
 - Bind the proof to the exact invocation, row ID, row file, worktree, frozen head and tool version.
 - Verify the exact refusal against the named tool version's pre-write checks.
 - Require a nonzero exit and zero generated authorization records from that invocation.
-- Require identical row-file blob IDs immediately before and after that same invocation.
-  Accept either record as the after blob for that invocation:
-  - the same tool version's passing working-file head check at the start of the next invocation on the same row file, worktree and frozen head;
-  - a later recorded clean worktree status at the same frozen head, with the row-file blob ID unchanged.
+- Require identical row-file blob IDs immediately before, and after, that same invocation.
+  For native exact-pair tool attempt accounting only, accept either record as the after blob:
+  - the next invocation on the same row file, worktree and frozen head by the same tool version, when it ends in success or in a refusal that this tool version raises only after its working-file head check;
+  - a later recorded row-file blob ID or clean status in the same worktree at the same frozen head, read with fsmonitor disabled or unconfigured, that shows the row file equal to the head blob.
+  Require for either record that no recorded command wrote or restored that row file in that worktree between the invocation and the record.
+  Require a blob ID recorded immediately after the invocation when its refusal names only an exception type.
+  Require a blob ID recorded immediately after the invocation before a tool re-anchor retry is admitted.
 
 Use content-free evidence from a producer with existing read authority.
 Confirm that the tool refused before any file write. Equal row blob IDs alone prove no write order.
 Record the full head SHA frozen for the invocation. Verify its link to the row edit under review.
 Identify the exact tool version by a commit SHA or file digest.
 Count every successful invocation and every invocation that writes, even if a later action restores the file.
-Count the invocation if evidence is missing, ambiguous, or belongs to a different invocation.
+Count the invocation if evidence is missing, ambiguous, or belongs to a different invocation, other than the after-blob records accepted above.
 Count the invocation if any other check fails, including an identity mismatch.
 
 Reference the proof in `prior_tool_refusal` in the lane-owned row evidence record. Keep the record content-free.

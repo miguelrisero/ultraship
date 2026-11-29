@@ -485,7 +485,7 @@ class ApprovedTestAdaptationsTests(unittest.TestCase):
             'Bind the proof to the exact invocation, row ID, row file, worktree, frozen head and tool version.',
             "Verify the exact refusal against the named tool version's pre-write checks.",
             'Require a nonzero exit and zero generated authorization records from that invocation.',
-            'Require identical row-file blob IDs immediately before and after that same invocation.',
+            'Require identical row-file blob IDs immediately before, and after, that same invocation.',
             'Confirm that the tool refused before any file write.',
             'Equal row blob IDs alone prove no write order.',
             'Reference the proof in `prior_tool_refusal` in the lane-owned row evidence record.',
@@ -494,27 +494,29 @@ class ApprovedTestAdaptationsTests(unittest.TestCase):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, rule)
 
-    def test_pre_write_proof_accepts_two_forms_of_after_evidence(self):
+    def test_pre_write_proof_accepts_two_bound_forms_of_after_evidence(self):
         reference = (SHIP / 'skills/ship/references/owner-decisions.md').read_text()
         rule = section(reference, '### Pre-write proof')
-        blob = rule.split('- Require identical row-file blob IDs immediately before and after that same invocation.', 1)[1]
+        blob = rule.split('- Require identical row-file blob IDs immediately before, and after, that same invocation.\n', 1)[1]
         blob = blob.split('\n- ', 1)[0].split('\n\n', 1)[0]
+        self.assertEqual(blob.count('\n  - ') + blob.startswith('  - '), 2)
         for requirement in (
-            'Accept either record as the after blob for that invocation:',
-            "the same tool version's passing working-file head check at the start of the next invocation on the same row file, worktree and frozen head;",
-            'a later recorded clean worktree status at the same frozen head, with the row-file blob ID unchanged.',
+            'For native exact-pair tool attempt accounting only, accept either record as the after blob:',
+            'the next invocation on the same row file, worktree and frozen head by the same tool version, when it ends in success or in a refusal that this tool version raises only after its working-file head check;',
+            'a later recorded row-file blob ID or clean status in the same worktree at the same frozen head, read with fsmonitor disabled or unconfigured, that shows the row file equal to the head blob.',
+            'Require for either record that no recorded command wrote or restored that row file in that worktree between the invocation and the record.',
+            'Require a blob ID recorded immediately after the invocation when its refusal names only an exception type.',
+            'Require a blob ID recorded immediately after the invocation before a tool re-anchor retry is admitted.',
         ):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, blob)
-        self.assertIn('Confirm that the tool refused before any file write. Equal row blob IDs alone prove no write order.', rule)
-        self.assertIn('Count every successful invocation and every invocation that writes, even if a later action restores the file.', rule)
 
     def test_native_exact_pair_attempt_accounting_counts_writes_and_uncertain_refusals(self):
         reference = (SHIP / 'skills/ship/references/owner-decisions.md').read_text()
         rule = section(reference, '### Pre-write proof')
         for requirement in (
             'Count every successful invocation and every invocation that writes, even if a later action restores the file.',
-            'Count the invocation if evidence is missing, ambiguous, or belongs to a different invocation.',
+            'Count the invocation if evidence is missing, ambiguous, or belongs to a different invocation, other than the after-blob records accepted above.',
             'Count the invocation if any other check fails, including an identity mismatch.',
             'Keep every existing admission, refusal, retry, decision and review gate in force.',
             'This rule grants zero retry or write authority.',
