@@ -6481,8 +6481,17 @@ def receipt_custody(data, read_search=False, *, exact_forms=True, verified_cd=No
             # Main denies the bare module name anywhere; an unresolved command keeps that denial.
             return 'hard' if verdict and (mentions_hook or module_word or hook_glob and writes) else verdict
 
+        # Only the fixed grep phrase is data. Keep every operand in the custody scans.
+        literal_refusal_search = re.fullmatch(
+            r'[ \t]*grep[ \t]+-rl[ \t]+("Only the text_lint hook reads or writes refusal receipts")'
+            rf'[ \t]+{CUSTODY_LITERAL_PATH}[ \t]+2>/dev/null[ \t]+\|[ \t]+head[ \t]*;'
+            rf'[ \t]+sha256sum[ \t]+{CUSTODY_LITERAL_PATH}[ \t]*\n?', raw)
+        code_source = path_command
+        if literal_refusal_search:
+            start, end = literal_refusal_search.span(1)
+            code_source = raw[:start] + '""' + raw[end:]
         try:
-            code_text = normalized(cat_heredoc_data(path_command))
+            code_text = normalized(cat_heredoc_data(code_source))
         except Exception:
             code_text = command
 
