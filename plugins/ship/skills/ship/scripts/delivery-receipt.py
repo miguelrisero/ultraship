@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
 """Record an advisory observation of named CI and independently checked review."""
 import argparse
+from contextlib import ExitStack
 from datetime import datetime, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
+import selectors
 import signal
-import subprocess
+import socket
 import sys
 import time
 
@@ -56,27 +58,29 @@ def evidence_file(path, digest, label):
 BOOT_ID = Path('/proc/sys/kernel/random/boot_id')
 
 
-def process_start(process):
-    fields = Path(f'/proc/{process.pid}/stat').read_text().rsplit(')', 1)[1].split()
-    require(tuple(map(int, fields[1:4])) == (os.getpid(), process.pid, process.pid),
+def process_start(pid):
+    fields = Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()
+    require(tuple(map(int, fields[1:4])) == (os.getpid(), pid, pid),
             'receipt cannot verify subprocess ownership')
     return fields[19]
 
 
-def stop_child(process, boot, start):
-    # Keep the direct child waitable so its PID anchors any verified group.
-    if process.returncode is not None:
-        return
+def child_state(pid):
+    return os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+
+
+def stop_child(pid, boot, start):
+    # An unreaped direct child anchors the PID through each ownership check and signal.
     lost_group = False
     for signum in (signal.SIGTERM, signal.SIGKILL):
         try:
-            exited = os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+            exited = child_state(pid)
         except OSError:
             raise Refused('receipt cannot verify direct-child ownership') from None
         group = False
         if start is not None and not lost_group:
             try:
-                group = BOOT_ID.read_text() == boot and process_start(process) == start
+                group = BOOT_ID.read_text() == boot and process_start(pid) == start
             except (Refused, OSError, ValueError, IndexError):
                 pass
             lost_group = not group
@@ -84,83 +88,134 @@ def stop_child(process, boot, start):
             break
         try:
             if group:
-                os.killpg(process.pid, signum)
+                os.killpg(pid, signum)
             else:
-                os.kill(process.pid, signum)
+                os.kill(pid, signum)
         except ProcessLookupError:
             break
         except OSError:
             raise Refused('receipt could not stop subprocess') from None
         if signum == signal.SIGTERM:
             time.sleep(5)
-    try:
-        process.wait(timeout=1)
-    except subprocess.TimeoutExpired:
-        raise Refused('receipt could not reap subprocess') from None
-    if lost_group:
-        raise Refused('receipt could only verify and clean up the direct child')
+    deadline = time.monotonic() + 1
+    while os.waitpid(pid, os.WNOHANG)[0] == 0:
+        require(time.monotonic() < deadline, 'receipt could not reap subprocess')
+        time.sleep(0.01)
+    require(not lost_group, 'receipt could only verify and clean up the direct child')
+
+
+def exec_child(argv, env, gate, stdin, stdout, stderr):
+    for name in ('SIGTERM', 'SIGPIPE', 'SIGXFZ', 'SIGXFSZ'):
+        if hasattr(signal, name):
+            signal.signal(getattr(signal, name), signal.SIG_DFL)
+    os.setsid()
+    gate.sendall(b'R')
+    # The parent verifies the session before the command can start descendants.
+    if gate.recv(1) == b'G':
+        gate.close()
+        for stream, descriptor in ((stdin, 0), (stdout, 1), (stderr, 2)):
+            os.dup2(stream.fileno(), descriptor)
+        for fd in map(int, os.listdir('/proc/self/fd')):
+            if fd > 2:
+                os.closerange(fd, fd + 1)
+        os.execvpe(argv[0], argv, env)
 
 
 def read_command(argv, reason, timeout):
+    deadline = time.monotonic() + timeout
     cancelled = False
 
     def cancel(_signum, _frame):
         nonlocal cancelled
         cancelled = True
 
+    def remaining():
+        if cancelled:
+            raise Cancelled
+        seconds = deadline - time.monotonic()
+        require(seconds > 0, 'receipt observation timed out')
+        return min(seconds, 0.25)
+
     try:
         boot = BOOT_ID.read_text()
     except OSError:
         raise Refused('receipt requires Linux process information') from None
-    # Defer SIGTERM until Popen returns and the child has an ownership record.
     previous = signal.signal(signal.SIGTERM, cancel)
     try:
-        try:
-            process = subprocess.Popen(argv, env={**os.environ, 'GH_HOST': 'github.com', 'GH_PROMPT_DISABLED': '1'},
-                                       stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                                       start_new_session=True)
-        except OSError:
-            if cancelled:
-                raise Cancelled from None
-            raise Refused(reason) from None
-        start = None
-        try:
-            try:
-                start = process_start(process)
-            except (OSError, ValueError, IndexError):
-                raise Refused('receipt cannot verify subprocess ownership') from None
-            # Poll cancellation without interrupting subprocess while it reaps the child.
-            deadline = time.monotonic() + timeout
-            while not cancelled:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    raise subprocess.TimeoutExpired(argv, timeout)
+        with ExitStack() as stack:
+            for fd in (0, 1, 2):
+                os.fstat(fd)
+            gate, child_gate = socket.socketpair()
+            stack.enter_context(gate)
+            stack.enter_context(child_gate)
+            gate.setblocking(False)
+            stdin = stack.enter_context(open(os.devnull, 'rb'))
+            streams = []
+            for _ in range(2):
+                read_fd, write_fd = os.pipe()
+                streams.append((stack.enter_context(os.fdopen(read_fd, 'rb')),
+                                stack.enter_context(os.fdopen(write_fd, 'wb'))))
+            env = {**os.environ, 'GH_HOST': 'github.com', 'GH_PROMPT_DISABLED': '1'}
+            remaining()
+            pid = os.fork()
+            if pid == 0:
                 try:
-                    output, errors = process.communicate(timeout=min(remaining, 0.25))
-                except subprocess.TimeoutExpired:
-                    continue
-                break
-            if cancelled:
-                raise Cancelled
-        except BaseException as error:
-            stop_child(process, boot, start)
-            if cancelled:
-                raise Cancelled from None
-            if isinstance(error, subprocess.TimeoutExpired):
-                raise Refused('receipt observation timed out') from None
-            raise
-        finally:
-            process.stdout.close()
-            process.stderr.close()
+                    gate.close()
+                    exec_child(argv, env, child_gate, stdin, streams[0][1], streams[1][1])
+                finally:
+                    os._exit(127)
+            start = None
+            reaped = False
+            try:
+                child_gate.close()
+                for _, writer in streams:
+                    writer.close()
+                with selectors.DefaultSelector() as events:
+                    events.register(gate, selectors.EVENT_READ)
+                    while not events.select(remaining()):
+                        pass
+                    require(gate.recv(1) == b'R', reason)
+                    remaining()
+                    try:
+                        start = process_start(pid)
+                    except (OSError, ValueError, IndexError):
+                        raise Refused('receipt cannot verify subprocess ownership') from None
+                    require(child_state(pid) is None, reason)
+                    remaining()
+                    gate.sendall(b'G')
+                    events.unregister(gate)
+                    gate.close()
+                    buffers = [bytearray(), bytearray()]
+                    for (reader, _), buffer in zip(streams, buffers, strict=True):
+                        events.register(reader, selectors.EVENT_READ, buffer)
+                    while events.get_map():
+                        for key, _ in events.select(remaining()):
+                            chunk = os.read(key.fd, 65536)
+                            if chunk:
+                                key.data.extend(chunk)
+                            else:
+                                events.unregister(key.fileobj)
+                while child_state(pid) is None:
+                    time.sleep(min(remaining(), 0.01))
+                remaining()
+                waited_pid, status = os.waitpid(pid, os.WNOHANG)
+                reaped = waited_pid == pid
+                require(reaped, 'receipt could not reap subprocess')
+            finally:
+                if not reaped:
+                    try:
+                        stop_child(pid, boot, start)
+                    except OSError:
+                        raise Refused('receipt could not reap subprocess') from None
+                    finally:
+                        gate.close()
+            remaining()
+            require(os.waitstatus_to_exitcode(status) == 0 and not buffers[1], reason)
+            return buffers[0].decode('utf-8')
+    except (OSError, UnicodeError):
+        raise Refused(reason) from None
     finally:
         signal.signal(signal.SIGTERM, previous)
-    if cancelled:
-        raise Cancelled
-    require(process.returncode == 0 and not errors, reason)
-    try:
-        return output.decode('utf-8')
-    except UnicodeError:
-        raise Refused(reason) from None
 
 
 def named_attempts(args, policy_path, count):

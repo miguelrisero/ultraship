@@ -193,6 +193,7 @@ The receipt verifies the canonical PR URL before the named checker takes its sna
 The named checker verifies the repository, base, and head during the snapshot.
 The receipt requires Linux with readable `/proc` process data.
 The URL lookup has a 10-second deadline. The named snapshot has a 60-second deadline.
+Each deadline covers the child startup handshake, program launch, and command execution.
 Cancellation stops the verified child group. When group ownership is uncertain, cleanup can stop only the verified direct child.
 A cancelled read prints zero receipts.
 The ordinary check route remains available. Its output cannot certify workflow identity or rerun freshness.

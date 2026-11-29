@@ -100,54 +100,75 @@ class DeliveryReceiptTests(unittest.TestCase):
             return result, json.loads(counts.read_text()) if counts.exists() else {}
 
     @contextmanager
-    def watch_children(self, *, cancel=False, fail_stat=False):
+    def watch_children(self, *, cancel_before_session=False, fail_stat=False):
         children = []
-        launch = subprocess.Popen
+        reaped = {}
+        parent = os.getpid()
+        fork, setsid, waitpid = os.fork, os.setsid, os.waitpid
         read_text = Path.read_text
-        boot_path = Path('/proc/sys/kernel/random/boot_id')
-        boot = boot_path.read_text()
 
-        def started(*args, **kwargs):
-            child = launch(*args, **kwargs)
-            children.append(child)
-            if cancel and len(children) == 1:
-                signal.raise_signal(signal.SIGTERM)
-            return child
+        def launch():
+            pid = fork()
+            if pid:
+                children.append(pid)
+            return pid
+
+        def start_session():
+            if not cancel_before_session:
+                return setsid()
+            signal.signal(signal.SIGALRM, signal.SIG_DFL)
+            signal.alarm(75)
+            if os.getppid() == parent:
+                os.kill(parent, signal.SIGTERM)
+            while True:
+                signal.pause()
+
+        def reap(pid, options):
+            child, status = waitpid(pid, options)
+            if child:
+                reaped[child] = os.waitstatus_to_exitcode(status)
+            return child, status
 
         def read(path, *args, **kwargs):
-            if fail_stat and children and path == Path(f'/proc/{children[0].pid}/stat'):
+            if fail_stat and children and path == Path(f'/proc/{children[0]}/stat'):
                 raise PermissionError('synthetic process stat denial')
             return read_text(path, *args, **kwargs)
 
         previous = signal.signal(signal.SIGTERM, lambda *_: None)
         handler = signal.getsignal(signal.SIGTERM)
         try:
-            with (patch.object(subprocess, 'Popen', side_effect=started), patch.object(Path, 'read_text', read),
+            with (patch.object(os, 'fork', launch), patch.object(os, 'setsid', start_session),
+                  patch.object(os, 'waitpid', reap), patch.object(Path, 'read_text', read),
                   patch.object(os, 'killpg', wraps=os.killpg) as group_signal):
-                yield children, group_signal
+                yield children, reaped, group_signal
             self.assertIs(signal.getsignal(signal.SIGTERM), handler)
         finally:
             signal.signal(signal.SIGTERM, previous)
-            for child in children:
-                if child.poll() is None:
-                    # The test owns this direct child even if the receipt fails to reap it.
-                    for signum, grace in ((signal.SIGTERM, 5), (signal.SIGKILL, 1)):
-                        self.assertEqual(boot_path.read_text(), boot)
-                        exited = os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
-                        if exited is None:
-                            child.send_signal(signum)
-                        try:
-                            child.wait(timeout=grace)
-                        except subprocess.TimeoutExpired:
-                            if signum == signal.SIGKILL:
-                                raise
-                        else:
+            for pid in set(children) - reaped.keys():
+                # This fallback owns the direct child even if the receipt does not reap it.
+                for signum, grace in ((signal.SIGTERM, 5), (signal.SIGKILL, 1)):
+                    try:
+                        exited = os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+                    except ChildProcessError:
+                        break
+                    if exited is None:
+                        os.kill(pid, signum)
+                    deadline = time.monotonic() + grace
+                    while time.monotonic() < deadline:
+                        if os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT) is not None:
                             break
+                        time.sleep(0.01)
+                    else:
+                        continue
+                    self.assertEqual(waitpid(pid, os.WNOHANG)[0], pid)
+                    break
+                else:
+                    self.fail('could not reap the fixture child')
 
-    def assert_reaped(self, child):
-        self.assertIn(child.returncode, (-signal.SIGTERM, -signal.SIGKILL))
+    def assert_reaped(self, pid, reaped):
+        self.assertIn(reaped[pid], (-signal.SIGTERM, -signal.SIGKILL))
         with self.assertRaises(ChildProcessError):
-            os.waitid(os.P_PID, child.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+            os.waitid(os.P_PID, pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
 
     def refuse(self, reason, **kwargs):
         result, counts = self.run_receipt(**kwargs)
@@ -287,32 +308,34 @@ class DeliveryReceiptTests(unittest.TestCase):
 
     def test_timeout_refuses_without_printing_child_output(self):
         self.data['stall_endpoint'] = PR_ENDPOINT
-        with self.watch_children() as (children, _):
+        with self.watch_children() as (children, reaped, _):
             result, _ = self.run_receipt()
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertEqual(result.stdout, '')
             self.assertIn('timed out', result.stderr)
             self.assertNotIn('synthetic API output must stay private', result.stderr)
             self.assertEqual(len(children), 1)
-            self.assert_reaped(children[0])
+            self.assert_reaped(children[0], reaped)
 
-    def test_term_during_launch_reaps_the_child_and_yields_no_receipt(self):
-        self.data['stall_endpoint'] = PR_ENDPOINT
-        with self.watch_children(cancel=True) as (children, group_signal):
-            result, _ = self.run_receipt()
+    def test_term_while_launch_is_pending_reaps_the_child_and_yields_no_receipt(self):
+        with self.watch_children(cancel_before_session=True) as (children, reaped, group_signal):
+            started = time.monotonic()
+            result, counts = self.run_receipt()
+            self.assertLess(time.monotonic() - started, 10)
             self.assertEqual(result.returncode, 143)
             self.assertEqual(result.stdout, '')
             self.assertIn('cancelled', result.stderr)
+            self.assertEqual(counts, {})
             self.assertEqual(len(children), 1)
-            self.assert_reaped(children[0])
-            group_signal.assert_any_call(children[0].pid, signal.SIGTERM)
+            self.assert_reaped(children[0], reaped)
+            group_signal.assert_not_called()
 
     def test_unreadable_group_identity_reaps_only_the_direct_child(self):
         self.data['stall_endpoint'] = PR_ENDPOINT
-        with self.watch_children(fail_stat=True) as (children, group_signal):
+        with self.watch_children(fail_stat=True) as (children, reaped, group_signal):
             self.refuse('cannot verify subprocess ownership')
             self.assertEqual(len(children), 1)
-            self.assert_reaped(children[0])
+            self.assert_reaped(children[0], reaped)
             group_signal.assert_not_called()
 
     def test_missing_review_yields_no_receipt(self):
