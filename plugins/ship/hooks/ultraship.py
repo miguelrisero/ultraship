@@ -5257,6 +5257,9 @@ STATE_FOLDER_CUSTODY = ('This Bash command names the hook state folder (`.local/
                         'path, or a Bash command that names the literal path with none of these triggers.')
 ACCOUNT_CUSTODY = ('Use the exact Stop command for your session (account custody rule). '
                    'Report the blocked scope to the driver.')
+CUSTODY_UNRESOLVED = ('The custody check could not resolve every word of this command. '
+                      'Rewrite the command in literal form: absolute paths, no variables, functions or redirects. '
+                      'Keep protected stores out of the command. Report the blocked scope to the driver.')
 CUSTODY_ADVISORY = ('the custody check could not resolve every word of this command, and no word names the '
                     'text-lint or account-grants store or runs the ship hook. Keep the command away from those stores.')
 RECEIPT_CUSTODY_FAILED = ('The ship hook could not check refusal-receipt custody, so it denies this call. '
@@ -5412,18 +5415,26 @@ def custody_bound_command(command):
     return None
 
 
-def clean_custody_rescan(data, directory):
+def custody_rescan(data, directory):
     # A speculative scan must not emit a decision or leave an advisory on the original call.
     warnings = WARNINGS[:]
     WARNINGS.clear()
     try:
         with redirect_stdout(io.StringIO()) as output:
             verdict = receipt_custody(data, exact_forms=False, verified_cd=directory)
-        return (verdict is None or verdict is False) and not WARNINGS and not output.getvalue()
+        if (verdict is None or verdict is False) and not WARNINGS and not output.getvalue():
+            return 'clean'
     except SystemExit as error:
         if error.code != 0:
             raise
-        return False
+        try:
+            decision = json.loads(output.getvalue())['hookSpecificOutput']
+            reason = decision['permissionDecisionReason'].splitlines()
+        except (AttributeError, KeyError, TypeError, ValueError):
+            return None
+        if (decision.get('permissionDecision') == 'deny' and reason[:1] == [RECEIPT_CUSTODY]
+                and any(line in {'Rule: store-text.', 'Rule: store-operand.'} for line in reason[1:])):
+            return 'store'
     finally:
         WARNINGS[:] = warnings
 
@@ -5512,6 +5523,7 @@ def receipt_custody(data, read_search=False, *, exact_forms=True, verified_cd=No
     # shortcut: shell text checks cannot isolate same-user code; upgrade to isolated state access.
     if tool == 'Bash':
         raw = str(tin.get('command', ''))
+        unresolved_denial = 'unresolved'
         if exact_forms and not receipt_text(raw) and not receipt_path(cwd_path, ancestors=True):
             grep_paths = custody_grep_paths(raw)
             if grep_paths and not any(receipt_path(path, ancestors=True) for path in grep_paths):
@@ -5524,11 +5536,16 @@ def receipt_custody(data, read_search=False, *, exact_forms=True, verified_cd=No
             if binding:
                 expanded, path, directory = binding
                 target = Path(path).resolve()
-                if (not receipt_path(path, ancestors=True) and not receipt_path(directory, ancestors=True)
-                        and target.is_file()
-                        and target.name.casefold() not in {'text_lint.py', 'ultraship.py', 'ledger.py'}
-                        and clean_custody_rescan({**data, 'tool_input': {**tin, 'command': expanded}}, directory)):
-                    return
+                bound_store = receipt_path(path, ancestors=True) or receipt_path(directory, ancestors=True)
+                if bound_store:
+                    unresolved_denial = 'hard'
+                if (not bound_store and target.is_file()
+                        and target.name.casefold() not in {'text_lint.py', 'ultraship.py', 'ledger.py'}):
+                    rescan = custody_rescan({**data, 'tool_input': {**tin, 'command': expanded}}, directory)
+                    if rescan == 'clean':
+                        return
+                    if rescan == 'store':
+                        unresolved_denial = 'hard'
         joined = raw.replace('\\\n', '')
         account_command = normalized(joined)
         # A leading literal search pattern is data. Keep the full command for path and executable checks.
@@ -6074,7 +6091,9 @@ def receipt_custody(data, read_search=False, *, exact_forms=True, verified_cd=No
             def unread():
                 # Unreadable text proceeds only when it names no hook and holds no expansion or hidden program.
                 # A directory change, glob, path or interpreter could still reach a store or the hook.
-                return ('hard' if mentions_hook or obfuscated_shell(custody_source)
+                if mentions_hook:
+                    return 'hard'
+                return (unresolved_denial if obfuscated_shell(custody_source)
                         or re.search(r'[$`*?\[/~]|(?:^|[;&|(\s{])(?:cd|pushd|popd|\.\.?)(?=[\s;&|()]|$)'
                                      r'|(?:^|\s)-\w*[rRd]|--(?:r|d|files)', custody_source)
                         or any(base_folder in [*Path(path).parents]
@@ -6083,8 +6102,8 @@ def receipt_custody(data, read_search=False, *, exact_forms=True, verified_cd=No
                         or any(interpreter_name(word) or word in SHELL_INTERPRETERS | {'uv', 'uvx'}
                                for word in re.findall(r'[\w.+-]+', custody_source)) else 'soft')
 
-            # 'hard' means the command runs, imports or changes the hook or names a store; 'soft' means a word
-            # stayed unresolved where no hook name appears, so the call proceeds with an advisory warning.
+            # 'hard' and 'unresolved' both deny. Keep literal-form guidance for a scan that cannot resolve the command.
+            # 'soft' proceeds with an advisory warning.
             pending, seen, verdict = [custody_source], set(), advisory
             # `$(<file)` reads a file with no program word, so an unresolved file there is unknown text.
             if re.search(r'\$\(\s*<\s*["\']?[^\s)]*[$`]', custody_source):
@@ -6371,13 +6390,13 @@ def receipt_custody(data, read_search=False, *, exact_forms=True, verified_cd=No
                                         if (names[index][0] != 'python3' or not re.fullmatch(
                                                 r'"\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})"', arg_raw)
                                                 or any(unresolved_shell_word(raw) for raw, _, _, _ in arguments[:operand])):
-                                            return 'hard'
+                                            return unresolved_denial
                                         whole = shell_raw_words(literal_bindings_resolved(text, cwd_path, batch=True))
                                         if len(whole) != len(tokens):
-                                            return 'hard'
+                                            return unresolved_denial
                                         script_raw, script, _, _ = whole[[token[2] for token in tokens].index(arg_start)]
                                     if unresolved_shell_word(script_raw):
-                                        return 'hard'
+                                        return unresolved_denial
                                 if (not script.startswith('/') or receipt_path(script, ancestors=True)
                                         or installed_hook in resolved(script)
                                         or hook_name.search(os.path.basename(normalized(script)))):
@@ -7010,8 +7029,9 @@ def checks(data):
                  ' Keep the task. Report the blocked step and named rule to ' + superior + '.'
                  + (' If the brief names no superior, report it here.' if superior == 'the superior named in your brief' else '')
                  + ' Continue independent work within your authority.')
-        if grant_custody_denied == 'hard':
-            deny(RECEIPT_CUSTODY + '\nRule: custody-scope.')
+        if grant_custody_denied in ('hard', 'unresolved'):
+            reason = CUSTODY_UNRESOLVED if grant_custody_denied == 'unresolved' else RECEIPT_CUSTODY
+            deny(reason + '\nRule: custody-scope.')
         if grant_custody_denied:
             # An unresolved word proceeds with a warning only when no hidden program can hide behind it.
             if obfuscated_shell(str(tin.get('command', ''))):
