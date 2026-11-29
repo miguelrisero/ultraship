@@ -302,6 +302,176 @@ class TextLintTests(unittest.TestCase):
         self.assertEqual(positions, sorted(positions))
         self.assertIn('Write at most 25 words per sentence.', text_lint.INPUT_TEMPLATE)
 
+    CLEAN_HTML = b'<meta name="output-kind" content="result"><p>The review passes.</p>'
+
+    def html_file(self, name='body.html', body=CLEAN_HTML):
+        path = self.state.parents[1].resolve() / name
+        path.write_bytes(body)
+        path.chmod(0o600)
+        return {'path': str(path), 'sha256': hashlib.sha256(body).hexdigest(), 'bytes': len(body)}
+
+    def input_with_file(self, tool, reference):
+        event = self.input_event('input-one')
+        event['tool_name'] = 'mcp__bettercoding__' + tool
+        event['tool_input']['content'] = {'html_file': reference}
+        return event
+
+    def test_html_file_uses_inline_classification_and_prose_checks(self):
+        for tool in ('create_input', 'update_input'):
+            for body in (self.CLEAN_HTML + '<p>Café.</p>'.encode('utf-8'), b'<p>The review passes.</p>',
+                         self.CLEAN_HTML + b'<p>' + self.GLUED_TEXT.encode() + b'</p>'):
+                with self.subTest(tool=tool, body=body):
+                    event = self.input_with_file(tool, self.html_file(body=body))
+                    inline = self.input_event('input-one', body.decode('utf-8'))
+                    inline['tool_name'] = event['tool_name']
+                    expected = self.hook_output(inline)
+                    if expected and expected.get('permissionDecision') == 'deny':
+                        reason = self.hook_refusal(event)
+                        self.assertEqual(reason, expected['permissionDecisionReason'].split(' Receipt:')[0])
+                        self.assertFalse(self.last_receipt['resend_allowed'])
+                        encoded = json.dumps(event['tool_input'], sort_keys=True, separators=(',', ':')).encode()
+                        self.assertEqual(self.last_receipt['input_sha256'], hashlib.sha256(encoded).hexdigest())
+                    else:
+                        self.assertEqual(self.hook_output(event), expected)
+
+    def test_invalid_html_file_references_are_denied_with_named_reasons(self):
+        clean = self.html_file()
+        root = Path(clean['path']).parent
+        (root / 'nested').mkdir()
+        (root / 'dir-link').symlink_to(root / 'nested', target_is_directory=True)
+        nested = self.html_file('nested/body.html')
+        (root / 'file-link').symlink_to(clean['path'])
+        hard_linked = self.html_file('hard-linked.html')
+        os.link(hard_linked['path'], root / 'second-link')
+        group_writable = self.html_file('group-writable.html')
+        Path(group_writable['path']).chmod(0o620)
+        world_writable = self.html_file('world-writable.html')
+        Path(world_writable['path']).chmod(0o602)
+        cases = (
+            ('digest mismatch', {**clean, 'sha256': '0' * 64}, 'SHA-256 mismatch'),
+            ('invalid digest', {**clean, 'sha256': clean['sha256'].upper()}, '64 lowercase hex characters'),
+            ('empty file', self.html_file('empty.html', b''), '1 to 2097152 bytes'),
+            ('oversize', {**clean, 'bytes': 2097153}, '1 to 2097152 bytes'),
+            ('boolean size', {**clean, 'bytes': True}, '1 to 2097152 bytes'),
+            ('symlinked parent', {**nested, 'path': str(root / 'dir-link' / 'body.html')}, 'without following symlinks'),
+            ('symlinked file', {**clean, 'path': str(root / 'file-link')}, 'without following symlinks'),
+            ('hard link', hard_linked, 'exactly one hard link'),
+            ('group-writable', group_writable, 'group or other users'),
+            ('world-writable', world_writable, 'group or other users'),
+            ('directory', {**clean, 'path': str(root / 'nested')}, 'regular file'),
+            ('invalid UTF-8', self.html_file('invalid.html', b'\xff'), 'valid UTF-8'),
+            ('relative path', {**clean, 'path': './body.html'}, 'absolute NFC path'),
+            ('parent segment', {**clean, 'path': str(root) + '/nested/../body.html'}, 'absolute NFC path'),
+            ('dot segment', {**clean, 'path': str(root) + '/./body.html'}, 'absolute NFC path'),
+            ('repeated slash', {**clean, 'path': str(root) + '//body.html'}, 'absolute NFC path'),
+            ('trailing slash', {**clean, 'path': clean['path'] + '/'}, 'absolute NFC path'),
+            ('non-NFC path', {**clean, 'path': str(root / 'é.html')}, 'absolute NFC path'),
+            ('missing file', {**clean, 'path': str(root / 'missing.html')}, 'without following symlinks'),
+            ('null reference', None, 'html_file must be an object'),
+        )
+        for tool in ('create_input', 'update_input'):
+            for case, reference, finding in cases:
+                with self.subTest(tool=tool, case=case):
+                    event = self.input_with_file(tool, reference)
+                    self.assertIn(finding, self.hook_refusal(event))
+                    self.assertFalse(self.last_receipt['resend_allowed'])
+
+    @unittest.skipUnless(hasattr(os, 'O_PATH') and os.geteuid() != 0,
+                         'Requires O_PATH and a non-root user.')
+    def test_html_file_accepts_a_search_only_parent(self):
+        directory = self.state.parents[1].resolve() / 'search-only'
+        directory.mkdir()
+        reference = self.html_file('search-only/body.html')
+        directory.chmod(0o300)
+        try:
+            event = self.input_with_file('create_input', reference)
+            self.assertIsNone(self.hook_output(event))
+        finally:
+            directory.chmod(0o700)
+
+    @unittest.skipUnless(hasattr(os, 'O_PATH'), 'Requires O_PATH.')
+    def test_html_file_denies_fifo_without_opening_it_for_reading(self):
+        reference = self.html_file()
+        fifo = Path(reference['path']).with_name('body.fifo')
+        os.mkfifo(fifo)
+        reference['path'] = str(fifo)
+        real_open = os.open
+        with patch.object(text_lint.os, 'open', wraps=real_open) as opened:
+            with self.assertRaisesRegex(ValueError, 'content.html_file must be a regular file'):
+                text_lint.read_html_file(reference)
+        self.assertTrue(all(call.args[1] & os.O_PATH for call in opened.call_args_list))
+
+    @unittest.skipUnless(hasattr(os, 'O_PATH'), 'Requires O_PATH.')
+    def test_html_file_denies_a_reopened_descriptor_for_a_different_file(self):
+        reference = self.html_file()
+        other = self.html_file('other.html')
+        real_open = os.open
+
+        def open_other(path, flags, *args, **kwargs):
+            if str(path).startswith('/proc/self/fd/'):
+                path = other['path']
+            return real_open(path, flags, *args, **kwargs)
+
+        with patch.object(text_lint.os, 'open', side_effect=open_other):
+            with self.assertRaisesRegex(ValueError, 'read descriptor does not match the pinned file'):
+                text_lint.read_html_file(reference)
+
+    def test_html_file_denies_declared_size_mismatch_before_reading(self):
+        reference = self.html_file()
+        reference['bytes'] += 1
+        with patch.object(text_lint.os, 'fdopen', side_effect=AssertionError('The file must remain unread.')):
+            with self.assertRaisesRegex(ValueError, 'size mismatch with the declared bytes'):
+                text_lint.read_html_file(reference)
+
+    def test_html_file_denies_a_short_read_after_matching_stat_size(self):
+        reference = self.html_file(body=self.CLEAN_HTML + b'\n')
+        reference['sha256'] = hashlib.sha256(self.CLEAN_HTML).hexdigest()
+        real_fdopen = os.fdopen
+
+        def truncate_before_read(fd, *args, **kwargs):
+            Path(reference['path']).write_bytes(self.CLEAN_HTML)
+            return real_fdopen(fd, *args, **kwargs)
+
+        with patch.object(text_lint.os, 'fdopen', side_effect=truncate_before_read):
+            with self.assertRaisesRegex(ValueError, 'read count mismatch with the declared bytes'):
+                text_lint.read_html_file(reference)
+
+    def test_html_file_conflicts_with_every_present_inline_html_value(self):
+        reference = self.html_file()
+        for tool in ('create_input', 'update_input'):
+            for value in ('', None, self.CLEAN_HTML.decode('utf-8')):
+                with self.subTest(tool=tool, html=value):
+                    event = self.input_with_file(tool, reference)
+                    event['tool_input']['content']['html'] = value
+                    self.assertIn('Send exactly one of content.html and content.html_file.', self.hook_refusal(event))
+                    self.assertFalse(self.last_receipt['resend_allowed'])
+
+    def test_input_content_requires_an_html_source(self):
+        for tool in ('create_input', 'update_input'):
+            with self.subTest(tool=tool):
+                event = self.input_event('input-one', content={'title': 'A result'})
+                event['tool_name'] = 'mcp__bettercoding__' + tool
+                self.assertIn('Send exactly one of content.html and content.html_file.', self.hook_refusal(event))
+
+    def test_html_file_accepts_two_mib_and_json_encoded_content(self):
+        body = self.CLEAN_HTML.ljust(2097152, b' ')
+        event = self.input_with_file('create_input', self.html_file(body=body))
+        event['tool_input']['content'] = json.dumps(event['tool_input']['content'])
+        self.assertIsNone(self.hook_output(event))
+
+    def test_html_file_receipt_marker_uses_the_inline_resend_path(self):
+        self.seed(self.input_event('input-one'))
+        receipt_id = self.last_receipt['id']
+        marker = f'<!-- ultraship-receipt:{receipt_id} -->'.encode()
+        reference = self.html_file(body=self.CLEAN_HTML + marker)
+        event = self.input_with_file('create_input', reference)
+        invalid = self.input_with_file('create_input', {**reference, 'sha256': '0' * 64})
+        self.assertIn('SHA-256 mismatch', self.hook_refusal(invalid))
+        self.assertFalse((self.state / 'receipts' / (receipt_id + '.consumed')).exists())
+        self.assertIsNone(self.hook_output(event))
+        self.assertTrue((self.state / 'receipts' / (receipt_id + '.consumed')).exists())
+        self.assertIn('Receipt is consumed.', self.hook_refusal(event))
+
     def test_unclassified_input_requires_classification_before_retry(self):
         for tool in ('create_input', 'update_input'):
             with self.subTest(tool=tool):

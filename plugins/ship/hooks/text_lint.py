@@ -13,6 +13,7 @@ import re
 import stat
 import sys
 import tempfile
+import unicodedata
 import uuid
 
 # Short word-number fusions such as `deadline2026` or `by8November00`; hex digests and `b1a2c3d4e` task IDs pass.
@@ -161,7 +162,100 @@ def sendmessage_body(args):
     return args.get('message') or args.get('content') or ''
 
 
+def read_html_file(reference):
+    if not isinstance(reference, dict):
+        raise ValueError('content.html_file must be an object.')
+    path, digest, size = (reference.get(field) for field in ('path', 'sha256', 'bytes'))
+    parts = path.split('/') if isinstance(path, str) else []
+    if (len(parts) < 2 or parts[0] or any(part in ('', '.', '..') for part in parts[1:])
+            or not unicodedata.is_normalized('NFC', path) or re.search(r'[\x00\ud800-\udfff]', path)):
+        raise ValueError('content.html_file.path must be an absolute NFC path without empty or dot segments.')
+    if type(size) is not int or not 1 <= size <= 2097152:
+        raise ValueError('content.html_file.bytes must be an integer from 1 to 2097152 bytes.')
+    if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
+        raise ValueError('content.html_file.sha256 must contain 64 lowercase hex characters.')
+
+    directory_flags = getattr(os, 'O_PATH', os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    read_flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK | os.O_NOCTTY
+    pinned = None
+    try:
+        directory = os.open('/', directory_flags)
+        try:
+            for part in parts[1:-1]:
+                child = os.open(part, directory_flags, dir_fd=directory)
+                os.close(directory)
+                directory = child
+            if hasattr(os, 'O_PATH'):
+                # Check the type before a device driver can block a read-open.
+                pin = os.open(parts[-1], os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory)
+                try:
+                    pinned = os.fstat(pin)
+                    if stat.S_ISLNK(pinned.st_mode):
+                        raise ValueError('content.html_file must be a regular file. Open it without following symlinks.')
+                    if not stat.S_ISREG(pinned.st_mode):
+                        raise ValueError('content.html_file must be a regular file.')
+                    fd = os.open(f'/proc/self/fd/{pin}', read_flags)
+                finally:
+                    os.close(pin)
+            else:
+                fd = os.open(parts[-1], read_flags | os.O_NOFOLLOW, dir_fd=directory)
+        finally:
+            os.close(directory)
+        try:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise ValueError('content.html_file must be a regular file.')
+            if pinned is not None and (info.st_dev, info.st_ino) != (pinned.st_dev, pinned.st_ino):
+                raise ValueError('content.html_file read descriptor does not match the pinned file.')
+            if info.st_nlink != 1:
+                raise ValueError('content.html_file must have exactly one hard link.')
+            if info.st_uid != os.geteuid():
+                raise ValueError('content.html_file must belong to the effective user.')
+            if info.st_mode & 0o022:
+                raise ValueError('content.html_file must deny write permission to group or other users.')
+            if info.st_size != size:
+                raise ValueError('content.html_file size mismatch with the declared bytes.')
+            with os.fdopen(fd, 'rb', closefd=False) as source:
+                data = source.read(size + 1)
+        finally:
+            os.close(fd)
+    except OSError:
+        raise ValueError('Could not open or read content.html_file without following symlinks.') from None
+    if len(data) != size:
+        raise ValueError('content.html_file read count mismatch with the declared bytes.')
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise ValueError('content.html_file SHA-256 mismatch.')
+    try:
+        return data.decode('utf-8')
+    except UnicodeDecodeError:
+        raise ValueError('content.html_file must contain valid UTF-8.') from None
+
+
+def input_for_inspection(event):
+    tool, args = event.get('tool_name', ''), event.get('tool_input')
+    if not isinstance(tool, str) or not tool.endswith(('create_input', 'update_input')):
+        return event
+    content = args.get('content') if isinstance(args, dict) else None
+    if isinstance(content, str):
+        try:
+            content = json.loads(content)
+        except ValueError:
+            raise ValueError('Input content must be a JSON object.') from None
+    if not isinstance(content, dict):
+        raise ValueError('Input content must be an object with content.html or content.html_file.')
+    if ('html' in content) == ('html_file' in content):
+        raise ValueError('Send exactly one of content.html and content.html_file.')
+    if 'html_file' in content:
+        # Only inspection gets the decoded body; refusal receipts hash the original arguments.
+        content = dict(content)
+        content['html'] = read_html_file(content.pop('html_file'))
+    if content is args.get('content'):
+        return event
+    return {**event, 'tool_input': {**args, 'content': content}}
+
+
 def outgoing(event):
+    event = input_for_inspection(event)
     findings, remedies, formatting_only = [], [], True
 
     def collect(function, *args):
@@ -189,12 +283,8 @@ def outgoing(event):
                 if not SUBAGENT.fullmatch(str(args.get('to', '')).strip()):  # A brief to a child carries its restrictions.
                     collect(hold_wall, text)
         elif tool.endswith(('create_input', 'update_input')):
-            content = args.get('content')
-            if content is None:  # Metadata-only writes carry no new owner text.
-                return
-            if isinstance(content, str):
-                content = json.loads(content)
-            body = content.get('html', '')
+            content = args['content']
+            body = content['html']
             kinds = VisibleText(body).kinds
             valid_kind = len(kinds) == 1 and kinds[0] in ('decision', 'result')
             if not valid_kind:
@@ -273,6 +363,7 @@ def input_identity(event):
             if isinstance(content, dict):
                 content = dict(content)
                 content.pop('html', None)
+                content.pop('html_file', None)
                 content.pop('title', None)
                 args['content'] = content
     identity = {
@@ -445,8 +536,9 @@ def hook(event, parse_error=None):
     try:
         if parse_error is not None:
             raise parse_error
+        inspected = input_for_inspection(event)
         try:
-            parent = citation(event)
+            parent = citation(inspected)
             if parent:
                 receipt = read_receipt(parent)
                 owner = receipt.get('agent_id')
@@ -459,7 +551,7 @@ def hook(event, parse_error=None):
             retry = ' Remove the receipt marker and resend with the same action, recipient and scope.'
             raise
         if event.get('tool_name') not in ('Agent', 'Task'):
-            outgoing(event)
+            outgoing(inspected)
         return
     except FormatError as exc:
         template = PEER_TEMPLATE if event.get('tool_name') == 'SendMessage' else INPUT_TEMPLATE
