@@ -27,6 +27,7 @@ class DecisionTests(unittest.TestCase):
             'refusal': '  The `pr_url` field is missing.\r\n\n## Bindings\n```\n\t',
             'conditions': ['Keep the `test` field.  \n\tKeep its selector.', 'Keep publication blocked.'],
         }
+        self.expected['correction'] = {'field': 'pr_url', 'value': self.expected['pr_url']}
         self.sections = {
             'Ruling': {'scope': 'fixture row', 'grant': 'CoC decisions (standing grant)',
                        'ordinal': 2, 'field': 'pr_url'},
@@ -128,7 +129,7 @@ class DecisionTests(unittest.TestCase):
 
     def test_ambiguous_correction_labels_fail_without_echoing_input(self):
         for field in ('bindings.pr_url', 'pull_request_url', 'row_extent', 'decision.pr_url',
-                      'decision.path', 'decision..row_extent'):
+                      'decision..row_extent'):
             with self.subTest(field=field):
                 self.sections['Ruling']['field'] = field
                 self.sections['Corrected field'] = {'field': field, 'value': 'synthetic value'}
@@ -141,20 +142,57 @@ class DecisionTests(unittest.TestCase):
         field = 'proposal_sha256'
         self.sections['Ruling']['field'] = field
         self.sections['Corrected field'] = {'field': field, 'value': 'e' * 64}
+        self.expected['correction'] = self.sections['Corrected field'].copy()
         self.assert_refused('value')
-        self.sections['Corrected field']['value'] = self.sections['Frozen proposal']['sha256']
+        digest = self.sections['Frozen proposal']['sha256']
+        self.sections['Corrected field']['value'] = digest
+        self.expected['correction']['value'] = digest
         result = self.run_checker(draft=self.document(), reference=json.dumps(self.expected))
         self.assertEqual(result.returncode, 0, result.stderr)
 
-    def test_namespaced_decision_field_passes(self):
-        field = 'decision.row_extent'
-        self.sections['Ruling']['field'] = field
-        self.sections['Corrected field'] = {'field': field, 'value': 'lines 7–12'}
+    def set_custom_correction(self):
+        self.sections['Ruling']['field'] = 'decision.row_extent'
+        self.sections['Corrected field'] = {'field': 'decision.row_extent', 'value': 'lines 7–12'}
+        self.expected['correction'] = {'field': 'decision.row_extent', 'value': 'lines 7–12'}
+
+    def test_unverified_namespaced_label_fails(self):
+        self.set_custom_correction()
+        for label in ('decision.synthetic_alias', 'decision.path'):
+            with self.subTest(label=label):
+                self.sections['Ruling']['field'] = label
+                self.sections['Corrected field']['field'] = label
+                self.assert_refused('field')
+
+    def test_changed_value_under_verified_label_fails(self):
+        self.set_custom_correction()
+        self.sections['Corrected field']['value'] = 'synthetic value'
+        self.assert_refused('value')
+
+    def test_matching_namespaced_decision_field_passes(self):
+        self.set_custom_correction()
         result = self.run_checker(draft=self.document(), reference=json.dumps(self.expected))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, '')
 
-    def test_reference_has_exactly_six_fields(self):
+    def test_reference_value_must_keep_its_type(self):
+        self.sections['Ruling']['field'] = 'ordinal'
+        self.sections['Corrected field'] = {'field': 'ordinal', 'value': 2}
+        self.expected['correction'] = {'field': 'ordinal', 'value': 2.0}
+        self.assert_refused('value')
+        self.expected['correction']['value'] = 2
+        result = self.run_checker(draft=self.document(), reference=json.dumps(self.expected))
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_reference_requires_one_complete_correction(self):
+        del self.expected['correction']['value']
+        self.assert_refused('value')
+        self.expected['correction']['another'] = {'field': 'branch', 'value': 'fix/elsewhere'}
+        self.expected['correction']['value'] = self.expected['pr_url']
+        self.assert_refused('correction')
+        del self.expected['correction']
+        self.assert_refused('correction')
+
+    def test_reference_rejects_extra_bindings_and_requires_refusal(self):
         self.expected['repository'] = 'bettergroupinc/fixture'
         self.assert_refused('reference')
         del self.expected['repository']

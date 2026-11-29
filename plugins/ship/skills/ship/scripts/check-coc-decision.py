@@ -150,23 +150,27 @@ def draft_fields(content):
         require(type(value) is type(canonical[field]) and value == canonical[field],
                 'value', 'differs from the named field')
     else:
-        reserved = canonical.keys() | {'pr', 'pr_number', 'pull_request_url', 'path', 'sha256',
-                                       'field', 'value', 'proposal_head'}
         require(re.fullmatch(r'decision\.[a-z][a-z0-9]*(?:_[a-z0-9]+)*', field)
-                and field.removeprefix('decision.') not in reserved,
+                and field.removeprefix('decision.') not in canonical,
                 'field', 'invalid correction label')
         text(value, 'value')
-    return fields
+    return fields, correction
 
 
 def main():
     try:
         require(len(sys.argv) == 3, 'arguments', 'expected a draft and a reference')
-        draft = draft_fields(read_file(sys.argv[1], 'draft'))
-        expected = record(parse_json(read_file(sys.argv[2], 'reference'), 'reference'), 'reference', FIELDS)
+        draft, correction = draft_fields(read_file(sys.argv[1], 'draft'))
+        expected = record(parse_json(read_file(sys.argv[2], 'reference'), 'reference'),
+                          'reference', (*FIELDS, 'correction'))
+        expected_correction = record(expected['correction'], 'correction', ('field', 'value'))
         validate_fields(expected)
         for field in FIELDS:
             require(draft[field] == expected[field], field, 'differs from reference')
+        require(correction['field'] == expected_correction['field'], 'field', 'differs from reference correction')
+        value, expected_value = correction['value'], expected_correction['value']
+        require(type(value) is type(expected_value) and value == expected_value,
+                'value', 'differs from reference correction')
     except ValueError as error:
         print(error, file=sys.stderr)
         return 1

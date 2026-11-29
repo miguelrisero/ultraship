@@ -24,9 +24,11 @@ The CoC performs these steps:
 2. Copy the nine parts below into the operative Markdown draft.
 3. Replace the synthetic values with the exact decision text and bindings.
 4. Obtain all six reference values independently of the draft.
-5. Put those values in a separate JSON reference.
-6. Run the checker on the exact draft to freeze and the separate reference.
-7. Freeze only the exact bytes that passed the check.
+5. Verify the sole corrected field and its exact replacement value independently of the draft.
+6. Confirm that any `decision.` label names a real field in the cited decision and refers only to that field.
+7. Put the verified values and correction in a separate JSON reference.
+8. Run the checker on the exact draft to freeze and the separate reference.
+9. Freeze only the exact bytes that passed the check.
 
 Require a new CoC check if any draft byte changes before freeze. Use ordinary UTF-8 files for both inputs.
 
@@ -68,7 +70,8 @@ Use the same correction label in `Ruling` and `Corrected field`.
 Repeat the exact template value for its canonical label. Use `pr_url` for the PR identity, including the title's PR number.
 Use `decision.<lowercase_snake_case>` only for a field unique to the underlying decision, such as `decision.row_extent`.
 Use a JSON string for that field's new value. Keep template labels and aliases out of the `decision.` namespace.
-Verify the single-field scope and the grant separately. The checker compares only the six reference fields with external evidence.
+Verify the single-field scope and the grant separately.
+The checker compares the six reference values, the correction label and the replacement value with the separate reference.
 
 ````markdown
 # CoC decision: PR #7 | Scope: fixture row | Correction: 2 | UTC: 2026-11-29T12:34:56Z
@@ -136,7 +139,8 @@ Verify the single-field scope and the grant separately. The checker compares onl
 
 ## Separate reference
 
-Include exactly these six keys. Copy the exact values from the verified evidence for each key.
+Include these six reference fields and one `correction` object. Use exactly `field` and `value` in that object.
+Keep the replacement value's JSON type and exact content. Use independently verified evidence for every value.
 
 ```json
 {
@@ -145,6 +149,7 @@ Include exactly these six keys. Copy the exact values from the verified evidence
   "writer": "writer--sol",
   "source_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
   "refusal": "  The `pr_url` field is missing.\nKeep this attempt pending.",
-  "conditions": ["Keep the `test` field.  \n\tKeep its selector.", "Keep publication blocked."]
+  "conditions": ["Keep the `test` field.  \n\tKeep its selector.", "Keep publication blocked."],
+  "correction": {"field": "pr_url", "value": "https://github.com/bettergroupinc/fixture/pull/7"}
 }
 ```
