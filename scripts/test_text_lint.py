@@ -389,6 +389,33 @@ class TextLintTests(unittest.TestCase):
         finally:
             directory.chmod(0o700)
 
+    @unittest.skipUnless(hasattr(os, 'O_PATH'), 'Requires O_PATH.')
+    def test_html_file_denies_fifo_without_opening_it_for_reading(self):
+        reference = self.html_file()
+        fifo = Path(reference['path']).with_name('body.fifo')
+        os.mkfifo(fifo)
+        reference['path'] = str(fifo)
+        real_open = os.open
+        with patch.object(text_lint.os, 'open', wraps=real_open) as opened:
+            with self.assertRaisesRegex(ValueError, 'content.html_file must be a regular file'):
+                text_lint.read_html_file(reference)
+        self.assertTrue(all(call.args[1] & os.O_PATH for call in opened.call_args_list))
+
+    @unittest.skipUnless(hasattr(os, 'O_PATH'), 'Requires O_PATH.')
+    def test_html_file_denies_a_reopened_descriptor_for_a_different_file(self):
+        reference = self.html_file()
+        other = self.html_file('other.html')
+        real_open = os.open
+
+        def open_other(path, flags, *args, **kwargs):
+            if str(path).startswith('/proc/self/fd/'):
+                path = other['path']
+            return real_open(path, flags, *args, **kwargs)
+
+        with patch.object(text_lint.os, 'open', side_effect=open_other):
+            with self.assertRaisesRegex(ValueError, 'read descriptor does not match the pinned file'):
+                text_lint.read_html_file(reference)
+
     def test_html_file_denies_declared_size_mismatch_before_reading(self):
         reference = self.html_file()
         reference['bytes'] += 1
@@ -399,14 +426,13 @@ class TextLintTests(unittest.TestCase):
     def test_html_file_denies_a_short_read_after_matching_stat_size(self):
         reference = self.html_file(body=self.CLEAN_HTML + b'\n')
         reference['sha256'] = hashlib.sha256(self.CLEAN_HTML).hexdigest()
-        fstat = os.fstat
+        real_fdopen = os.fdopen
 
-        def truncate_after_stat(fd):
-            info = fstat(fd)
+        def truncate_before_read(fd, *args, **kwargs):
             Path(reference['path']).write_bytes(self.CLEAN_HTML)
-            return info
+            return real_fdopen(fd, *args, **kwargs)
 
-        with patch.object(text_lint.os, 'fstat', side_effect=truncate_after_stat):
+        with patch.object(text_lint.os, 'fdopen', side_effect=truncate_before_read):
             with self.assertRaisesRegex(ValueError, 'read count mismatch with the declared bytes'):
                 text_lint.read_html_file(reference)
 

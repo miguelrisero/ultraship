@@ -176,6 +176,8 @@ def read_html_file(reference):
         raise ValueError('content.html_file.sha256 must contain 64 lowercase hex characters.')
 
     directory_flags = getattr(os, 'O_PATH', os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    read_flags = os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK | os.O_NOCTTY
+    pinned = None
     try:
         directory = os.open('/', directory_flags)
         try:
@@ -183,15 +185,28 @@ def read_html_file(reference):
                 child = os.open(part, directory_flags, dir_fd=directory)
                 os.close(directory)
                 directory = child
-            # A FIFO must fail fstat checks without blocking open.
-            fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
-                         | os.O_NONBLOCK | os.O_NOCTTY, dir_fd=directory)
+            if hasattr(os, 'O_PATH'):
+                # Check the type before a device driver can block a read-open.
+                pin = os.open(parts[-1], os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=directory)
+                try:
+                    pinned = os.fstat(pin)
+                    if stat.S_ISLNK(pinned.st_mode):
+                        raise ValueError('content.html_file must be a regular file. Open it without following symlinks.')
+                    if not stat.S_ISREG(pinned.st_mode):
+                        raise ValueError('content.html_file must be a regular file.')
+                    fd = os.open(f'/proc/self/fd/{pin}', read_flags)
+                finally:
+                    os.close(pin)
+            else:
+                fd = os.open(parts[-1], read_flags | os.O_NOFOLLOW, dir_fd=directory)
         finally:
             os.close(directory)
         try:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode):
                 raise ValueError('content.html_file must be a regular file.')
+            if pinned is not None and (info.st_dev, info.st_ino) != (pinned.st_dev, pinned.st_ino):
+                raise ValueError('content.html_file read descriptor does not match the pinned file.')
             if info.st_nlink != 1:
                 raise ValueError('content.html_file must have exactly one hard link.')
             if info.st_uid != os.geteuid():
