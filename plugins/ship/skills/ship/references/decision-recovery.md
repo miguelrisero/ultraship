@@ -27,10 +27,14 @@ The CoC performs these steps:
 5. Verify the sole corrected field and its exact replacement value independently of the draft.
 6. Confirm that any `decision.` label names a real field in the cited decision and refers only to that field.
 7. Put the verified values and correction in a separate JSON reference.
-8. Run the checker on the exact draft to freeze and the separate reference.
-9. Freeze only the exact bytes that passed the check.
+8. Verify the applying writer's exact role independently of the draft.
+9. Run the checker on the exact draft to freeze and the separate reference.
+10. Freeze only the exact bytes that passed the check.
+11. Calculate the frozen file's SHA-256.
+12. Match that digest against the checker's `draft_sha256` before delivery.
 
-Require a new CoC check if any draft byte changes before freeze. Use ordinary UTF-8 files for both inputs.
+Hold delivery on a missing or mismatched digest. Require a new CoC check if any draft byte changes.
+Use ordinary UTF-8 files for both inputs.
 
 ```sh
 python3 -I <ship-root>/skills/ship/scripts/check-coc-decision.py <draft.md> <expected.json>
@@ -38,6 +42,7 @@ python3 -I <ship-root>/skills/ship/scripts/check-coc-decision.py <draft.md> <exp
 
 The checker reads up to 64 KiB per file. It rejects a symlink at either named file.
 It treats cited paths as text and never opens them. Errors name only a field or section and a generic problem.
+On success, `draft_sha256` gives the SHA-256 of the exact draft bytes the checker read.
 A pass grants zero access or retry authority. Keep the refusal pending on any mismatch.
 
 Verify every grant term through its applicable route. Verify the cited decisions, their digests and the proposal separately.
@@ -54,6 +59,7 @@ Keep all original spaces and backticks inside the quoted strings. Use JSON escap
 Use an absolute path and a lowercase SHA-256 for each citation. List each past decision path once.
 Use the full GitHub PR URL and its exact `owner/repository`. Use full lowercase Git commit IDs.
 Use the lane's exact branch name and the applying writer's exact role, such as `writer--sol`.
+Use lowercase letters and digits in the role suffix. Separate suffix words with single hyphens.
 Match the ruling's scope and integer ordinal to the title. Use the exact applicable grant in the ruling.
 Use the same correction label in `Ruling` and `Corrected field`.
 
@@ -70,6 +76,7 @@ Use the same correction label in `Ruling` and `Corrected field`.
 Repeat the exact template value for its canonical label. Use `pr_url` for the PR identity, including the title's PR number.
 Use `decision.<lowercase_snake_case>` only for a field unique to the underlying decision, such as `decision.row_extent`.
 Use a JSON string for that field's new value. Keep template labels and aliases out of the `decision.` namespace.
+The checker also reserves `path`, `sha256`, `field`, `value` and `pr_number` in that namespace.
 Verify the single-field scope and the grant separately.
 The checker compares the six reference values, the correction label and the replacement value with the separate reference.
 

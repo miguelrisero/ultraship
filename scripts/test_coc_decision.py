@@ -1,4 +1,5 @@
 """Exercise the offline CoC draft contract with synthetic files."""
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -69,7 +70,21 @@ class DecisionTests(unittest.TestCase):
         result = self.run_checker(draft=self.document(), reference=json.dumps(self.expected))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, '')
-        self.assertEqual(result.stdout, 'preflight passed; zero access or retry authority\n')
+
+    def test_success_reports_digest_of_exact_draft_bytes(self):
+        self.sections['Next action'] = 'Verify the café fixture.'
+        draft = self.document().replace(r'é', 'é')
+        reference = json.dumps(self.expected)
+        for content in (draft, draft.removesuffix('\n')):
+            with self.subTest(final_lf=content.endswith('\n')):
+                raw = content.encode('utf-8')
+                self.draft.write_bytes(raw)
+                result = self.run_checker(reference=reference)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stderr, '')
+                digest = hashlib.sha256(raw).hexdigest()
+                self.assertEqual(result.stdout,
+                                 f'preflight passed: draft_sha256={digest}; zero access or retry authority\n')
 
     def test_required_url_cannot_be_omitted(self):
         del self.sections['Bindings']['pr_url']
@@ -84,6 +99,19 @@ class DecisionTests(unittest.TestCase):
                 self.sections['Bindings'][key] = self.expected[key]
         self.expected['pr_url'] = 'https://github.com/bettergroupinc/fixture/pull/8'
         self.assert_refused('pr_url')
+
+    def test_applying_writer_role_shape_and_exact_reference(self):
+        self.expected['writer'] = 'writer--fixture-2'
+        self.sections['Bindings']['writer'] = 'writer--fixture-2'
+        result = self.run_checker(draft=self.document(), reference=json.dumps(self.expected))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.expected['writer'] = 'writer--fixture-3'
+        self.assert_refused('writer')
+        for role in ('writer--', 'writer--not a role', 'reviewer--fixture-2'):
+            with self.subTest(role=role):
+                self.expected['writer'] = role
+                self.sections['Bindings']['writer'] = role
+                self.assert_refused('writer')
 
     def test_condition_text_and_order_must_match(self):
         for conditions in (['Keep the `test` field.\n\tKeep its selector.', self.expected['conditions'][1]],
@@ -157,10 +185,18 @@ class DecisionTests(unittest.TestCase):
 
     def test_unverified_namespaced_label_fails(self):
         self.set_custom_correction()
-        for label in ('decision.synthetic_alias', 'decision.path'):
-            with self.subTest(label=label):
+        self.sections['Ruling']['field'] = 'decision.synthetic_alias'
+        self.sections['Corrected field']['field'] = 'decision.synthetic_alias'
+        self.assert_refused('field')
+
+    def test_reference_cannot_authorize_reserved_namespaced_labels(self):
+        self.set_custom_correction()
+        for key in ('path', 'sha256', 'field', 'value', 'pr_number', 'pr_url'):
+            with self.subTest(key=key):
+                label = f'decision.{key}'
                 self.sections['Ruling']['field'] = label
                 self.sections['Corrected field']['field'] = label
+                self.expected['correction']['field'] = label
                 self.assert_refused('field')
 
     def test_changed_value_under_verified_label_fails(self):

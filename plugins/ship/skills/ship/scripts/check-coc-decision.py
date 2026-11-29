@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Compare a CoC Markdown draft with a separate offline reference."""
 from datetime import datetime
+import hashlib
 import json
 import os
 import re
@@ -19,6 +20,7 @@ SECTIONS = ('Ruling', 'Writer refusal', 'Past decisions', 'Corrected field', 'Bi
             'Frozen proposal', 'Unchanged conditions', 'Next action')
 BINDINGS = ('pr_url', 'branch', 'writer', 'source_commit')
 FIELDS = (*BINDINGS, 'refusal', 'conditions')
+RESERVED_LABELS = {'path', 'sha256', 'field', 'value', 'pr_number'}
 
 
 def require(condition, field, problem='invalid'):
@@ -35,6 +37,10 @@ def read_file(filename, label):
     except OSError:
         raise ValueError(f'{label}: cannot read file') from None
     require(len(data) <= MAX_BYTES, label, 'exceeds 64 KiB')
+    return data
+
+
+def decode(data, label):
     try:
         return data.decode('utf-8')
     except UnicodeDecodeError:
@@ -80,7 +86,7 @@ def match(value, pattern, field):
 def validate_fields(fields):
     pr = match(fields['pr_url'], PR_URL, 'pr_url')
     match(text(fields['branch'], 'branch'), r'[^\s\x00-\x1f\x7f]+', 'branch')
-    match(fields['writer'], r'writer--(?:sol|sonnet|fable52)', 'writer')
+    match(fields['writer'], r'writer--[a-z0-9]+(?:-[a-z0-9]+)*', 'writer')
     match(fields['source_commit'], OID, 'source_commit')
     text(fields['refusal'], 'refusal')
     require(isinstance(fields['conditions'], list), 'conditions', 'array required')
@@ -151,7 +157,7 @@ def draft_fields(content):
                 'value', 'differs from the named field')
     else:
         require(re.fullmatch(r'decision\.[a-z][a-z0-9]*(?:_[a-z0-9]+)*', field)
-                and field.removeprefix('decision.') not in canonical,
+                and field.removeprefix('decision.') not in (canonical.keys() | RESERVED_LABELS),
                 'field', 'invalid correction label')
         text(value, 'value')
     return fields, correction
@@ -160,9 +166,10 @@ def draft_fields(content):
 def main():
     try:
         require(len(sys.argv) == 3, 'arguments', 'expected a draft and a reference')
-        draft, correction = draft_fields(read_file(sys.argv[1], 'draft'))
-        expected = record(parse_json(read_file(sys.argv[2], 'reference'), 'reference'),
-                          'reference', (*FIELDS, 'correction'))
+        draft_bytes = read_file(sys.argv[1], 'draft')
+        draft, correction = draft_fields(decode(draft_bytes, 'draft'))
+        reference = decode(read_file(sys.argv[2], 'reference'), 'reference')
+        expected = record(parse_json(reference, 'reference'), 'reference', (*FIELDS, 'correction'))
         expected_correction = record(expected['correction'], 'correction', ('field', 'value'))
         validate_fields(expected)
         for field in FIELDS:
@@ -174,7 +181,8 @@ def main():
     except ValueError as error:
         print(error, file=sys.stderr)
         return 1
-    print('preflight passed; zero access or retry authority')
+    digest = hashlib.sha256(draft_bytes).hexdigest()
+    print(f'preflight passed: draft_sha256={digest}; zero access or retry authority')
     return 0
 
 
