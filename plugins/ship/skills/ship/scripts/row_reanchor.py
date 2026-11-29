@@ -20,6 +20,10 @@ class Refused(Exception):
     pass
 
 
+class PreWriteRefused(Refused):
+    pass
+
+
 def require(condition, reason):
     if not condition:
         raise Refused(reason)
@@ -276,7 +280,8 @@ def derive(old, new, base, head):
     for start, end, anchor, _ in anchors:
         require(base.find(anchor, previous) == origin + start, 'anchor is not the first occurrence on main')
         previous = origin + end
-    require(base.count(anchors[0][2]) == 1 and head.count(anchors[0][2]) == 1, 'anchor 1 must be unique')
+    if base.count(anchors[0][2]) != 1 or head.count(anchors[0][2]) != 1:
+        raise PreWriteRefused('anchor 1 must be unique')
     base_lines, head_lines = lines(base), lines(head)
     equal_blocks = [op for op in opcodes(base_lines, head_lines) if op[0] == 'equal']
     base_offsets, head_offsets = [0], [0]
@@ -422,10 +427,15 @@ def run(args):
         if not os.path.isabs(program):
             program = os.path.join(os.getcwd(), program)  # unnormalized: `link/..` keeps its meaning
 
+    # Keep pre-write checks local and suppress trace files, including configured Trace2 targets.
+    git_env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_TRACE')}
+    git_env.update(GIT_NO_LAZY_FETCH='1', GIT_ALLOW_PROTOCOL='',
+                   GIT_TRACE2='0', GIT_TRACE2_EVENT='0', GIT_TRACE2_PERF='0')
+
     def git(operation, *words, not_ancestor=None):
         try:
             return subprocess.run([program, '-c', 'core.fsmonitor=false', '-C', str(row_file.parent), *words],
-                                  check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE).stdout
+                                  check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=git_env).stdout
         except subprocess.CalledProcessError as error:
             if not_ancestor is not None and error.returncode == 1:
                 raise Refused(not_ancestor) from None
@@ -576,6 +586,9 @@ def main():
         parser.add_argument('--receipt-dir')
         run(parser.parse_args())
         return 0
+    except PreWriteRefused as error:
+        print('REFUSED: ' + str(error))
+        print('attempt=pre-write-refusal')
     except Refused as error:
         print('REFUSED: ' + str(error))
     except Exception as error:

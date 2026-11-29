@@ -216,7 +216,8 @@ class ApprovedTestAdaptationsTests(unittest.TestCase):
         for name in ROUTE_CARRIERS:
             route = section((SHIP / name).read_text(), '### Lane-owned row route')
             for requirement in (
-                'the writer runs the sanctioned re-anchor tool once per row, then commits the row file alone.',
+                'Tool re-anchor: allow one counted edit run per row.',
+                'The writer commits the row file alone after a successful edit.',
                 "The tool derives the paired `old` and `new` fields from the subject's new source text and keeps the identical mutant.",
                 'It refuses a change to any other field, and it prints no row text.',
                 "The writer's worktree has one user. No other command runs there while the tool runs.",
@@ -420,7 +421,7 @@ class ApprovedTestAdaptationsTests(unittest.TestCase):
                 self.assertTrue(selection in route, 'Each row needs a route before tool admission or execution.')
                 admission = 'For tool re-anchor or restoration only: Admit the writer with the [row re-anchor tool admission record]'
                 native = 'For a CoC-approved native exact-pair edit, use zero row re-anchor tool admissions and run no row re-anchor tool.'
-                tool_run = '2. Tool re-anchor: the writer runs the sanctioned re-anchor tool once per row'
+                tool_run = '2. Tool re-anchor: allow one counted edit run per row.'
                 self.assertEqual(route.count('[row re-anchor tool admission record]'), 1)
                 self.assertIn(native, route)
                 self.assertLess(route.index(selection), route.index(admission))
@@ -474,15 +475,19 @@ class ApprovedTestAdaptationsTests(unittest.TestCase):
 
     def test_native_exact_pair_attempt_accounting_requires_same_invocation_proof(self):
         reference = (SHIP / 'skills/ship/references/owner-decisions.md').read_text()
-        rule = section(reference, '## Native exact-pair tool attempt accounting')
+        self.assertIn('[pre-write proof](#pre-write-proof)',
+                      section(reference, '## Native exact-pair tool attempt accounting'))
+        self.assertIn('[pre-write proof](#pre-write-proof)',
+                      section(reference, '## Tool re-anchor pre-write refusals'))
+        rule = section(reference, '### Pre-write proof')
         for requirement in (
             'Count a prior invocation as zero runs only when all checks below pass.',
             'Bind the proof to the exact invocation, row ID, row file, worktree, frozen head and tool version.',
             "Verify the exact refusal against the named tool version's pre-write checks.",
             'Require a nonzero exit and zero generated authorization records from that invocation.',
             'Require identical row-file blob IDs immediately before and after that same invocation.',
-            'Confirm that the tool refused before any write to the row file.',
-            'Equal blob IDs alone prove no write order.',
+            'Confirm that the tool refused before any file write.',
+            'Equal row blob IDs alone prove no write order.',
             'Reference the proof in `prior_tool_refusal` in the lane-owned row evidence record.',
             'Keep the record content-free.',
         ):
@@ -491,7 +496,7 @@ class ApprovedTestAdaptationsTests(unittest.TestCase):
 
     def test_native_exact_pair_attempt_accounting_counts_writes_and_uncertain_refusals(self):
         reference = (SHIP / 'skills/ship/references/owner-decisions.md').read_text()
-        rule = section(reference, '## Native exact-pair tool attempt accounting')
+        rule = section(reference, '### Pre-write proof')
         for requirement in (
             'Count every successful invocation and every invocation that writes, even if a later action restores the file.',
             'Count the invocation if evidence is missing, ambiguous, or belongs to a different invocation.',

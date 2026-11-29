@@ -66,7 +66,7 @@ class ToolTests(unittest.TestCase):
         self.subject.write_text('outside_before\n' + self.head + 'outside_after\n')
         self.head_sha = self.commit()
 
-    def invoke(self, expected=0, reason=None, cwd=None, path=None, **overrides):
+    def invoke(self, expected=0, reason=None, cwd=None, path=None, trace_env=None, **overrides):
         before = self.row.read_bytes()
         options = {'row-file': str(self.row), 'row-id': 'target', 'subject': 'subject.txt',
                    'base': self.base, 'head': self.head_sha}
@@ -74,6 +74,7 @@ class ToolTests(unittest.TestCase):
         env = {**os.environ, 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1'}
         if path is not None:
             env['PATH'] = path
+        env.update(trace_env or {})
         result = subprocess.run([sys.executable if path is not None else 'python3', '-I', str(TOOL),
                                  *[word for key, value in options.items() for word in ('--' + key, value)]],
                                 capture_output=True, text=True, cwd=cwd, env=env)
@@ -970,9 +971,50 @@ class ToolTests(unittest.TestCase):
         before_blob = self.git('hash-object', '--no-filters', '--', self.row.name)
         _, output = self.invoke(2, 'anchor 1 must be unique')
         after_blob = self.git('hash-object', '--no-filters', '--', self.row.name)
-        self.assertEqual(output, 'REFUSED: anchor 1 must be unique\n')
+        self.assertEqual(output.splitlines(), ['REFUSED: anchor 1 must be unique', 'attempt=pre-write-refusal'])
         self.assertEqual(before_blob, after_blob)
+        self.assertFalse(record.parent.exists())
+
+        # Clear the duplicate, then verify that the next edit and its committed authorization both succeed.
+        self.subject.write_text(self.subject.read_text().removesuffix(block))
+        self.head_sha = self.commit()
+        _, output = self.invoke()
+        self.assertIn('changed_statements=2', output.splitlines())
         self.assertFalse(record.exists())
+        self.head_sha = self.commit()
+        self.invoke()
+        entry, = json.loads(record.read_bytes())['rows']
+        self.assertEqual((entry['row_id'], entry['changed_statements']), ('target', 0))
+
+    def test_anchor_refusal_does_not_write_git_traces(self):
+        old = 'unique_start\nremove()\nkeep()\nchange()\n'
+        new = 'unique_start\nkeep()\nreplace()\n'
+        self.setup_pair(old, new, old + 'unique_start\nremove()\n')
+        paths = [self.root / name for name in ('trace', 'trace2', 'event', 'perf')]
+        config = self.root / 'global.gitconfig'
+        config.write_text(f'[trace2]\n\teventTarget = {paths[2]}\n\tperfTarget = {paths[3]}\n')
+        _, output = self.invoke(2, 'anchor 1 must be unique', trace_env={
+            'GIT_TRACE': str(paths[0]), 'GIT_TRACE2': str(paths[1]), 'GIT_CONFIG_GLOBAL': str(config),
+        })
+        self.assertIn('attempt=pre-write-refusal', output.splitlines())
+        self.assertEqual([path.name for path in paths if path.exists()], [])
+        self.assertFalse(self.record_path().parent.exists())
+
+    def test_missing_promised_blob_refuses_without_fetching_it(self):
+        self.setup_pair()
+        upstream = self.root / 'upstream.git'
+        self.git('clone', '-q', '--bare', '.', str(upstream))
+        self.git('remote', 'add', 'origin', str(upstream))
+        self.git('config', 'remote.origin.promisor', 'true')
+        self.git('config', 'remote.origin.partialclonefilter', 'blob:none')
+        blob = self.git('rev-parse', f'{self.head_sha}:subject.txt')
+        objects = self.root / '.git/objects'
+        (objects / blob[:2] / blob[2:]).unlink()
+        before = sorted(objects.rglob('*'))
+        _, output = self.invoke(2, 'read head subject blob (Git exit 128)')
+        self.assertNotIn('attempt=pre-write-refusal', output)
+        self.assertEqual(sorted(objects.rglob('*')), before)
+        self.assertFalse(self.record_path().parent.exists())
 
     def test_edit_site_must_exist_at_head(self):
         self.setup_pair()
