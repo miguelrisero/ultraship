@@ -175,7 +175,7 @@ def read_html_file(reference):
     if not isinstance(digest, str) or not re.fullmatch(r'[0-9a-f]{64}', digest):
         raise ValueError('content.html_file.sha256 must contain 64 lowercase hex characters.')
 
-    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    directory_flags = getattr(os, 'O_PATH', os.O_RDONLY) | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
     try:
         directory = os.open('/', directory_flags)
         try:
@@ -184,8 +184,8 @@ def read_html_file(reference):
                 os.close(directory)
                 directory = child
             # A FIFO must fail fstat checks without blocking open.
-            fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC | os.O_NONBLOCK,
-                         dir_fd=directory)
+            fd = os.open(parts[-1], os.O_RDONLY | os.O_NOFOLLOW | os.O_CLOEXEC
+                         | os.O_NONBLOCK | os.O_NOCTTY, dir_fd=directory)
         finally:
             os.close(directory)
         try:
@@ -207,7 +207,7 @@ def read_html_file(reference):
     except OSError:
         raise ValueError('Could not open or read content.html_file without following symlinks.') from None
     if len(data) != size:
-        raise ValueError('content.html_file size mismatch with the declared bytes.')
+        raise ValueError('content.html_file read count mismatch with the declared bytes.')
     if hashlib.sha256(data).hexdigest() != digest:
         raise ValueError('content.html_file SHA-256 mismatch.')
     try:

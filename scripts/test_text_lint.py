@@ -350,7 +350,6 @@ class TextLintTests(unittest.TestCase):
         cases = (
             ('digest mismatch', {**clean, 'sha256': '0' * 64}, 'SHA-256 mismatch'),
             ('invalid digest', {**clean, 'sha256': clean['sha256'].upper()}, '64 lowercase hex characters'),
-            ('size mismatch', {**clean, 'bytes': clean['bytes'] + 1}, 'size mismatch'),
             ('empty file', self.html_file('empty.html', b''), '1 to 2097152 bytes'),
             ('oversize', {**clean, 'bytes': 2097153}, '1 to 2097152 bytes'),
             ('boolean size', {**clean, 'bytes': True}, '1 to 2097152 bytes'),
@@ -376,6 +375,40 @@ class TextLintTests(unittest.TestCase):
                     event = self.input_with_file(tool, reference)
                     self.assertIn(finding, self.hook_refusal(event))
                     self.assertFalse(self.last_receipt['resend_allowed'])
+
+    @unittest.skipUnless(hasattr(os, 'O_PATH') and os.geteuid() != 0,
+                         'Requires O_PATH and a non-root user.')
+    def test_html_file_accepts_a_search_only_parent(self):
+        directory = self.state.parents[1].resolve() / 'search-only'
+        directory.mkdir()
+        reference = self.html_file('search-only/body.html')
+        directory.chmod(0o300)
+        try:
+            event = self.input_with_file('create_input', reference)
+            self.assertIsNone(self.hook_output(event))
+        finally:
+            directory.chmod(0o700)
+
+    def test_html_file_denies_declared_size_mismatch_before_reading(self):
+        reference = self.html_file()
+        reference['bytes'] += 1
+        with patch.object(text_lint.os, 'fdopen', side_effect=AssertionError('The file must remain unread.')):
+            with self.assertRaisesRegex(ValueError, 'size mismatch with the declared bytes'):
+                text_lint.read_html_file(reference)
+
+    def test_html_file_denies_a_short_read_after_matching_stat_size(self):
+        reference = self.html_file(body=self.CLEAN_HTML + b'\n')
+        reference['sha256'] = hashlib.sha256(self.CLEAN_HTML).hexdigest()
+        fstat = os.fstat
+
+        def truncate_after_stat(fd):
+            info = fstat(fd)
+            Path(reference['path']).write_bytes(self.CLEAN_HTML)
+            return info
+
+        with patch.object(text_lint.os, 'fstat', side_effect=truncate_after_stat):
+            with self.assertRaisesRegex(ValueError, 'read count mismatch with the declared bytes'):
+                text_lint.read_html_file(reference)
 
     def test_html_file_conflicts_with_every_present_inline_html_value(self):
         reference = self.html_file()
