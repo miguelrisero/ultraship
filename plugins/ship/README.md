@@ -189,7 +189,10 @@ python3 -I <trusted ship plugin root>/skills/ship/scripts/delivery-receipt.py \
 Use the [approved named-check policy](skills/ship/SKILL.md#explicit-checks-on-an-unprotected-branch) for the exact pull request and head.
 Get the approved policy digest through its existing approval route.
 Keep `WATCH_CHECKS_IGNORE` unset or empty.
-The receipt takes one observation and requires a successful result from the named checker.
+The receipt verifies the canonical PR URL before the named checker takes its snapshot.
+The named checker verifies the repository, base, and head during the snapshot.
+The receipt requires Linux with readable `/proc` process data.
+The URL lookup has a 10-second deadline. The named snapshot has a 60-second deadline.
 The ordinary check route remains available. Its output cannot certify workflow identity or rerun freshness.
 
 Have a verifier check the verdict in a separately authenticated review record for the exact pull request and head.
@@ -214,8 +217,10 @@ Use these fields for the review record:
 
 Use a stable reviewer ID and a stable record reference. Use up to 200 ASCII letters, digits, or `._:/#-` in each field.
 Start each field with a letter or digit. Use the exact fields shown, with a passing verdict.
-Success prints one JSON receipt with the observation time, policy, workflow identity and run attempt for each check, and review reference.
-A refusal exits nonzero and prints zero receipts. The receipt describes one point in time.
+Success prints one JSON receipt with the policy, workflow identity, run attempts, and review reference.
+The `observation` interval begins before the URL lookup and ends after the named checker returns.
+A refusal exits nonzero and prints zero receipts.
+GitHub serves separate reads. A head, protection rule, or run attempt can change between reads or after its last check.
 Recheck evidence after a head change, CI rerun, or change to protection or review.
 
 ## Test

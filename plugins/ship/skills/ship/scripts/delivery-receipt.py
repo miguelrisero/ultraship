@@ -7,8 +7,10 @@ import json
 import os
 from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
+import time
 
 
 class Refused(Exception):
@@ -47,14 +49,70 @@ def evidence_file(path, digest, label):
     return path, obj
 
 
-def read_command(argv, reason):
+BOOT_ID = Path('/proc/sys/kernel/random/boot_id')
+
+
+def process_start(process):
+    fields = Path(f'/proc/{process.pid}/stat').read_text().rsplit(')', 1)[1].split()
+    require(tuple(map(int, fields[1:4])) == (os.getpid(), process.pid, process.pid),
+            'receipt cannot verify subprocess ownership')
+    return fields[19]
+
+
+def stop_group(process, boot, start):
+    # Keep the direct child waitable so its PID anchors the group through cleanup.
+    for signum in (signal.SIGTERM, signal.SIGKILL):
+        try:
+            os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOHANG | os.WNOWAIT)
+            require(BOOT_ID.read_text() == boot and process_start(process) == start,
+                    'receipt cannot verify subprocess ownership')
+        except (OSError, ValueError, IndexError):
+            raise Refused('receipt cannot verify subprocess ownership') from None
+        try:
+            os.killpg(process.pid, signum)
+        except ProcessLookupError:
+            break
+        except OSError:
+            raise Refused('receipt could not stop subprocess') from None
+        if signum == signal.SIGTERM:
+            time.sleep(5)
     try:
-        result = subprocess.run(argv, env={**os.environ, 'GH_HOST': 'github.com', 'GH_PROMPT_DISABLED': '1'},
-                                capture_output=True, text=True, encoding='utf-8')
-    except (OSError, UnicodeError):
+        process.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        raise Refused('receipt could not reap subprocess') from None
+
+
+def read_command(argv, reason, timeout):
+    try:
+        boot = BOOT_ID.read_text()
+    except OSError:
+        raise Refused('receipt requires Linux process information') from None
+    try:
+        process = subprocess.Popen(argv, env={**os.environ, 'GH_HOST': 'github.com', 'GH_PROMPT_DISABLED': '1'},
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                   start_new_session=True)
+    except OSError:
         raise Refused(reason) from None
-    require(result.returncode == 0 and not result.stderr, reason)
-    return result.stdout
+    try:
+        try:
+            start = process_start(process)
+        except (OSError, ValueError, IndexError):
+            raise Refused('receipt cannot verify subprocess ownership') from None
+        try:
+            output, errors = process.communicate(timeout=timeout)
+        except BaseException as error:
+            stop_group(process, boot, start)
+            if isinstance(error, subprocess.TimeoutExpired):
+                raise Refused('receipt observation timed out') from None
+            raise
+        require(process.returncode == 0 and not errors, reason)
+        return output.decode('utf-8')
+    except UnicodeError:
+        raise Refused(reason) from None
+    finally:
+        process.stdout.close()
+        process.stderr.close()
+        process.poll()
 
 
 def named_attempts(args, policy_path, count):
@@ -62,7 +120,7 @@ def named_attempts(args, policy_path, count):
     output = read_command([
         sys.executable, '-I', str(checker), args.pr, '0', '0',
         '--named-checks', str(policy_path), '--approved-policy-sha256', args.approved_policy_sha256,
-    ], 'named checker did not confirm success')
+    ], 'named checker did not confirm success', timeout=60)
     terminal = re.fullmatch(
         r'named-checks: success head=([0-9a-f]{40}) policy_sha256=([0-9a-f]{64})'
         r'((?: run=[1-9][0-9]* attempt=[1-9][0-9]*)+)\n', output)
@@ -96,24 +154,26 @@ def receipt(args):
                     for key in ('reviewer', 'evidence_ref')),
             'review does not confirm the expected PR and head')
 
-    attempts = named_attempts(args, policy_path, len(checks))
-    workflow_attempts = {}
-    for item, attempt in zip(checks, attempts, strict=True):
-        require(workflow_attempts.setdefault(item['workflow_id'], attempt) == attempt,
-                'named checker reported different attempts for one workflow')
-
-    # The named checker's terminal line omits the canonical PR URL.
+    started_at = datetime.now(timezone.utc)
+    # Resolve the URL before the checker takes its final run-attempt observations.
     reason = 'GitHub PR does not match the expected URL and head'
     current = json.loads(read_command([
         'gh', 'api', '--hostname', 'github.com', '--method', 'GET', f'repos/{pr[1]}/pulls/{pr[2]}',
-    ], reason), object_pairs_hook=unique_object)
+    ], reason, timeout=10), object_pairs_hook=unique_object)
     require(current['html_url'] == args.pr and type(current['number']) is int and current['number'] == policy['pr']
             and current['head']['sha'] == args.head and current['base']['ref'] == policy['base']
             and type(current['base']['repo']['id']) is int and current['base']['repo']['id'] == repository_id,
             reason)
+    attempts = named_attempts(args, policy_path, len(checks))
+    finished_at = datetime.now(timezone.utc)
+    require(finished_at >= started_at, 'receipt clock moved backwards')
+    workflow_attempts = {}
+    for item, attempt in zip(checks, attempts, strict=True):
+        require(workflow_attempts.setdefault(item['workflow_id'], attempt) == attempt,
+                'named checker reported different attempts for one workflow')
     return {
         'schema_version': 1, 'kind': 'advisory-delivery-receipt',
-        'observed_at': datetime.now(timezone.utc).isoformat(),
+        'observation': {'started_at': started_at.isoformat(), 'finished_at': finished_at.isoformat()},
         'pr_url': args.pr, 'repository_id': repository_id, 'base': policy['base'], 'head': args.head,
         'policy_sha256': args.approved_policy_sha256,
         'checks': [{**item, 'run_id': run, 'run_attempt': attempt}

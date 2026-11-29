@@ -4,20 +4,43 @@ The watcher tests own GitHub validation; they cannot catch a receipt emitted aft
 refusal or a misbound review, policy, or attempt. Reuse their GitHub responses
 and subprocess stub without adding a production test seam. Each call is synchronous.
 """
+from contextlib import chdir, redirect_stderr, redirect_stdout
 import copy
+from datetime import datetime
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
+import runpy
+import signal
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from test_named_watch_checks import BRANCH, CHECK, GH_STUB, HEAD, JOBS, REPO, ROOT, RUN, RUNS, WORKFLOW, fixture, response
 
 RECEIPT = ROOT / 'plugins/ship/skills/ship/scripts/delivery-receipt.py'
 PR = 'https://github.com/example/repo/pull/7'
+PR_ENDPOINT = f'{REPO}/pulls/7'
+RECEIPT_GH_STUB = GH_STUB.replace(
+    'index = counts.get(key, 0)',
+    f'''if counts.get({PR_ENDPOINT!r}):
+    values = fixture.get('after_canonical_lookup', {{}}).get(key, values)
+if key == fixture.get('stall_endpoint'):
+    import signal
+    def stopped(_signum, _frame):
+        (root / 'stub-stopped').touch()
+        sys.exit(1)
+    signal.signal(signal.SIGTERM, stopped)
+    print('synthetic API output must stay private', flush=True)
+    signal.alarm(75)
+    while True:
+        signal.pause()
+index = counts.get(key, 0)''',
+)
 
 
 class DeliveryReceiptTests(unittest.TestCase):
@@ -27,7 +50,7 @@ class DeliveryReceiptTests(unittest.TestCase):
             'schema_version': 1, 'repository_id': 17, 'pr_url': PR, 'head': HEAD,
             'reviewer': 'sol-reviewer-2', 'verdict': 'pass', 'evidence_ref': 'review:sol:record-42',
         }
-        self.data['api'][f'{REPO}/pulls/7'] = [response({
+        self.data['api'][PR_ENDPOINT] = [response({
             'html_url': PR, 'number': 7, 'head': {'sha': HEAD}, 'base': {'repo': {'id': 17}, 'ref': 'main'},
         })]
 
@@ -37,7 +60,7 @@ class DeliveryReceiptTests(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=scratch) as tmp:
             directory = Path(tmp)
             gh = directory / 'gh'
-            gh.write_text(GH_STUB, encoding='utf-8')
+            gh.write_text(RECEIPT_GH_STUB, encoding='utf-8')
             gh.chmod(0o755)
             sleep = directory / 'sleep'
             sleep.write_text('#!/bin/sh\nexit 99\n', encoding='utf-8')
@@ -51,14 +74,34 @@ class DeliveryReceiptTests(unittest.TestCase):
                 if review_bytes is None:
                     review_bytes = json.dumps(self.review).encode()
                 review.write_bytes(review_bytes)
-            result = subprocess.run([
-                sys.executable, '-I', str(RECEIPT), '--pr', pr, '--head', head,
+            args = [
+                str(RECEIPT), '--pr', pr, '--head', head,
                 '--named-checks', str(policy), '--approved-policy-sha256',
                 policy_digest or hashlib.sha256(policy_bytes).hexdigest(),
                 '--review', str(review), '--verified-review-sha256',
                 review_digest or hashlib.sha256(review_bytes or b'').hexdigest(),
-            ], cwd=ROOT, env={**os.environ, 'PATH': f'{directory}{os.pathsep}{os.environ["PATH"]}',
-                              'WATCH_CHECKS_IGNORE': ''}, capture_output=True, text=True)
+            ]
+            output, errors = io.StringIO(), io.StringIO()
+            env = {'PATH': f'{directory}{os.pathsep}{os.environ["PATH"]}', 'WATCH_CHECKS_IGNORE': ''}
+
+            def deadline(_signum, _frame):
+                raise AssertionError('receipt fixture exceeded its 90-second deadline')
+
+            # Run __main__ here so the fixture cannot strand a nested receipt process group.
+            self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0.0, 0.0), 'fixture needs an unused alarm')
+            previous = signal.signal(signal.SIGALRM, deadline)
+            try:
+                signal.setitimer(signal.ITIMER_REAL, 90)
+                with (chdir(ROOT), patch.object(sys, 'argv', args), patch.dict(os.environ, env),
+                      redirect_stdout(output), redirect_stderr(errors)):
+                    with self.assertRaises(SystemExit) as exit_result:
+                        runpy.run_path(str(RECEIPT), run_name='__main__')
+            finally:
+                signal.setitimer(signal.ITIMER_REAL, 0)
+                signal.signal(signal.SIGALRM, previous)
+            result = subprocess.CompletedProcess(args, exit_result.exception.code, output.getvalue(), errors.getvalue())
+            if self.data.get('stall_endpoint'):
+                self.assertTrue((directory / 'stub-stopped').exists(), 'receipt did not stop its GitHub child')
             counts = directory / 'counts.json'
             return result, json.loads(counts.read_text()) if counts.exists() else {}
 
@@ -83,6 +126,12 @@ class DeliveryReceiptTests(unittest.TestCase):
         self.assertEqual(result.stderr, '')
         receipt = json.loads(result.stdout)
         self.assertEqual(receipt['kind'], 'advisory-delivery-receipt')
+        observation = receipt['observation']
+        start = datetime.fromisoformat(observation['started_at'])
+        finish = datetime.fromisoformat(observation['finished_at'])
+        self.assertIsNotNone(start.utcoffset())
+        self.assertIsNotNone(finish.utcoffset())
+        self.assertLessEqual(start, finish)
         self.assertEqual((receipt['pr_url'], receipt['repository_id'], receipt['head']), (PR, 17, HEAD))
         self.assertEqual(receipt['policy_sha256'], hashlib.sha256(json.dumps(self.policy).encode()).hexdigest())
         self.assertEqual(receipt['checks'], [{**self.policy['checks'][0], 'run_id': 41, 'run_attempt': 3}])
@@ -158,6 +207,16 @@ class DeliveryReceiptTests(unittest.TestCase):
         self.data['pr'].append({**self.data['pr'][0], 'headRefOid': 'c' * 40})
         self.assertEqual(self.refuse('named checker did not confirm success')['pr'], 2)
 
+    def test_rerun_during_canonical_lookup_yields_no_stale_receipt(self):
+        pending = {**self.data['api'][RUN][0]['body'], 'run_attempt': 3,
+                   'status': 'queued', 'conclusion': None}
+        self.data['after_canonical_lookup'] = {
+            RUN: [response(pending)], RUNS: [response({'total_count': 1, 'workflow_runs': [pending]})],
+        }
+        counts = self.refuse('named checker did not confirm success')
+        self.assertEqual(counts[PR_ENDPOINT], 1)
+        self.assertEqual(counts[RUN], 1)
+
     def test_new_attempt_under_same_run_id_yields_no_receipt(self):
         rerun = {**self.data['api'][RUN][0]['body'], 'run_attempt': 3}
         self.data['api'][RUN].append(response(rerun))
@@ -181,6 +240,14 @@ class DeliveryReceiptTests(unittest.TestCase):
             with self.subTest(status=status):
                 self.data['api'][RUN][0]['body'].update(status=status, conclusion=conclusion)
                 self.assertEqual(self.refuse('named checker did not confirm success')[RUN], 1)
+
+    def test_timeout_refuses_without_printing_child_output(self):
+        self.data['stall_endpoint'] = PR_ENDPOINT
+        result, _ = self.run_receipt()
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout, '')
+        self.assertIn('timed out', result.stderr)
+        self.assertNotIn('synthetic API output must stay private', result.stderr)
 
     def test_missing_review_yields_no_receipt(self):
         self.review = None
