@@ -103,11 +103,12 @@ For Bash, the hook only checks the command text for `ultraship/row-review`, so a
 A re-anchor admission record lives at `row-reanchor/<agent ID>.json` in the hook state folder.
 It holds `pr`, `agent_id`, `row_file`, `row_id` and `expires_at` (UTC, at most 4 hours ahead).
 It holds `receipt_dir` only when the command carries ` --receipt-dir`, and the two paths must be equal.
+It holds `pairs` and `pairs_sha256` only when the command carries ` --pairs`, and both values must be equal.
 The shared record checks require a regular file owned by the hook user, at most 64 KiB, without group or world writes.
 The command must match its canonical protected row file and row ID.
 Only the driver and the main session write this folder through Write, Edit or NotebookEdit.
 The Bash custody check matches `ultraship/row-reanchor` as command text.
-The tool derives both fields from Git blobs, preserves the whole-file mutant hunks, and prints only results.
+The tool derives both fields from Git blobs, or takes them from a frozen pair file, preserves the whole-file mutant hunks, and prints only results.
 Keep the row task pending after a refusal. Record the outcome and request a permitted route from the driver.
 See the [lane-owned row route](skills/ship/SKILL.md#lane-owned-row-route) and its [tool admission record](skills/ship/references/owner-decisions.md#row-re-anchor-tool-admission-record).
 

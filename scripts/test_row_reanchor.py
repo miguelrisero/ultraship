@@ -3,6 +3,7 @@ from argparse import Namespace
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
 import fcntl
+import hashlib
 import importlib.util
 import io
 import json
@@ -1032,6 +1033,139 @@ class ToolTests(unittest.TestCase):
         self.setup_pair(old, new, old)
         self.invoke(2, 'anchor is not the first occurrence on main')
 
+    def test_later_anchor_matches_only_at_a_line_start(self):
+        # The second anchor `    )` is also the tail of the more indented `        )` line before it.
+        old = 'unique_start\nremove_first()\n    call(\n        inner(\n        )\n    )\n'
+        new = 'unique_start\n    call(\n        inner(\n        )\n    ) + 1\n'
+        grow = lambda text: text.replace('    call(\n', '    call(\n        grown(),\n')
+        self.setup_pair(old, new, grow(old))
+        _, output = self.invoke()
+        self.assertIn('changed_statements=2', output.splitlines())
+        row, = [row for row in tomllib.loads(self.row.read_text())['row'] if row['id'] == 'target']
+        self.assertEqual((row['old'], row['new']), (grow(old), grow(new)))
+
+    def test_first_anchor_may_start_inside_a_line(self):
+        old = 'value()\nremove_first()\nkeep()\nchange()\n'
+        new = 'value()\nkeep()\nchanged()\n'
+        head = old.replace('keep()\n', 'keep()\ngrown()\n')
+        self.setup_pair(old, new, head)
+        self.subject.write_text('lead = ' + old + 'tail\n')
+        self.base = self.commit()
+        self.subject.write_text('lead = ' + head + 'tail\n')
+        self.head_sha = self.commit()
+        _, output = self.invoke()
+        self.assertIn('changed_statements=2', output.splitlines())
+        row, = [row for row in tomllib.loads(self.row.read_text())['row'] if row['id'] == 'target']
+        self.assertEqual((row['old'], row['new']), (head, new.replace('keep()\n', 'keep()\ngrown()\n')))
+
+    def test_frozen_pair_refuses_the_same_edit_at_another_site(self):
+        old, new = 'def a():\n    return x > 0\n', 'def a():\n    return x < 0\n'
+        self.setup_pair(old, new, old)
+        self.subject.write_text('outside_before\n' + old + 'def b():\n    return x > 0\noutside_after\n')
+        self.base = self.commit()
+        wrong = {'id': 'target', 'old': 'def b():\n    return x > 0\n', 'new': 'def b():\n    return x < 0\n'}
+        # With `n1` and `n2` added below, a mapping that ignored block bounds would send line 2 onto `b()`.
+        for added in ('', 'n1\nn2\n'):
+            with self.subTest(added=added):
+                self.subject.write_text('outside_before\ndef a(y):\n    return x > 0\ndef b():\n    return x > 0\n'
+                                        + added + 'outside_after\n')
+                self.head_sha = self.commit()
+                self.invoke(2, 'mutant site moved', **self.freeze_pairs([wrong]))
+        right = {'id': 'target', 'old': 'def a(y):\n    return x > 0\n', 'new': 'def a(y):\n    return x < 0\n'}
+        self.invoke(**self.freeze_pairs([right]))
+
+    def test_frozen_pair_accepts_an_insertion_on_either_edge_of_a_pr_insertion(self):
+        self.setup_pair('p\nq\n', 'p\nm\nq\n', 'p\nn\nq\n')
+        for new in ('p\nm\nn\nq\n', 'p\nn\nm\nq\n'):
+            with self.subTest(new=new):
+                before, output = self.invoke(**self.freeze_pairs([{'id': 'target', 'old': 'p\nn\nq\n', 'new': new}]))
+                self.assertIn('changed_statements=2', output.splitlines())
+                self.row.write_bytes(before)
+
+    def test_frozen_pair_accepts_a_deletion_that_difflib_assigns_to_the_other_identical_line(self):
+        # The base diff deletes the second `x`; the head diff, with four added lines below, deletes the first.
+        old, new = 'p1\np2\np3\nx\nx\ns1\n', 'p1\np2\np3\nx\ns1\n'
+        added = 't1\nt2\nt3\nt4\n'
+        self.setup_pair(old, new, old + added)
+        pair = {'id': 'target', 'old': old + added, 'new': new + added}
+        _, output = self.invoke(**self.freeze_pairs([pair]))
+        self.assertIn('changed_statements=2', output.splitlines())
+
+    def freeze_pairs(self, rows, row_file=None, mode=0o444, extra=b'', raw=None):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        path = folder / 'pairs.json'
+        data = raw or json.dumps({'row_file': row_file or str(self.row), 'rows': rows}).encode() + extra
+        path.write_bytes(data)
+        path.chmod(mode)
+        return {'pairs': str(path), 'pairs-sha256': hashlib.sha256(data).hexdigest()}
+
+    def rewritten_anchor(self):
+        """Commit a head that rewrites a line inside the first anchor, as a PR that changes the guarded code does."""
+        self.setup_pair()
+        block = ''.join('    deleted_%s()\n' % i for i in range(11))
+        head_old = self.old.replace('begin()\n', 'begin(fast=True)\n')
+        self.subject.write_text('outside_before\n' + head_old + 'outside_after\n')
+        self.head_sha = self.commit()
+        return {'id': 'target', 'old': head_old,
+                'new': head_old.replace(block, '').replace('    argument,\n', '    replacement,\n')}
+
+    def test_frozen_pair_moves_a_row_whose_first_anchor_the_pr_rewrote(self):
+        entry = self.rewritten_anchor()
+        self.invoke(2, 'anchor 1 must be unique')
+        options = self.freeze_pairs([{'id': 'other', 'old': 'x', 'new': 'y'}, entry])
+        _, output = self.invoke(**options)
+        self.assertIn('changed_statements=2', output.splitlines())
+        self.assertIn('pairs_sha256=' + options['pairs-sha256'], output.splitlines())
+        row, = [row for row in tomllib.loads(self.row.read_text())['row'] if row['id'] == 'target']
+        self.assertEqual((row['old'], row['new']), (entry['old'], entry['new']))
+        self.head_sha = self.commit()
+        _, output = self.invoke(**options)
+        self.assertIn('changed_statements=0', output.splitlines())
+        record, = json.loads(self.record_path().read_bytes())['rows']
+        self.assertEqual(record['pairs_sha256'], options['pairs-sha256'])
+
+    def test_frozen_pair_keeps_the_identical_mutant_and_a_unique_head_old(self):
+        entry = self.rewritten_anchor()
+        for reason, old, new in (
+                ('whole-file mutant hunks differ', entry['old'], entry['new'].replace('replacement', 'other')),
+                ('whole-file mutant hunks differ', entry['old'], entry['old']),
+                ('pair old must be unique at head', self.old, self.new),
+                ('pair old must be unique at head', 'outside', 'inside')):
+            with self.subTest(reason=reason, old=old[:20], new=new[-30:]):
+                options = self.freeze_pairs([{'id': 'target', 'old': old, 'new': new}])
+                _, output = self.invoke(2, reason, **options)
+                self.assertEqual('attempt=pre-write-refusal' in output.splitlines(), reason.startswith('pair old'))
+        self.assertFalse(self.record_path().parent.exists())
+
+    def test_frozen_pair_file_guards(self):
+        entry = self.rewritten_anchor()
+        options = self.freeze_pairs([entry])
+        linked = self.freeze_pairs([entry])
+        os.link(linked['pairs'], linked['pairs'] + '.link')
+        link = Path(options['pairs']).with_name('link.json')
+        link.symlink_to(options['pairs'])
+        refused = 'pair file must hold one id, old and new entry for the row'
+        # Without the guard, the parser keeps the last `new` and the edit passes.
+        repeated = json.dumps({'row_file': str(self.row), 'rows': [entry]}).replace('"new": ', '"new": "x", "new": ')
+        for reason, overrides in (
+                ('pair file repeats a JSON key', self.freeze_pairs(None, raw=repeated.encode())),
+                ('pair file and its SHA-256 go together', {'pairs': options['pairs']}),
+                ('pair file and its SHA-256 go together', {'pairs-sha256': options['pairs-sha256']}),
+                ('pair file SHA-256 differs', {**options, 'pairs-sha256': '0' * 64}),
+                ('pair file must be absolute and canonical', {**options, 'pairs': 'pairs.json'}),
+                ('pair file must be absolute and canonical', {**options, 'pairs': str(link)}),
+                ('pair file must be a regular read-only file with one link', self.freeze_pairs([entry], mode=0o644)),
+                ('pair file must be a regular read-only file with one link', linked),
+                ('pair file exceeds 1 MiB', self.freeze_pairs([entry], extra=b' ' * reanchor.PAIR_BYTES)),
+                ('pair file must name this row file', self.freeze_pairs([entry], row_file=str(self.subject))),
+                (refused, self.freeze_pairs([{**entry, 'id': 'other'}])),
+                (refused, self.freeze_pairs([entry, entry])),
+                (refused, self.freeze_pairs([{**entry, 'claim': 'x'}])),
+                (refused, self.freeze_pairs([{**entry, 'new': None}]))):
+            with self.subTest(reason=reason, overrides=overrides):
+                self.invoke(2, reason, **overrides)
+        self.assertFalse(self.record_path().parent.exists())
+
     def test_frozen_row_statement_must_be_byte_identical(self):
         self.setup_pair()
         self.row.write_text(self.row.read_text().replace('claim =', 'claim  ='))
@@ -1197,6 +1331,48 @@ class HookTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertTrue(self.denied(command), self.reason)
                 self.assertIn('[--receipt-dir <abs>]', self.reason)
+
+    def test_exact_pairs_suffix(self):
+        pairs, digest = self.root / 'decisions/pairs.json', 'a' * 64
+        pairs.parent.mkdir()
+        suffix = f' --pairs {pairs} --pairs-sha256 {digest}'
+        restoration, receipts = ' --restoration ' + 'b' * 40, str(self.root / 'receipts')
+        self.assertTrue(self.denied(self.command + suffix), self.reason)  # the record names no pair file
+        self.assertIn('`pairs` and `pairs_sha256` equal', self.reason)
+        self.fields.update(pairs=str(pairs), pairs_sha256=digest)
+        self.write_record()
+        for command in (self.command + suffix, self.command + restoration + suffix):
+            with self.subTest(command=command):
+                self.assertFalse(self.denied(command), self.reason)
+        self.fields['receipt_dir'] = receipts
+        self.write_record()
+        self.assertFalse(self.denied(self.command + suffix + ' --receipt-dir ' + receipts), self.reason)
+        self.assertTrue(self.denied(self.command + ' --receipt-dir ' + receipts + suffix), self.reason)
+        del self.fields['receipt_dir']
+        self.write_record()
+        for command in (self.command, self.command + f' --pairs {pairs}', self.command + f' --pairs-sha256 {digest}',
+                        self.command + suffix.replace(digest, 'b' * 64), self.command + suffix.replace(digest, 'A' * 64),
+                        self.command + suffix.replace(str(pairs), str(pairs) + '2'), self.command + suffix * 2,
+                        self.command + suffix + restoration, self.command + f' --pairs-sha256 {digest} --pairs {pairs}'):
+            with self.subTest(command=command):
+                self.assertTrue(self.denied(command), self.reason)
+                self.assertIn('[--pairs <abs> --pairs-sha256 <hex>]', self.reason)
+
+    def test_pair_file_stays_outside_guarded_folders(self):
+        digest, link, real = 'a' * 64, self.root / 'link', self.root / 'real'
+        real.mkdir()
+        link.symlink_to(real, target_is_directory=True)
+        for value in (str(self.row.parent / 'pairs.json'), str(self.root / 'tests/Mutation/pairs.json'),
+                      str(self.state / 'pairs.json'), str(link / 'pairs.json'), str(self.root) + '/./pairs.json',
+                      'pairs.json'):
+            with self.subTest(value=value):
+                self.fields.update(pairs=value, pairs_sha256=digest)
+                self.write_record()
+                self.assertTrue(self.denied(self.command + f' --pairs {value} --pairs-sha256 {digest}'), self.reason)
+                self.assertIn('The pair file is a canonical absolute path outside', self.reason)
+        self.fields['pairs'] = str(real / 'pairs.json')
+        self.write_record()
+        self.assertFalse(self.denied(self.command + f' --pairs {real}/pairs.json --pairs-sha256 {digest}'), self.reason)
 
     def test_receipt_dir_matches_the_record_and_stays_outside_guarded_folders(self):
         self.fields['receipt_dir'] = None
