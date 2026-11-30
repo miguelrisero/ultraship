@@ -483,11 +483,17 @@ Keep the route's authority, independent review, execution admission and publicat
 Use exactly `python3 -I <plugin root>/skills/ship/scripts/row_reanchor.py --row-file <absolute path> --row-id <id> --subject <repository-relative path> --base <ref> --head <ref>`.
 On the restore route, append ` --restoration <commit>` with the full restoration commit SHA.
 When the PR rewrote the anchor text, append ` --pairs <absolute path> --pairs-sha256 <SHA-256>` after any ` --restoration`.
-The pair file is a frozen CoC decision file: a JSON object with `row_file` and `rows`.
-Each `rows` entry holds the row's `id` and its head `old` and `new`.
-The tool reads the pair file only when it is canonical, single-link, read-only, at most 1 MiB and matches the SHA-256.
+The pair file is a frozen CoC decision file in the CoC workspace's `.scratch/coc/rows/`: a JSON object with `row_file`, `rows`, `pr_url` and `head`.
+`row_file` is the canonical absolute row file path, equal to `--row-file`.
+Each `rows` entry holds exactly the row's `id` and its head `old` and `new`.
+`pr_url` names the draft PR, and `head` names the commit whose subject files the pairs match. The tool ignores both; the driver verifies them.
+Before the driver writes the admission record, it verifies the file's path and SHA256 and those bindings.
+It also verifies that each subject file has the same blob ID at the decision's `head` and at the run head.
+The driver records the pair file's path and SHA256 in the `decision` field of the [lane-owned row evidence record](#lane-owned-row-evidence-record).
+The tool reads the pair file only when it is canonical, single-link, read-only, at most 1 MiB and matches the SHA-256. It refuses a repeated JSON key.
 The tool takes the head pair from the file. It refuses unless that `old` appears once at the head.
 It also refuses unless the whole-file mutant hunks at the head equal those at the base.
+It also refuses unless each base edit maps to its head edit through lines that the PR left equal.
 The hook admits the pair options only when the record's `pairs` and `pairs_sha256` equal their values.
 Keep the pair file outside the row file's folder, every protected row path and the hook state folder.
 The tool writes its record `row-auth.json` and the lock under `ship/` in the worktree's Git directory.

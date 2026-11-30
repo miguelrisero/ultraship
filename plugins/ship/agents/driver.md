@@ -95,6 +95,7 @@ The scope also includes each qualifying selector repair under step 1.
    Use the [receipt-only row ID lookup](../skills/ship/references/owner-decisions.md#receipt-only-row-id-lookup) for verified CI evidence. Keep lookup and protected access separate.
    Apply [designated test repair](../skills/ship/references/owner-decisions.md#designated-test-repair) for a selector the PR's own diff makes unusable, with passing anchors and a frozen CoC decision.
    For tool re-anchor or restoration only: Admit the writer with the [row re-anchor tool admission record](../skills/ship/references/owner-decisions.md#row-re-anchor-tool-admission-record).
+   For a tool re-anchor with a pair file, verify the frozen CoC pair file and its bindings before that admission record.
    For a CoC-approved native exact-pair edit, use zero row re-anchor tool admissions and run no row re-anchor tool.
    Apply the [native exact-pair tool attempt accounting](../skills/ship/references/owner-decisions.md#native-exact-pair-tool-attempt-accounting) rule.
    Keep the native edit pending unless there are zero counted tool runs and no generated authorization record for the row.
@@ -223,6 +224,8 @@ The scope also includes each qualifying selector repair under step 1.
    Apply the same-test rule to re-anchors and claim changes.
    Compare each replacement with the row it replaces.
    For a designated test repair, require the same guarantee, identical claim and mutant, and an independent `ship:reviewer--sol` verdict.
+   For a tool re-anchor with a pair file, name the pair file's path and SHA256 in the reviewer brief and under `Readable files`.
+   The reviewer confirms that the record's `pairs_sha256` equals that SHA256 and that the pair guards the same site as the base row.
    The reviewer differs from the PR author and the writer, and reads rows only under its [reviewer admission record](../skills/ship/references/owner-decisions.md#reviewer-admission-record-for-protected-row-reads).
    Verify the producer and receipt under the [metadata-only receipt binding](../skills/ship/references/owner-decisions.md#metadata-only-receipt-binding) before dispatch. Keep the source outside content admission.
    The driver supplies read-only checkouts at the base and the frozen head. Admit each copy only when it contains an approved extent for that review.

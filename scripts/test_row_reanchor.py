@@ -1044,10 +1044,36 @@ class ToolTests(unittest.TestCase):
         row, = [row for row in tomllib.loads(self.row.read_text())['row'] if row['id'] == 'target']
         self.assertEqual((row['old'], row['new']), (grow(old), grow(new)))
 
-    def freeze_pairs(self, rows, row_file=None, mode=0o444, extra=b''):
+    def test_first_anchor_may_start_inside_a_line(self):
+        old = 'value()\nremove_first()\nkeep()\nchange()\n'
+        new = 'value()\nkeep()\nchanged()\n'
+        head = old.replace('keep()\n', 'keep()\ngrown()\n')
+        self.setup_pair(old, new, head)
+        self.subject.write_text('lead = ' + old + 'tail\n')
+        self.base = self.commit()
+        self.subject.write_text('lead = ' + head + 'tail\n')
+        self.head_sha = self.commit()
+        _, output = self.invoke()
+        self.assertIn('changed_statements=2', output.splitlines())
+        row, = [row for row in tomllib.loads(self.row.read_text())['row'] if row['id'] == 'target']
+        self.assertEqual((row['old'], row['new']), (head, new.replace('keep()\n', 'keep()\ngrown()\n')))
+
+    def test_frozen_pair_refuses_the_same_edit_at_another_site(self):
+        old, new = 'def a():\n    return x > 0\n', 'def a():\n    return x < 0\n'
+        self.setup_pair(old, new, old)
+        self.subject.write_text('outside_before\n' + old + 'def b():\n    return x > 0\noutside_after\n')
+        self.base = self.commit()
+        self.subject.write_text('outside_before\ndef a(y):\n    return x > 0\ndef b():\n    return x > 0\noutside_after\n')
+        self.head_sha = self.commit()
+        wrong = {'id': 'target', 'old': 'def b():\n    return x > 0\n', 'new': 'def b():\n    return x < 0\n'}
+        self.invoke(2, 'mutant site moved', **self.freeze_pairs([wrong]))
+        right = {'id': 'target', 'old': 'def a(y):\n    return x > 0\n', 'new': 'def a(y):\n    return x < 0\n'}
+        self.invoke(**self.freeze_pairs([right]))
+
+    def freeze_pairs(self, rows, row_file=None, mode=0o444, extra=b'', raw=None):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         path = folder / 'pairs.json'
-        data = json.dumps({'row_file': row_file or str(self.row), 'rows': rows}).encode() + extra
+        data = raw or json.dumps({'row_file': row_file or str(self.row), 'rows': rows}).encode() + extra
         path.write_bytes(data)
         path.chmod(mode)
         return {'pairs': str(path), 'pairs-sha256': hashlib.sha256(data).hexdigest()}
@@ -1098,7 +1124,10 @@ class ToolTests(unittest.TestCase):
         link = Path(options['pairs']).with_name('link.json')
         link.symlink_to(options['pairs'])
         refused = 'pair file must hold one id, old and new entry for the row'
+        # Without the guard, the parser keeps the last `new` and the edit passes.
+        repeated = json.dumps({'row_file': str(self.row), 'rows': [entry]}).replace('"new": ', '"new": "x", "new": ')
         for reason, overrides in (
+                ('pair file repeats a JSON key', self.freeze_pairs(None, raw=repeated.encode())),
                 ('pair file and its SHA-256 go together', {'pairs': options['pairs']}),
                 ('pair file and its SHA-256 go together', {'pairs-sha256': options['pairs-sha256']}),
                 ('pair file SHA-256 differs', {**options, 'pairs-sha256': '0' * 64}),

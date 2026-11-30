@@ -315,6 +315,22 @@ def anchored(old, base, head, a, b, edits):
     return head_old, head_new
 
 
+def unique_keys(pairs):
+    """A repeated key would let a reader approve the first value while the parser keeps the last."""
+    value = dict(pairs)
+    require(len(value) == len(pairs), 'pair file repeats a JSON key')
+    return value
+
+
+def site_kept(base, mutant, head, head_mutant):
+    """Map each base edit range through the lines the PR left equal; the head edit must land there."""
+    blocks = [op for op in opcodes(lines(base), lines(head)) if op[0] == 'equal']
+    ranges = [[(i, j) for tag, i, j, _, _ in opcodes(lines(before), lines(after)) if tag != 'equal']
+              for before, after in ((base, mutant), (head, head_mutant))]
+    return all(any(bi <= i <= j <= bj and k == hk + i - bi for _, bi, bj, hk, _ in blocks)
+               for (i, j), (k, _) in zip(*ranges))
+
+
 def exact_pair(path, digest, row_file, row_id):
     """Read the frozen head pair for one row; the hook binds the path and digest to the admission record."""
     require(os.path.isabs(path) and os.path.realpath(path) == path, 'pair file must be absolute and canonical')
@@ -325,7 +341,7 @@ def exact_pair(path, digest, row_file, row_id):
         data = handle.read(PAIR_BYTES + 1)
     require(len(data) <= PAIR_BYTES, 'pair file exceeds 1 MiB')
     require(hashlib.sha256(data).hexdigest() == digest, 'pair file SHA-256 differs')
-    value = json.loads(data.decode('utf-8'))
+    value = json.loads(data.decode('utf-8'), object_pairs_hook=unique_keys)
     require(isinstance(value, dict) and value.get('row_file') == row_file and isinstance(value.get('rows'), list),
             'pair file must name this row file')
     entries = [entry for entry in value['rows'] if isinstance(entry, dict) and entry.get('id') == row_id]
@@ -348,8 +364,10 @@ def derive(old, new, base, head, pair=None):
         if head.count(head_old) != 1:
             raise PreWriteRefused('pair old must be unique at head')
     require(head.count(head_old) == 1, 'head old count must be 1')
-    require(hunks(base, base.replace(old, new, 1)) == hunks(head, head.replace(head_old, head_new, 1)),
-            'whole-file mutant hunks differ')
+    mutant, head_mutant = base.replace(old, new, 1), head.replace(head_old, head_new, 1)
+    require(hunks(base, mutant) == hunks(head, head_mutant), 'whole-file mutant hunks differ')
+    # The anchor route maps its anchors through equal lines; a pair needs the same proof for its site.
+    require(pair is None or site_kept(base, mutant, head, head_mutant), 'mutant site moved')
     return head_old, head_new, len(edits)
 
 
