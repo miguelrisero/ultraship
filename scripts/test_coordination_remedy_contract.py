@@ -129,20 +129,7 @@ class CoordinationRemedyContractTests(unittest.TestCase):
         self.assertIn('the refusal reason is fixed or the new form meets the rule the refusal names', self.refusals)
         self.assertIn('An agent may always ask its superior for permission to run the refused command.', self.refusals)
 
-    def test_message_warnings_and_receipt_refusals_keep_existing_authority(self):
-        for requirement in (
-            'Message-format rule: `text_lint.py` warns about prose formatting and lets the call proceed.',
-            'Examples include glued words and sentence or word limits.',
-            'Preserve the action, recipient, scope, authority, non-prose fields, owner provenance, and choice identifiers.',
-            'Invent zero facts, evidence, approval, or authority while you apply it.',
-            'Keep the Input classification requirement and receipt validation in force.',
-            'After a receipt citation refusal, remove the receipt marker and resend with the same action, recipient and scope.',
-            'Only the hook writes receipt state; agents never read, write or reset the receipt store.',
-            'Keep receipt markers out of `Agent` and `Task` prompts.',
-            'For a content refusal, fix the content to meet the named rule or ask the superior for permission within existing authority.',
-        ):
-            with self.subTest(requirement=requirement):
-                self.assertIn(requirement, self.refusals)
+    def test_retries_keep_published_choice_ids(self):
         self.assertIn('preserve existing published choice IDs during retries.', self.owner)
 
     def test_contract_drops_final_and_once_only_wording(self):

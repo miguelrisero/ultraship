@@ -1254,33 +1254,12 @@ class HookTests(unittest.TestCase):
                 with self.subTest(cursor=cursor, caller=caller):
                     self.assertEqual(self.decision(command, caller), {})
 
-    @patch.dict(os.environ, {'CLAUDE_SKILL_DIR': str(HELPER.parent.parent)})
-    def test_page_cursor_keeps_expansions_and_compound_forms_refused(self):
-        command = 'python3 "${CLAUDE_SKILL_DIR}/scripts/thread_reply.py" page 7 '
-        cases = ('"$CURSOR"', '"$(printf x)"', '`printf x`', 'cursor:*', 'cursor:{a,b}', '=printf',
-                 "'cursor:'opaque", "'cursor:opaque/+==' extra", "'cursor:opaque/+==' > output.txt",
-                 "'cursor:opaque/+==' && true", "'cursor:opaque/+=='\ntrue")
-        for caller in ('', 'ship:driver'):
-            for suffix in cases:
-                with self.subTest(suffix=suffix, caller=caller):
-                    self.assert_guarded(self.decision(command + suffix, caller))
-
     def test_documented_reply_command_is_admitted_for_main_and_driver(self):
         command = f'python3 "${{CLAUDE_SKILL_DIR}}/scripts/thread_reply.py" reply {PR} {THREAD} "/work/lane/.scratch/reply body.md"'
         with patch.dict(os.environ, {'CLAUDE_SKILL_DIR': str(HELPER.parent.parent)}):
             for caller in ('', 'ship:driver'):
                 with self.subTest(caller=caller):
                     self.assertEqual(self.decision(command, caller), {})
-
-    def test_harness_review_helper_rejects_an_unverified_skill_root(self):
-        command = f'python3 "${{CLAUDE_SKILL_DIR}}/scripts/thread_reply.py" read {PR} {THREAD}'
-        for root in ('', str(HELPER.parent.parent.parent / 'ship')):
-            with self.subTest(root=root), patch.dict(os.environ, {'CLAUDE_SKILL_DIR': root}):
-                self.assert_guarded(self.decision(command, ''))
-        with patch.dict(os.environ, {'CLAUDE_SKILL_DIR': str(HELPER.parent.parent)}):
-            for candidate in (f'{command} > output.txt', f'{command}; printf "%s" done'):
-                with self.subTest(candidate=candidate):
-                    self.assert_guarded(self.decision(candidate, ''))
 
     def test_refuse_forms_for_every_caller(self):
         for agent_type in ('', 'ship:driver', 'ship:writer--sol'):

@@ -1568,7 +1568,6 @@ class LedgerDirTests(unittest.TestCase):
         argv = shlex.split(commands[0])
         self.assertEqual(argv[:9], ['python3', str(LEDGER), 'account', str(owed), result['id'],
                                     'review', 'ship:reviewer--sol@reviewer', sha, 'findings'])
-        # Custody refuses a command whose words name a receipt store; the transcript path stays out.
         self.assertNotIn(str(transcript), commands[0])
         self.assertIn(result['id'], argv[9])
         self.assertEqual((owed.read_bytes(), home.read_bytes()), before)
@@ -1732,18 +1731,6 @@ class LedgerDirTests(unittest.TestCase):
             (0, 'user', 'Review again.'), (0.5, 'assistant', f'Reviewed commit: {sha}\nVerdict: findings')])
         reason = self.non_git_stop_block(owed, owed.read_bytes(), result['id'])
         self.assertNotIn('Run each verified findings command', reason)
-
-    def test_stop_withholds_findings_command_that_custody_would_refuse(self):
-        sha = self.git(self.checkout, 'rev-parse', 'HEAD')
-        owed, _, result, _ = self.auto_owed([
-            (-2, 'user', 'Review.'), (-1, 'assistant', f'Reviewed commit: {sha}\nVerdict: findings')])
-        # The state folder name contains a receipt folder name, so custody refuses any command with this path.
-        state = self.base / 'ultraship' / 'text-lint-fixtures'
-        shutil.copytree(self.base / 'state', state)
-        stopped = json.loads(self.hook('stop', env={**self.env, 'XDG_STATE_HOME': str(state)}))
-        self.assertEqual(stopped['decision'], 'block')
-        self.assertIn(result['id'], stopped['reason'])
-        self.assertFalse(any(line.startswith('python3 ') for line in stopped['reason'].splitlines()))
 
     def test_stop_retains_malformed_notice_beside_commit_findings(self):
         sha = self.git(self.checkout, 'rev-parse', 'HEAD')

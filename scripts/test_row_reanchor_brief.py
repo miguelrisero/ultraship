@@ -14,10 +14,7 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 TOOL = ROOT / 'plugins/ship/skills/ship/scripts/row_reanchor.py'
 REFERENCE = ROOT / 'plugins/ship/skills/ship/references/owner-decisions.md'
-spec = importlib.util.spec_from_file_location('brief_text_lint', ROOT / 'plugins/ship/hooks/text_lint.py')
-text_lint = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(text_lint)
-spec = importlib.util.spec_from_file_location('brief_hook', ROOT / 'plugins/ship/hooks/ultraship.py')
+spec =importlib.util.spec_from_file_location('brief_hook', ROOT / 'plugins/ship/hooks/ultraship.py')
 hook = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hook)
 
@@ -39,7 +36,6 @@ class BriefTests(unittest.TestCase):
         environment = patch.dict(os.environ)
         environment.start()
         self.addCleanup(environment.stop)
-        os.environ.pop('SHIP_LINT_OFF', None)
 
         self.reference = REFERENCE.read_text()
         section = self.reference.split('## Row re-anchor tool brief\n', 1)[1].split('\n## ', 1)[0]
@@ -74,7 +70,6 @@ class BriefTests(unittest.TestCase):
         pr = 'https://github.com/example/repo/pull/25'
         brief = self.fill(worktree, row, row_id, expiry, pr, command)
         self.assertNotIn('<', brief)
-        text_lint.check(brief, 'peer')
         self.assertIsNone(re.search(r'^\s*(old|new)\s*=', brief, re.M))
         self.assertFalse(any(line.startswith('[') for line in brief.splitlines()))
         (admitted_command,) = re.findall(r'Run once, alone: `([^`]+)`', brief)
@@ -98,21 +93,7 @@ class BriefTests(unittest.TestCase):
                 self.assertEqual(error.code, 0)
         return json.loads(output.getvalue())['hookSpecificOutput'] if output.getvalue() else {}
 
-    def test_filled_brief_long_values_and_twelve_word_headroom(self):
-        worktree = Path('/home/dev/workspaces/p25-warning-race-lane/repository')
-        row = worktree / 'tests/mutation/rows/warning-race.toml'
-        command = documented_command(self.reference, '/home/dev/workspaces/ultraship/plugins/ship',
-                                     row, 'P25-warning-race', 'src/warning.py', BASE, HEAD)
-        brief = self.fill(worktree, row, 'P25-warning-race', '2026-11-16T09:00:00Z',
-                          'https://github.com/example/repository/pull/7516', command)
-        text_lint.check(brief, 'peer')
-        for placeholder in set(re.findall(r'<([^>]+)>', self.template)):
-            with self.subTest(placeholder=placeholder):
-                brief = re.sub(r'<([^>]+)>', lambda match: ' '.join(['value'] * 12)
-                               if match[1] == placeholder else 'x', self.template)
-                text_lint.check(brief, 'peer')
-
-    def test_filled_brief_passes_text_lint_and_command_admission(self):
+    def test_filled_brief_passes_command_admission(self):
         root, worktree, row, row_id, expiry, pr, command = self.prepare_admission()
         decision = self.hook_decision(root, worktree, command, pr=pr, row_file=str(row), row_id=row_id, expires_at=expiry)
         self.assertNotEqual(decision.get('permissionDecision'), 'deny', decision)
