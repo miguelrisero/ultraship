@@ -14,7 +14,7 @@ sandbox=(bwrap --die-with-parent --new-session --unshare-all
     --ro-bind /etc/passwd /etc/passwd --dev /dev --proc /proc --size "$size" --tmpfs /tmp --dir /tmp/home
     --ro-bind "$root" /src --size "$size" --tmpfs "$root" --ro-bind "$common" "$common" --chdir "$root"
     --clearenv --setenv PATH /usr/bin --setenv HOME /tmp/home --setenv TMPDIR /tmp
-    --setenv LANG C.UTF-8 --setenv PYTHONDONTWRITEBYTECODE 1)
+    --setenv LANG C.UTF-8 --setenv PYTHONDONTWRITEBYTECODE 1 --remount-ro /)
 # The primary clone's .git is the read-only common directory; a linked worktree's .git file is copied.
 copy='find /src -mindepth 1 -maxdepth 1 ! -name .git ! -name .scratch -exec cp -a -t . {} + && { [ ! -f /src/.git ] || cp /src/.git .; } && exec "$@"'
 status=0
