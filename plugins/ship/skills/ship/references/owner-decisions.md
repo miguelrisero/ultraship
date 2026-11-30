@@ -328,7 +328,7 @@ The record authorizes zero retries and gives zero retry credit.
 Allow one counted edit run per row. Keep the required post-commit authorization check separate.
 Apply the [pre-write proof](#pre-write-proof) to count a refusal as zero.
 Keep the exit status and refusal in the lane receipt, including `attempt=pre-write-refusal` when the tool emits it.
-The flag marks an anchor uniqueness refusal. Verify the refusal against the named tool version.
+The flag marks an anchor or pair `old` uniqueness refusal. Verify the refusal against the named tool version.
 Reference that proof in `prior_tool_refusal` for independent review.
 Keep the row pending until the driver verifies the proof and verifies that the refusal condition clears.
 Apply [the refusal rule](#loaded-instructions-and-refusals).
@@ -460,6 +460,7 @@ Use the separate [protected row merge resolution](../SKILL.md#protected-row-merg
 4. Replace each filename character outside letters, digits, `_`, `.` and `-` with `_`.
 5. Include `pr` (the PR URL), `agent_id`, `row_file` (the canonical absolute protected path), `row_id` and `expires_at`.
    Add `receipt_dir` only for a command that carries ` --receipt-dir`, with the same path.
+   Add `pairs` and `pairs_sha256` only for a command that carries ` --pairs`, with the same path and SHA-256.
 6. Set `expires_at` to `YYYY-MM-DDTHH:MM:SSZ`, UTC, later than now and at most 4 hours ahead.
 7. Run `chmod 600` on the record.
 8. Send the [row re-anchor tool brief](#row-re-anchor-tool-brief) with SendMessage.
@@ -481,6 +482,20 @@ Keep the route's authority, independent review, execution admission and publicat
 
 Use exactly `python3 -I <plugin root>/skills/ship/scripts/row_reanchor.py --row-file <absolute path> --row-id <id> --subject <repository-relative path> --base <ref> --head <ref>`.
 On the restore route, append ` --restoration <commit>` with the full restoration commit SHA.
+When the PR rewrote the anchor text, append ` --pairs <absolute path> --pairs-sha256 <SHA-256>` after any ` --restoration`.
+The pair file is a frozen CoC decision file in the CoC workspace's `.scratch/coc/rows/`: a JSON object with `row_file`, `rows`, `pr_url` and `head`.
+`row_file` is the canonical absolute row file path, equal to `--row-file`.
+Each `rows` entry holds exactly the row's `id` and its head `old` and `new`.
+`pr_url` names the draft PR, and `head` names the commit whose subject files the pairs match. The tool ignores both; the driver verifies them.
+Before the driver writes the admission record, it verifies the file's path and SHA256 and those bindings.
+It also verifies that each subject file has the same blob ID at the decision's `head` and at the run head.
+The driver records the pair file's path and SHA256 in the `decision` field of the [lane-owned row evidence record](#lane-owned-row-evidence-record).
+The tool reads the pair file only when it is canonical, single-link, read-only, at most 1 MiB and matches the SHA-256. It refuses a repeated JSON key.
+The tool takes the head pair from the file. It refuses unless that `old` appears once at the head.
+It also refuses unless the whole-file mutant hunks at the head equal those at the base.
+It also refuses unless each base edit, replayed on the head lines it maps to through lines that the PR left equal, gives the pair's head mutant.
+The hook admits the pair options only when the record's `pairs` and `pairs_sha256` equal their values.
+Keep the pair file outside the row file's folder, every protected row path and the hook state folder.
 The tool writes its record `row-auth.json` and the lock under `ship/` in the worktree's Git directory.
 When the lane may write only inside its workspace, append ` --receipt-dir <absolute path>` last; the tool then writes both files in that directory.
 The hook admits the option only when the record's `receipt_dir` equals its value.

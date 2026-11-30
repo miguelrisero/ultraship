@@ -104,6 +104,27 @@ REFLECTION = {'eval', 'exec', 'compile', 'getattr', 'setattr', 'delattr', 'globa
               'help', 'input'}
 
 
+def python_bound_names(tree):
+    bound = [node.id for node in ast.walk(tree) if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)]
+    bound += [node.arg for node in ast.walk(tree) if isinstance(node, ast.arg)]
+    bound += [name for node in ast.walk(tree) if isinstance(node, (ast.Global, ast.Nonlocal)) for name in node.names]
+    bound += [node.name for node in ast.walk(tree) if isinstance(
+        node, (ast.ExceptHandler, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name]
+    bound += [(alias.asname or alias.name).split('.')[0] for node in ast.walk(tree)
+              if isinstance(node, (ast.Import, ast.ImportFrom)) for alias in node.names]
+    return bound
+
+
+def open_arguments_refused(node):
+    return (any(isinstance(argument, ast.Starred) for argument in node.args)
+            or any(keyword.arg not in {'mode', 'encoding', 'newline', 'errors'} for keyword in node.keywords))
+
+
+def read_only_modes(modes):
+    return all(isinstance(mode, ast.Constant) and isinstance(mode.value, str) and set(mode.value) <= set('rbt')
+               for mode in modes)
+
+
 def inert_python(body, isolated=False):
     """Whether Python only computes and edits files: literal paths normally, resolved paths in isolated mode."""
     try:
@@ -155,13 +176,7 @@ def inert_python(body, isolated=False):
     # The interpreter imports modules from the current folder (Python 3.13 imports `traceback` on any uncaught
     # error), so a write must name a literal path that Python cannot load.
     # A name keeps its literal only when nothing else in the script binds it.
-    bound = [node.id for node in ast.walk(tree) if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)]
-    bound += [node.arg for node in ast.walk(tree) if isinstance(node, ast.arg)]
-    bound += [name for node in ast.walk(tree) if isinstance(node, (ast.Global, ast.Nonlocal)) for name in node.names]
-    bound += [node.name for node in ast.walk(tree) if isinstance(
-        node, (ast.ExceptHandler, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name]
-    bound += [(alias.asname or alias.name).split('.')[0] for node in ast.walk(tree)
-              if isinstance(node, (ast.Import, ast.ImportFrom)) for alias in node.names]
+    bound = python_bound_names(tree)
     if isolated:
         return isolated_writes(tree, bound)
     literals, assigned = {}, {}
@@ -178,14 +193,12 @@ def inert_python(body, isolated=False):
         if isinstance(node, ast.Name) and node.id == 'open' and id(node) not in calls:
             return False
         if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == 'open':
-            if (any(isinstance(argument, ast.Starred) for argument in node.args)
-                    or any(keyword.arg not in {'mode', 'encoding', 'newline', 'errors'} for keyword in node.keywords)):
+            if open_arguments_refused(node):
                 return False
             modes = [*node.args[1:2], *(keyword.value for keyword in node.keywords if keyword.arg == 'mode')]
             if not modes:
                 continue
-            if all(isinstance(mode, ast.Constant) and isinstance(mode.value, str) and set(mode.value) <= set('rbt')
-                   for mode in modes):
+            if read_only_modes(modes):
                 continue
             target = node.args[0] if node.args else None
             # A name may hold several literal paths in turn, so a write through it needs every one to be writable.
@@ -254,13 +267,7 @@ def literal_git_read_python(body, reasons=None):
     except (SyntaxError, ValueError):
         return False
     parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
-    bound = [node.id for node in ast.walk(tree) if isinstance(node, ast.Name) and not isinstance(node.ctx, ast.Load)]
-    bound += [node.arg for node in ast.walk(tree) if isinstance(node, ast.arg)]
-    bound += [name for node in ast.walk(tree) if isinstance(node, (ast.Global, ast.Nonlocal)) for name in node.names]
-    bound += [node.name for node in ast.walk(tree) if isinstance(
-        node, (ast.ExceptHandler, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and node.name]
-    bound += [(alias.asname or alias.name).split('.')[0] for node in ast.walk(tree)
-              if isinstance(node, (ast.Import, ast.ImportFrom)) for alias in node.names]
+    bound = python_bound_names(tree)
     literals = {node.targets[0].id: node.value.value for node in tree.body
                 if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)
                 and bound.count(node.targets[0].id) == 1 and isinstance(node.value, ast.Constant)
@@ -452,8 +459,7 @@ def isolated_writes(tree, bound):
         builtin_open = isinstance(node.func, ast.Name) and node.func.id == 'open'
         method = node.func.attr if isinstance(node.func, ast.Attribute) else None
         if builtin_open or method == 'open':
-            if (any(isinstance(argument, ast.Starred) for argument in node.args)
-                    or any(keyword.arg not in {'mode', 'encoding', 'newline', 'errors'} for keyword in node.keywords)):
+            if open_arguments_refused(node):
                 return False
             # Called on the class (`Path.open`, an alias, `type(...)`), the first argument is the path, not the mode.
             if not builtin_open and len(node.args) > 1:
@@ -461,8 +467,7 @@ def isolated_writes(tree, bound):
             offset = 1 if builtin_open else 0
             modes = [*node.args[offset:offset + 1],
                      *(keyword.value for keyword in node.keywords if keyword.arg == 'mode')]
-            if all(isinstance(mode, ast.Constant) and isinstance(mode.value, str) and set(mode.value) <= set('rbt')
-                   for mode in modes):
+            if read_only_modes(modes):
                 continue
             target = (node.args[0] if node.args else None) if builtin_open else node.func.value
             targets.append(target)
@@ -6734,13 +6739,14 @@ def row_reanchor_gate(data, command):
     tool = str(Path(__file__).resolve().parents[1] / 'skills/ship/scripts/row_reanchor.py')
     form = ('python3 -I ' + tool
             + ' --row-file <abs> --row-id <id> --subject <rel> --base <ref> --head <ref> [--restoration <commit>]'
-            + ' [--receipt-dir <abs>]')
+            + ' [--pairs <abs> --pairs-sha256 <hex>] [--receipt-dir <abs>]')
     reason = 'Row re-anchor gate requires exactly `' + form + '` and a matching driver-written row-reanchor admission record. '
     word = r'[A-Za-z0-9_./:@+,-]+'
     # A restoration commit never starts with `-`, so an option name cannot stand in for it.
     match = re.fullmatch(r'python3 -I (' + word + r') --row-file (' + word + r') --row-id (' + word
                          + r') --subject (' + word + r') --base (' + word + r') --head (' + word
-                         + r')(?: --restoration (?!-)' + word + r')?(?: --receipt-dir (' + word + r'))?', command)
+                         + r')(?: --restoration (?!-)' + word + r')?(?: --pairs (' + word
+                         + r') --pairs-sha256 ([0-9a-f]{64}))?(?: --receipt-dir (' + word + r'))?', command)
     if not role(data, 'writer') or not match or match[1] != tool:
         deny(reason)
     fields, unmet = row_record(data, 'row-reanchor')
@@ -6751,18 +6757,23 @@ def row_reanchor_gate(data, command):
         deny(reason + unmet + '`row_file` and `row_id` match the canonical protected path and row ID.')
     if not regular_file(target) or match[4].startswith('/') or '..' in match[4].split('/'):
         deny(reason + unmet + 'the row file is regular and the subject is repository-relative.')
-    receipt = match[7]
+    pairs, receipt = match[7], match[9]
+    if (('pairs' in fields) != (pairs is not None) or fields.get('pairs') != pairs
+            or ('pairs_sha256' in fields) != (pairs is not None) or fields.get('pairs_sha256') != match[8]):
+        deny(reason + unmet + "`pairs` and `pairs_sha256` equal the command's pair file and SHA-256, "
+             'and are absent when the command has none.')
     if ('receipt_dir' in fields) != (receipt is not None) or fields.get('receipt_dir') != receipt:
         deny(reason + unmet + "`receipt_dir` equals the command's receipt directory, "
              'and is absent when the command has none.')
-    # The driver names the directory; these folders stay closed even to a directory the driver names.
-    if receipt is not None and (
-            not canonical_row_path(receipt) or not link_free_path(receipt)
-            or re.search(PROTECTED_ROW, receipt, re.I)
-            or any((receipt + '/').casefold().startswith(folder.casefold().rstrip('/') + '/')
-                   for folder in (os.path.dirname(target), os.path.realpath(STATE)))):
-        deny(reason + "The receipt directory is a canonical absolute path outside the row file's folder, "
-             'every protected row path and the ship state folder.')
+    # The driver names these paths; these folders stay closed even to a path the driver names.
+    for name, path in (('pair file', pairs), ('receipt directory', receipt)):
+        if path is not None and (
+                not canonical_row_path(path) or not link_free_path(path)
+                or re.search(PROTECTED_ROW, path, re.I)
+                or any((path + '/').casefold().startswith(folder.casefold().rstrip('/') + '/')
+                       for folder in (os.path.dirname(target), os.path.realpath(STATE)))):
+            deny(reason + f"The {name} is a canonical absolute path outside the row file's folder, "
+                 'every protected row path and the ship state folder.')
 
 
 def writer_row_merge_denial(command, cwd):

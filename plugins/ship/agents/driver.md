@@ -95,12 +95,14 @@ The scope also includes each qualifying selector repair under step 1.
    Use the [receipt-only row ID lookup](../skills/ship/references/owner-decisions.md#receipt-only-row-id-lookup) for verified CI evidence. Keep lookup and protected access separate.
    Apply [designated test repair](../skills/ship/references/owner-decisions.md#designated-test-repair) for a selector the PR's own diff makes unusable, with passing anchors and a frozen CoC decision.
    For tool re-anchor or restoration only: Admit the writer with the [row re-anchor tool admission record](../skills/ship/references/owner-decisions.md#row-re-anchor-tool-admission-record).
+   For a tool re-anchor with a pair file, verify the frozen CoC pair file and its bindings before that admission record.
    For a CoC-approved native exact-pair edit, use zero row re-anchor tool admissions and run no row re-anchor tool.
    Apply the [native exact-pair tool attempt accounting](../skills/ship/references/owner-decisions.md#native-exact-pair-tool-attempt-accounting) rule.
    Keep the native edit pending unless there are zero counted tool runs and no generated authorization record for the row.
 2. Tool re-anchor: allow one counted edit run per row. Apply [pre-write refusal accounting](../skills/ship/references/owner-decisions.md#tool-re-anchor-pre-write-refusals).
    The writer commits the row file alone after a successful edit.
    The tool derives the paired `old` and `new` fields from the subject's new source text and keeps the identical mutant.
+   When the PR rewrote the anchor text, the tool takes the pair from a frozen CoC pair file and keeps the identical mutant.
    It refuses a change to any other field, and it prints no row text.
    The writer's worktree has one user. No other command runs there while the tool runs.
    Concurrent Git commands in the writer's worktree are outside the tool's threat model.
@@ -229,6 +231,8 @@ The scope also includes each qualifying selector repair under step 1.
    The driver names the decision by path and SHA256 in the reviewer brief and lists it under `Readable files`.
    The reviewer confirms that the PR deletes the guarded code and that no code at the frozen head carries the guarded behavior.
    For a designated test repair, require the same guarantee, identical claim and mutant, and an independent `ship:reviewer--sol` verdict.
+   For a tool re-anchor with a pair file, name the pair file's path and SHA256 in the reviewer brief and under `Readable files`.
+   The reviewer confirms that the record's `pairs_sha256` equals that SHA256 and that the pair guards the same site as the base row.
    The reviewer differs from the PR author and the writer, and reads rows only under its [reviewer admission record](../skills/ship/references/owner-decisions.md#reviewer-admission-record-for-protected-row-reads).
    Verify the producer and receipt under the [metadata-only receipt binding](../skills/ship/references/owner-decisions.md#metadata-only-receipt-binding) before dispatch. Keep the source outside content admission.
    The driver supplies read-only checkouts at the base and the frozen head. Admit each copy only when it contains an approved extent for that review.
