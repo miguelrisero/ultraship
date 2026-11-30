@@ -173,6 +173,60 @@ The reader opens a regular file owned by the caller with one link and a maximum 
 
 The browser image-width probe requires managed executables at `/usr/bin/timeout` and `/usr/local/bin/agent-browser`. The caller must use the complete probe argument list. Keep the probe pending when the managed browser is unavailable.
 
+## Record a final-head delivery receipt
+
+The receipt is advisory. Existing CI, review, permission, and merge rules apply independently.
+Use a trusted Ship installation, Python interpreter, and `gh` client.
+Run the receipt from the checkout for the pull request.
+
+```bash
+python3 -I <trusted ship plugin root>/skills/ship/scripts/delivery-receipt.py \
+  --pr https://github.com/example/repo/pull/7 --head <full-head-sha> \
+  --named-checks <absolute-policy-path> --approved-policy-sha256 <approved-policy-digest> \
+  --review <absolute-review-path> --verified-review-sha256 <verified-review-digest>
+```
+
+Use the [approved named-check policy](skills/ship/SKILL.md#explicit-checks-on-an-unprotected-branch) for the exact pull request and head.
+Get the approved policy digest through its existing approval route.
+Keep `WATCH_CHECKS_IGNORE` unset or empty.
+The receipt verifies the canonical PR URL before the named checker takes its snapshot.
+The named checker verifies the repository, base, and head during the snapshot.
+The receipt requires Linux with readable `/proc` process data.
+The URL lookup has a 10-second deadline.
+The named snapshot has a deadline of 45 seconds plus 15 seconds for each policy check, up to 300 seconds.
+Each deadline covers the child startup handshake, program launch, and command execution.
+Cancellation stops the verified child group. When group ownership is uncertain, cleanup can stop only the verified direct child.
+A cancelled read prints zero receipts.
+The ordinary check route remains available. Its output cannot certify workflow identity or rerun freshness.
+
+Have a verifier check the verdict in a separately authenticated review record for the exact pull request and head.
+The verifier confirms the repository ID and that the reviewer is authorized, independent of the author and writer, and reviewed the stated head.
+Use the verifier's copy of the record and get its SHA256 digest through a separate trusted channel.
+Keep the files outside author-controlled source. A matching digest binds bytes only.
+An author's packet or ledger entry alone has zero review authority.
+
+Use these fields for the review record:
+
+```json
+{
+  "schema_version": 1,
+  "repository_id": 17,
+  "pr_url": "https://github.com/example/repo/pull/7",
+  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "reviewer": "sol-reviewer-2",
+  "verdict": "pass",
+  "evidence_ref": "review:sol:record-42"
+}
+```
+
+Use a stable reviewer ID and a stable record reference. Use up to 200 ASCII letters, digits, or `._:/#-` in each field.
+Start each field with a letter or digit. Use the exact fields shown, with a passing verdict.
+Success prints one JSON receipt with the route (`named-checks`), the base protection state (`verified-unprotected`), the policy, workflow identity, run attempts, and review reference.
+The `observation` interval begins before the URL lookup and ends after the named checker returns.
+A refusal exits nonzero and prints zero receipts.
+GitHub serves separate reads. A head, protection rule, or run attempt can change between reads or after its last check.
+Recheck evidence after a head change, CI rerun, or change to protection or review.
+
 ## Test
 
 ```bash
