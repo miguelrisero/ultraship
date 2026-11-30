@@ -131,16 +131,19 @@ class RetireRowsTests(unittest.TestCase):
         inside.chmod(0o444)
         link = self.directory / 'link.json'
         link.symlink_to(listed['path'])
+        linked = self.freeze_decision('linked.json', [entry])
+        hardlink = self.directory / 'hardlink.json'
+        os.link(linked['path'], hardlink)
         decisions = [
             self.freeze_decision('other-row.json', [{**entry, 'id': 'R4'}]),
             self.freeze_decision('other-file.json', [{**entry, 'rows_file': 'tests/mutation/y.toml'}]),
             self.freeze_decision('writable.json', [entry], mode=0o644),
             self.freeze_decision('extra.json', [{**entry, 'replacement': 'R4'}]),
-            self.freeze_decision('empty.json', []),
             {**listed, 'sha256': '0' * 64},
-            {**listed, 'extra': True},
+            {**listed, 'extra': 'x'},
             {'path': str(inside), 'sha256': hashlib.sha256(inside.read_bytes()).hexdigest()},
             {**listed, 'path': str(link)},
+            {**linked, 'path': str(hardlink)},
         ]
         row = {'id': 'R3', 'reason': 'deleted the guarded code'}
         for decision in decisions:

@@ -43,7 +43,7 @@ def exempt_rows(decision, row_file):
         raise ValueError('decision sha256 does not match')
     content = json.loads(data)
     entries = content.get('retire_without_replacement') if isinstance(content, dict) else None
-    if (not isinstance(entries, list) or not entries
+    if (not isinstance(entries, list)
             or any(not isinstance(entry, dict) or set(entry) != {'rows_file', 'id'}
                    or any(not isinstance(value, str) or not value for value in entry.values())
                    for entry in entries)):
