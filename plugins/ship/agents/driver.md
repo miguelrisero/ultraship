@@ -108,8 +108,11 @@ The scope also includes each qualifying selector repair under step 1.
    Concurrent Git commands in the writer's worktree are outside the tool's threat model.
    The CI anchor guard and the mutation proof after merge catch a row that such a race leaves wrong.
 3. Retire: when the PR deletes the guarded code, the writer deletes the row table and runs `retire-rows.py`.
-   The script appends one `[[retired]]` table per row with the row ID, the reason and the `replacement` row ID.
+   The script appends one `[[retired]]` table per row with the row ID, the reason and, when the row has one, the `replacement` row ID.
    The replacement row guards the new code. The anchor guard fails a removed row without a `[[retired]]` entry.
+   When no code at the frozen head carries the guarded behavior, a row needs no `replacement` if a frozen CoC decision lists it under `retire_without_replacement`.
+   The record's `decision` field names that decision by absolute path and SHA256. The script checks that the file is read-only and matches the SHA256, and that its `checkout` and `rows_file` give the record's row file and it lists the row ID.
+   The script cannot prove who wrote the decision. Step 8 verifies it.
 4. Add: the writer adds rows for the PR's own new code, each with a claim, a designated test, a subject and a mutant.
    To create an absent rows file, require the frozen CoC decision to name its path and apply the [writer rule](writer--sol.md#native-creation-of-an-absent-rows-file).
    A test-only follow-up PR may also add rows for code that a named earlier merged PR added or changed, when the CoC grants it.
@@ -223,6 +226,10 @@ The scope also includes each qualifying selector repair under step 1.
    Not weaker means the same test and the same mutant intent with the same claim or a CoC-approved narrowed claim, or a replacement that guards as tightly.
    Apply the same-test rule to re-anchors and claim changes.
    Compare each replacement with the row it replaces.
+   For a row retired without a replacement, the writer reports the record's `decision` path and SHA256.
+   At the frozen head, the driver verifies that the decision is a frozen file in the CoC workspace's `.scratch/coc/rows/`, matches the SHA256, and names the draft's `pr_url`, the `checkout`, the rows file and the row ID.
+   The driver names the decision by path and SHA256 in the reviewer brief and lists it under `Readable files`.
+   The reviewer confirms that the PR deletes the guarded code and that no code at the frozen head carries the guarded behavior.
    For a designated test repair, require the same guarantee, identical claim and mutant, and an independent `ship:reviewer--sol` verdict.
    For a tool re-anchor with a pair file, name the pair file's path and SHA256 in the reviewer brief and under `Readable files`.
    The reviewer confirms that the record's `pairs_sha256` equals that SHA256 and that the pair guards the same site as the base row.

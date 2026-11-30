@@ -247,9 +247,16 @@ class ApprovedTestAdaptationsTests(unittest.TestCase):
             route = section((SHIP / name).read_text(), '### Lane-owned row route')
             for requirement in (
                 'when the PR deletes the guarded code, the writer deletes the row table and runs `retire-rows.py`.',
-                'The script appends one `[[retired]]` table per row with the row ID, the reason and the `replacement` row ID.',
+                'The script appends one `[[retired]]` table per row with the row ID, the reason and, when the row has one, the `replacement` row ID.',
                 'The replacement row guards the new code.',
                 'The anchor guard fails a removed row without a `[[retired]]` entry.',
+                'When no code at the frozen head carries the guarded behavior, a row needs no `replacement` if a frozen CoC decision lists it under `retire_without_replacement`.',
+                "The record's `decision` field names that decision by absolute path and SHA256. The script checks that the file is read-only and matches the SHA256, and that its `checkout` and `rows_file` give the record's row file and it lists the row ID.",
+                'The script cannot prove who wrote the decision. Step 8 verifies it.',
+                "For a row retired without a replacement, the writer reports the record's `decision` path and SHA256.",
+                "At the frozen head, the driver verifies that the decision is a frozen file in the CoC workspace's `.scratch/coc/rows/`, matches the SHA256, and names the draft's `pr_url`, the `checkout`, the rows file and the row ID.",
+                'The driver names the decision by path and SHA256 in the reviewer brief and lists it under `Readable files`.',
+                'The reviewer confirms that the PR deletes the guarded code and that no code at the frozen head carries the guarded behavior.',
                 "the writer adds rows for the PR's own new code, each with a claim, a designated test, a subject and a mutant.",
                 'Each new row ID must be absent at the base; the recorded base/head diff shows it. A new row needs no failing CI.',
                 'A test-only follow-up PR may also add rows for code that a named earlier merged PR added or changed, when the CoC grants it.',
