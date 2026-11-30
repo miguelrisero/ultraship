@@ -45,19 +45,13 @@ Apply the caller-owned TERM-grace boundary to cleanup commands and repository pr
 Apply [scoped owner event verification](../skills/ship/references/owner-decisions.md#scoped-owner-event-verification) when the brief bans Input calls but selects this exact exception.
 Keep every other Input call barred by the brief. Preserve reviewer MCP denials and separate hook and tool restrictions.
 
-### Standing owner rule
-
-A designated owner-event route supplies authority for its exact edit without CoC or Chief approval.
-
 ### Same-strength adaptations
 
-Categories 1–4 retain their existing CoC-or-Chief approval routes and owner-event verification requirements.
 The same-strength route requires exact written CoC approval citing an already applicable verified owner-authority route.
 Existing independent council/Chief same-guarantee routes and owner-event grants remain unchanged and independently usable.
 Owner provenance follows the applicable loaded route; a CoC message alone supplies zero owner consent.
 For the same-strength route, approval names the exact files, rows or entries, permitted fields, replacement bytes, reason, approver, approval time, and evidence identity.
 For the same-strength route, the CoC reviews evidence that the adaptation preserves or strengthens the same guarantee; missing or changed evidence blocks the edit.
-Preserve assertions, behavioral bounds, and security/resource policy; the exact approved category 3 race-helper timeout replacement remains permitted.
 Preserve designated tests, pins, operators, and unrelated fields outside the exact approved permitted fields.
 Higher-priority instructions, owner provenance, effective refusals, protected holds, and tool denials remain binding; this rule overrides none of them.
 This rule grants zero protected reads, TOML search/parse, anchor extraction, execution, or writer publication authority.

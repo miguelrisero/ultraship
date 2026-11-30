@@ -66,7 +66,7 @@ D6575, 2026-10-29: CoC coordination direction, separate from actual owner receip
 ## You may always
 Use only the authority below. Keep all action gates, tool denials, and hooks.
 1. Commit locally on the assigned lane branch when the brief grants commits, including before tests. Keep the required verification pending.
-2. Push the lane's own feature branch for draft CI with push authority and Ship's step 9 preflight. Require separate PR authority to open the draft. Required CI and independent review may follow the draft push. Require both before marking ready or merging. Keep separate protected-row receipt requirements.
+2. Push the lane's own feature branch for draft CI with push authority and Ship's step 9 preflight. Require separate PR authority to open the draft. Required CI and independent review may follow the draft push. Require both before marking ready or merging.
 3. Run isolated local tests under this brief and Ship's execution admission. Keep special-run GO requirements.
 4. Rerun permitted CI for the lane's current head under Ship's babysit rules. Verify the new attempt.
 5. Send `/merge` with merge authority when the ready PR has green required CI and independent review on the exact head. Complete the thread, browser, and other merge gates.

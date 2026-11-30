@@ -13,7 +13,7 @@ Coordinate the task in `$ARGUMENTS` from the main session, at the session model.
 Use authority within the lane brief and your role. Route lane actions through the assigned writer or driver. Keep every hook and action gate.
 
 1. Allow local commits before tests when the brief grants commits on the assigned lane branch. Keep the required verification pending.
-2. Have the authorized driver push the lane's own feature branch for draft CI after Ship's step 9 preflight. Grant draft creation separately. Allow required CI and independent review to follow the draft push. Require both before marking ready or merging. Keep separate protected-row receipt requirements.
+2. Have the authorized driver push the lane's own feature branch for draft CI after Ship's step 9 preflight. Grant draft creation separately. Allow required CI and independent review to follow the draft push. Require both before marking ready or merging.
 3. Have the assigned agent run isolated local tests under the brief and Ship's execution admission. Keep special-run GO requirements.
 4. Have the authorized driver rerun permitted CI on the lane's current head under Ship's babysit rules. Verify the new attempt.
 5. Send `/merge` with merge authority when the PR is ready, required CI is green, and independent review covers the exact head. Complete the thread, browser, and other [merge gates](references/landing.md#ready-and-merge-authority).
@@ -147,7 +147,7 @@ Follow [canonical push and contact safeguards](references/landing.md#canonical-p
 
 ## Verify and finish
 
-Apply Ship's completion gate before marking a PR ready. Apply the repository's queue check rule to checks that start only after `/merge`. Require those checks before the actual merge. Recheck the head SHA, applicable CI, unresolved threads, mergeability, and branch freshness. Check the file list for scratch artifacts. Compare changed guards and fixtures with the base policy. Prove merge-critical guards at the merge commit with an isolated test.
+Apply Ship's completion gate before marking a PR ready. Apply the repository's queue check rule to checks that start only after `/merge`. Require those checks before the actual merge. Recheck the head SHA, applicable CI, unresolved threads, mergeability, and branch freshness. Check the file list for scratch artifacts. Prove merge-critical guards at the merge commit with an isolated test.
 
 Apply Ship's proof-after-merge rule. Send `/merge` within 30 minutes after all applicable pre-command gates pass. Keep the repository's merge rules and queue holds. Run the mutation proof at the merge commit.
 

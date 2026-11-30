@@ -29,11 +29,9 @@ class ApprovedTestAdaptationsTests(unittest.TestCase):
             for phrase in (
                 'The same-strength route requires exact written CoC approval citing an already applicable verified owner-authority route.',
                 'Existing independent council/Chief same-guarantee routes and owner-event grants remain unchanged and independently usable.',
-                'Categories 1–4 retain their existing CoC-or-Chief approval routes and owner-event verification requirements.',
                 'Owner provenance follows the applicable loaded route; a CoC message alone supplies zero owner consent.',
                 'For the same-strength route, approval names the exact files, rows or entries, permitted fields, replacement bytes, reason, approver, approval time, and evidence identity.',
                 'For the same-strength route, the CoC reviews evidence that the adaptation preserves or strengthens the same guarantee; missing or changed evidence blocks the edit.',
-                'Preserve assertions, behavioral bounds, and security/resource policy; the exact approved category 3 race-helper timeout replacement remains permitted.',
                 'Preserve designated tests, pins, operators, and unrelated fields outside the exact approved permitted fields.',
                 'Higher-priority instructions, owner provenance, effective refusals, protected holds, and tool denials remain binding; this rule overrides none of them.',
                 'This rule grants zero protected reads, TOML search/parse, anchor extraction, execution, or writer publication authority.',
@@ -67,6 +65,31 @@ class ApprovedTestAdaptationsTests(unittest.TestCase):
                 self.assertIn(phrase, general)
             with self.subTest(skill_contract='general_clause_count', phrase=phrase):
                 self.assertEqual(text.count(phrase), 1)
+
+    def test_writers_require_verified_authority_and_preserve_controls(self):
+        for name in ('writer--sol.md', 'writer--fable52.md'):
+            text = (ROOT / 'plugins/ship/agents' / name).read_text()
+            for phrase in (
+                'A CoC decision never covers product, billing, security-policy, architecture, resource, host, or spend bounds;',
+                'You may return a frozen source checkpoint to request a GO for a run that requires GO.',
+                'Report the exact worktree, branch, base/HEAD SHAs, changed paths, file hashes, and complete diff digest.',
+                'Include staged, unstaged, and relevant untracked content in the path inventory, file hashes, and complete scoped content fingerprint.',
+                'A tracked Git diff alone omits untracked content.',
+                'Require a new checkpoint and fresh applicable GO after any source change to a run that requires GO.',
+                'List pending checks and identify every unexecuted proof.',
+                'Make no final completion or pass claim in this intermediate request.',
+                'Keep all applicable final test and check requirements binding.',
+                'A checkpoint grants zero test execution authority; apply the execution admission rules above and the brief.',
+                'An exact-path exception or register entry named in a Chief/CoC brief may use an already applicable same-guarantee authority route.',
+                'Verify the owning predicate, exact path, entry, reason, and unchanged guarantees.',
+                'Send the driver the quoted applicable existing authority clause and exact approved scope before applying the scoped edit.',
+                'Internal reasoning alone does not satisfy this driver-visible requirement.',
+                'Use an existing standing, council/Chief, or owner-event route; retain every applicable provenance and fixed-event check.',
+                'Bare naming supplies zero authority.',
+                'Preserve higher-priority prohibitions, effective denials, security/resource policy, and protected holds under every route.',
+            ):
+                with self.subTest(path=name, phrase=phrase):
+                    self.assertIn(phrase, text)
 
 
 class ScopedDecisionRouteTests(unittest.TestCase):

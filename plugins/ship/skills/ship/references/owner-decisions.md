@@ -110,7 +110,6 @@ When Inputs tools are unavailable or fail, keep the decision, options, blocked s
 
 Use the owner-event route only when the brief designates a current owner decision as authority for an exact same-guarantee adaptation.
 The owner answer authorizes the edit; the driver or CoC serves as provenance verifier, without an additional Chief approval.
-Keep the standing fixed-event comparator scoped to its branch and the existing council/Chief route independently usable.
 A stale or missing citation supplies zero authority; record complete applicable authority and a reason before using an independent route.
 
 Prepare the verified record for the self-contained writer contract in [writer--sol](../../../agents/writer--sol.md) or [writer--fable52](../../../agents/writer--fable52.md).

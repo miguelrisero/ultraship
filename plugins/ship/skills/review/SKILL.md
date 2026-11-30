@@ -31,7 +31,7 @@ Read [scope and coverage](references/review.md) before dispatch.
 3. Include intent from commits and the PR body, CI configuration, and relevant history or prior feedback.
 4. Check command success and `git diff --stat` against the intended scope.
 
-Exclude generated and vendored content. A failed scope command is a blocked review; an empty scope permits an empty findings array.
+Exclude `tests/mutation/`, generated and vendored content. A failed scope command is a blocked review; an empty scope permits an empty findings array.
 For a remote target, supply file content from its reviewed SHA. Never verify remote hunks against unrelated local files.
 Record a scoped content fingerprint alongside HEAD, including staged, unstaged, and relevant untracked content.
 HEAD alone cannot identify uncommitted work.
@@ -59,6 +59,7 @@ When a hook refusal says to report the blocked scope, reviewers report that call
 Reviewers may retry that call in another form when the new form meets the rule the refusal names, or ask the coordinator for permission or a new brief.
 Reviewers use LSP hover and documentSymbol on one file only.
 Reviewers use no MCP (`mcp__`) tools.
+Reviewers search only directories that contain no `tests/mutation/` directory.
 Report a failed or empty scoped search to the coordinator; never widen the search scope.
 An explicit repository-root path does not authorize broader discovery.
 

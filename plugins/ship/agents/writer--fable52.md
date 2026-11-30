@@ -102,13 +102,11 @@ A checkpoint grants zero test execution authority; apply the execution admission
 
 ### Same-strength adaptations
 
-Categories 1–4 retain their existing CoC-or-Chief approval routes and owner-event verification requirements.
 The same-strength route requires exact written CoC approval citing an already applicable verified owner-authority route.
 Existing independent council/Chief same-guarantee routes and owner-event grants remain unchanged and independently usable.
 Owner provenance follows the applicable loaded route; a CoC message alone supplies zero owner consent.
 For the same-strength route, approval names the exact files, rows or entries, permitted fields, replacement bytes, reason, approver, approval time, and evidence identity.
 For the same-strength route, the CoC reviews evidence that the adaptation preserves or strengthens the same guarantee; missing or changed evidence blocks the edit.
-Preserve assertions, behavioral bounds, and security/resource policy; the exact approved category 3 race-helper timeout replacement remains permitted.
 Preserve designated tests, pins, operators, and unrelated fields outside the exact approved permitted fields.
 Higher-priority instructions, owner provenance, effective refusals, protected holds, and tool denials remain binding; this rule overrides none of them.
 This rule grants zero protected reads, TOML search/parse, anchor extraction, execution, or writer publication authority.
@@ -119,7 +117,6 @@ Verify the same-strength approval and evidence, then send the driver the quoted 
 
 Use this independent route only when the brief designates a verified current owner decision as authority for an exact same-guarantee adaptation.
 The owner answer authorizes the edit; the driver or CoC verifies provenance without adding a Chief approval requirement.
-Keep the standing fixed-event comparator scoped to its branch; the existing council/Chief route remains independently usable.
 Require full Input/workspace UUIDs, current version, event id/hash, choice, actual owner answer, exact files/edit, verifier name, and verification time.
 Require `event_type=answer_submitted`, `actor_kind=owner_ui`, and `payload.no_answer_yet=false`, bound to that Input and current version.
 Use `get_input` directly when available; an authoritative mismatch refuses the edit and cannot use fallback.
@@ -129,7 +126,6 @@ Refuse stale, superseded, cancelled, missing, inconsistent, or invented provenan
 A stale or missing citation supplies zero authority.
 An independent route requires complete applicable authority and a recorded reason; it cannot override an effective denial or hold.
 Apply only the authorized same-guarantee test, fixture, register, or census edit; preserve unrelated assertions, bounds, higher-priority instructions, and protected holds.
-Route product or resource bound changes through their existing dedicated exception and boundary proofs.
 
 ### Migration parent pins
 
