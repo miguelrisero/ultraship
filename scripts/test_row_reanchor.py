@@ -1063,12 +1063,24 @@ class ToolTests(unittest.TestCase):
         self.setup_pair(old, new, old)
         self.subject.write_text('outside_before\n' + old + 'def b():\n    return x > 0\noutside_after\n')
         self.base = self.commit()
-        self.subject.write_text('outside_before\ndef a(y):\n    return x > 0\ndef b():\n    return x > 0\noutside_after\n')
-        self.head_sha = self.commit()
         wrong = {'id': 'target', 'old': 'def b():\n    return x > 0\n', 'new': 'def b():\n    return x < 0\n'}
-        self.invoke(2, 'mutant site moved', **self.freeze_pairs([wrong]))
+        # With `n1` and `n2` added below, a mapping that ignored block bounds would send line 2 onto `b()`.
+        for added in ('', 'n1\nn2\n'):
+            with self.subTest(added=added):
+                self.subject.write_text('outside_before\ndef a(y):\n    return x > 0\ndef b():\n    return x > 0\n'
+                                        + added + 'outside_after\n')
+                self.head_sha = self.commit()
+                self.invoke(2, 'mutant site moved', **self.freeze_pairs([wrong]))
         right = {'id': 'target', 'old': 'def a(y):\n    return x > 0\n', 'new': 'def a(y):\n    return x < 0\n'}
         self.invoke(**self.freeze_pairs([right]))
+
+    def test_frozen_pair_accepts_an_insertion_on_either_edge_of_a_pr_insertion(self):
+        self.setup_pair('p\nq\n', 'p\nm\nq\n', 'p\nn\nq\n')
+        for new in ('p\nm\nn\nq\n', 'p\nn\nm\nq\n'):
+            with self.subTest(new=new):
+                before, output = self.invoke(**self.freeze_pairs([{'id': 'target', 'old': 'p\nn\nq\n', 'new': new}]))
+                self.assertIn('changed_statements=2', output.splitlines())
+                self.row.write_bytes(before)
 
     def test_frozen_pair_accepts_a_deletion_that_difflib_assigns_to_the_other_identical_line(self):
         # The base diff deletes the second `x`; the head diff, with four added lines below, deletes the first.
