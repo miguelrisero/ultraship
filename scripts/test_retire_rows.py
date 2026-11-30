@@ -108,11 +108,15 @@ class RetireRowsTests(unittest.TestCase):
                 self.assertEqual(result.stdout, '')
                 self.assertEqual(self.path.read_bytes(), self.old)
 
-    def freeze_decision(self, name, entries, mode=0o444):
+    def freeze(self, name, data, mode=0o444):
         path = self.directory / name
-        path.write_text(json.dumps({'retire_without_replacement': entries}), encoding='utf-8')
+        path.write_bytes(data)
         path.chmod(mode)
-        return {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
+        return {'path': str(path), 'sha256': hashlib.sha256(data).hexdigest()}
+
+    def freeze_decision(self, name, entries, mode=0o444, checkout=None):
+        content = {'checkout': str(checkout or self.directory), 'retire_without_replacement': entries}
+        return self.freeze(name, json.dumps(content).encode(), mode)
 
     def test_frozen_decision_retires_listed_row_without_replacement(self):
         decision = self.freeze_decision('decision.json', [{'rows_file': 'tests/mutation/x.toml', 'id': 'R3'}])
@@ -127,30 +131,43 @@ class RetireRowsTests(unittest.TestCase):
         entry = {'rows_file': 'tests/mutation/x.toml', 'id': 'R3'}
         listed = self.freeze_decision('listed.json', [entry])
         inside = self.path.parent / 'inside.json'
-        inside.write_text(json.dumps({'retire_without_replacement': [entry]}), encoding='utf-8')
+        inside.write_bytes(Path(listed['path']).read_bytes())
         inside.chmod(0o444)
         link = self.directory / 'link.json'
         link.symlink_to(listed['path'])
         linked = self.freeze_decision('linked.json', [entry])
         hardlink = self.directory / 'hardlink.json'
         os.link(linked['path'], hardlink)
-        decisions = [
-            self.freeze_decision('other-row.json', [{**entry, 'id': 'R4'}]),
-            self.freeze_decision('other-file.json', [{**entry, 'rows_file': 'tests/mutation/y.toml'}]),
-            self.freeze_decision('writable.json', [entry], mode=0o644),
-            self.freeze_decision('extra.json', [{**entry, 'replacement': 'R4'}]),
-            {**listed, 'sha256': '0' * 64},
-            {**listed, 'extra': 'x'},
-            {'path': str(inside), 'sha256': hashlib.sha256(inside.read_bytes()).hexdigest()},
-            {**listed, 'path': str(link)},
-            {**linked, 'path': str(hardlink)},
+        unlisted = 'needs a replacement'
+        shape = 'retire_without_replacement entries'
+        cases = [
+            (self.freeze_decision('other-row.json', [{**entry, 'id': 'R4'}]), unlisted),
+            (self.freeze_decision('other-file.json', [{**entry, 'rows_file': 'tests/mutation/y.toml'}]), unlisted),
+            (self.freeze_decision('outer.json', [entry], checkout=self.directory.parent), unlisted),
+            (self.freeze_decision('bare.json', [{**entry, 'rows_file': 'x.toml'}], checkout=self.path.parent), unlisted),
+            (self.freeze_decision('writable.json', [entry], mode=0o644), 'frozen read-only'),
+            (self.freeze_decision('extra.json', [{**entry, 'replacement': 'R4'}]), shape),
+            (self.freeze_decision('number.json', [{**entry, 'id': 3}]), shape),
+            (self.freeze('object.json', json.dumps({'checkout': str(self.directory),
+                                                    'retire_without_replacement': {}}).encode()), shape),
+            (self.freeze_decision('relative.json', [entry], checkout='repo'), 'checkout'),
+            (self.freeze('list.json', b'[]'), 'checkout'),
+            (self.freeze('large.json', b' ' * (64 * 1024) + b'{}'), 'exceeds 64 KiB'),
+            (self.freeze('deep.json', b'[' * 30000 + b']' * 30000), 'recursion'),
+            ({**listed, 'sha256': '0' * 64}, 'sha256 does not match'),
+            ({**listed, 'extra': 'x'}, 'exactly path and sha256'),
+            ({**listed, 'path': 1}, 'exactly path and sha256'),
+            ({'path': str(inside), 'sha256': listed['sha256']}, 'outside tests/mutation'),
+            ({**listed, 'path': str(link)}, 'canonical single-link'),
+            ({**linked, 'path': str(hardlink)}, 'canonical single-link'),
         ]
         row = {'id': 'R3', 'reason': 'deleted the guarded code'}
-        for decision in decisions:
+        for decision, message in cases:
             with self.subTest(decision=decision):
                 result = self.run_script({**self.record, 'rows': [row], 'decision': decision})
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertTrue(result.stderr.startswith('REFUSE '), result.stderr)
+                self.assertIn(message, result.stderr)
                 self.assertEqual(result.stdout, '')
                 self.assertEqual(self.path.read_bytes(), self.old)
 

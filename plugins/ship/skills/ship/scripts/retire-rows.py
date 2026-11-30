@@ -8,6 +8,8 @@ import stat
 import sys
 import tomllib
 
+DECISION_BYTES = 64 * 1024
+
 
 def basic(value):
     return '"' + ''.join(
@@ -36,20 +38,30 @@ def exempt_rows(decision, row_file):
         raise ValueError('decision must contain exactly path and sha256 strings')
     if not outside_rows(decision['path']) or not canonical_regular_file(decision['path']):
         raise ValueError('decision path must be a canonical single-link regular file outside tests/mutation')
-    if os.lstat(decision['path']).st_mode & 0o222:
-        raise ValueError('decision file must be frozen read-only')
-    data = Path(decision['path']).read_bytes()
-    if len(data) > 64 * 1024 or hashlib.sha256(data).hexdigest() != decision['sha256']:
+    with open(os.open(decision['path'], os.O_RDONLY | os.O_NOFOLLOW), 'rb') as handle:
+        metadata = os.fstat(handle.fileno())
+        if not stat.S_ISREG(metadata.st_mode) or metadata.st_nlink != 1:
+            raise ValueError('decision path must be a canonical single-link regular file outside tests/mutation')
+        if metadata.st_mode & 0o222:
+            raise ValueError('decision file must be frozen read-only')
+        data = handle.read(DECISION_BYTES + 1)
+    if len(data) > DECISION_BYTES:
+        raise ValueError('decision file exceeds 64 KiB')
+    if hashlib.sha256(data).hexdigest() != decision['sha256']:
         raise ValueError('decision sha256 does not match')
     content = json.loads(data)
-    entries = content.get('retire_without_replacement') if isinstance(content, dict) else None
+    checkout = content.get('checkout') if isinstance(content, dict) else None
+    if not isinstance(checkout, str) or not os.path.isabs(checkout) or os.path.realpath(checkout) != checkout:
+        raise ValueError('decision checkout must be a canonical absolute path')
+    entries = content.get('retire_without_replacement')
     if (not isinstance(entries, list)
             or any(not isinstance(entry, dict) or set(entry) != {'rows_file', 'id'}
                    or any(not isinstance(value, str) or not value for value in entry.values())
                    for entry in entries)):
         raise ValueError('decision must list retire_without_replacement entries with rows_file and id')
     return {entry['id'] for entry in entries
-            if entry['rows_file'].startswith('tests/mutation/') and row_file.endswith('/' + entry['rows_file'])}
+            if entry['rows_file'].startswith('tests/mutation/')
+            and os.path.join(checkout, entry['rows_file']) == row_file}
 
 
 def main(args):
@@ -96,7 +108,7 @@ def main(args):
         text.encode('utf-8')
         with path.open('a', encoding='utf-8') as output:
             output.write(text)
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         print(f'REFUSE {exc}', file=sys.stderr)
         return 2
     print(f'appended {len(rows)} [[retired]] tables to {record["row_file"]}: '
