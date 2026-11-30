@@ -62,6 +62,83 @@ class PreciseMatcherTests(unittest.TestCase):
         self.assertEqual(result.get('permissionDecision'), 'deny', (command, result))
         self.assertTrue(result['permissionDecisionReason'].startswith(start), result)
 
+    def test_plain_codex_usage_passes_custody(self):
+        self.assert_allowed('ccswap codex usage')
+
+    def test_promise_commands_check_the_resolved_script_and_receipt(self):
+        scripts = self.home / '.claude/plugins/cache/better-plugin/chief-of-chiefs/0.0.0/skills/run/scripts'
+        scripts.mkdir(parents=True)
+        script = scripts / 'promises.py'
+        script.touch()
+        receipts = self.cwd / '.scratch/coc/receipts'
+        receipts.mkdir(parents=True)
+        receipt = receipts / 'chase-T-1.json'
+        receipt.touch()
+        with patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(self.home / '.claude')):
+            os.environ.pop('S', None)
+            prefix = f'cd {self.cwd} && export COC_CONFIG=$PWD/.scratch/coc/config.json; S='
+            chase = 'chase T-1 --file .scratch/coc/receipts/chase-T-1.json'
+            for command in (prefix + f'{script}; python3 $S check',
+                            prefix + f'{scripts}; python3 $S/promises.py {chase}'):
+                with self.subTest(command=command):
+                    self.assert_denied(command, start=ultraship.CUSTODY_UNRESOLVED)
+
+            setup = f'cd {self.cwd} && export COC_CONFIG=$PWD/.scratch/coc/config.json && '
+            check_command = setup + f'python3 {script} check'
+            chase_command = setup + f'python3 {script} {chase}'
+            for command in (check_command, chase_command):
+                with self.subTest(command=command):
+                    self.assert_allowed(command)
+
+            store = self.home / '.local/state/ultraship/text-lint'
+            store.mkdir(parents=True)
+            protected = store / 'fixture.json'
+            protected.touch()
+            config = receipts.parent / 'config.json'
+            config.touch()
+            for path, command in ((receipt, chase_command), (config, check_command), (script, check_command)):
+                with self.subTest(path=path):
+                    path.unlink()
+                    path.symlink_to(protected)
+                    self.assert_denied(command, start=ultraship.RECEIPT_CUSTODY)
+                    path.unlink()
+                    path.touch()
+
+    def test_reported_compound_promise_shapes_require_resolved_operands(self):
+        worktree = self.cwd / 'repo'
+        worktree.mkdir()
+        script = self.cwd / 'promises.py'
+        script.touch()
+        receipts = self.cwd / '.scratch/coc/receipts'
+        receipts.mkdir(parents=True)
+        receipt = receipts / 'chase-P-fixture-1930.json'
+        receipt.touch()
+        config = receipts.parent / 'config.json'
+        config.touch()
+        commands = {
+            'help and GitHub reads': (
+                f'cd {worktree}; P={script}; '
+                f'COC_CONFIG={config} python3 $P --help | head -30; '
+                "for n in 9037; do gh pr view $n --json state,isDraft,headRefOid --jq '.state'; done; "
+                'gh pr list --search "fixture report in:title" --state all --json number,state,title --jq \'length\''
+            ),
+            'chase function': (
+                f'D={receipts}; T=$(date -u +%s); '
+                'rec(){ f=$D/chase-$1-1930.json; printf \'{"stamp":"%s"}\\n\' "$T" > $f; '
+                f'COC_CONFIG={config} python3 {script} chase $1 --file $f | tail -2; }}; rec P-fixture'
+            ),
+        }
+        for shape, command in commands.items():
+            with self.subTest(shape=shape):
+                decision = self.decide(command)
+                self.assertEqual(decision.get('permissionDecision'), 'deny', decision)
+                reason = decision['permissionDecisionReason']
+                self.assertIn('Rule: custody-scope.', reason)
+                self.assertIn('Rewrite the command in literal form: absolute paths, no variables, functions or redirects.', reason)
+                self.assertNotIn(ultraship.RECEIPT_CUSTODY, reason)
+        self.assert_allowed(f'COC_CONFIG={config} python3 {script} --help')
+        self.assert_allowed(f'COC_CONFIG={config} python3 {script} chase P-fixture --file {receipt}')
+
     def test_01_grep_names_helper(self):
         self.assert_allowed(f'grep -rn "thread_reply" {PLUGIN}/skills/')
 
@@ -104,7 +181,7 @@ class PreciseMatcherTests(unittest.TestCase):
     def test_07_loop_with_unresolved_interpreter_operand_denies(self):
         # The variable could hold the hook path, so an unresolved interpreter operand stays fail-closed.
         self.assert_denied('for r in a b; do python3 -I $J sample "$r" 7; done',
-                           start='Only the text_lint hook reads or writes refusal receipts')
+                           start=ultraship.CUSTODY_UNRESOLVED)
         self.assert_allowed('for r in a b; do python3 -I tools/sample.py "$r" 7; done')
 
     def test_08_integration_make_warns(self):
@@ -182,8 +259,9 @@ class PreciseMatcherTests(unittest.TestCase):
 
     def test_fail_closed_review_round_two(self):
         custody = 'Only the text_lint hook reads or writes refusal receipts'
+        self.assert_denied("python3 \"$(find ~/.claude/plugins/cache -name 'ultra*.py' | head -n1)\" pre",
+                           start=ultraship.CUSTODY_UNRESOLVED)
         for command in ('H=$HOME/.claude/plugins/cache/x/ship/1/hooks/ultra; python3 "${H}ship.py" pre',
-                        "python3 \"$(find ~/.claude/plugins/cache -name 'ultra*.py' | head -n1)\" pre",
                         'ls ~/.local/state/ultraship; cat "$_/text-lint/key"',
                         'P=$HOME/.local/state/ultra; cat "${P}ship/text-lint/key"',
                         f'cp {PLUGIN}/hooks/ultraship.py {PLUGIN}/hooks/u.py && python3 {PLUGIN}/hooks/u.py pre',
@@ -276,10 +354,11 @@ class PreciseMatcherTests(unittest.TestCase):
     def test_unparsable_text_with_a_path_or_directory_change_denies(self):
         for command in ("cd ..; cd .local; cd state; cd ultraship; cd account-grants; cat key; cat <<'EOF'\nordinary\n",
                         "cd ..; cat .lo*/st*/ul*/ac*/key; cat <<'EOF'\nordinary\n",
-                        "cat ../.local/state/ultraship/account-grants/key\necho 'x",
                         "grep -r SECRET ..\ncat <<'EOF'\nx\n", "grep -r SECRET ~\ncat <<'EOF'\nx\n"):
             with self.subTest(command=command):
-                self.assert_denied(command, start='Only the text_lint hook reads or writes refusal receipts')
+                self.assert_denied(command, start=ultraship.CUSTODY_UNRESOLVED)
+        self.assert_denied("cat ../.local/state/ultraship/account-grants/key\necho 'x",
+                           start=ultraship.RECEIPT_CUSTODY)
 
     def test_quoted_two_word_and_cdpath_directory_changes_deny(self):
         for command in ('"cd" ~/.local && "cd" state && "cd" ultraship && cat text-lint/key',
