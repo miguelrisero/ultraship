@@ -42,5 +42,5 @@ run plugins python3 scripts/check-plugins.py --base "$base"
 run rules python3 -m unittest discover -s scripts -p 'test_*.py'
 run ledger python3 plugins/ship/hooks/ultraship_test.py
 run teardown bash plugins/chief/skills/run/scripts/lane-teardown.test.sh
-run shell bash -c 'for f in plugins/ship/skills/*/scripts/*.sh plugins/chief/skills/run/scripts/*.sh; do bash -n "$f" || exit 1; done'
+run shell bash -c 'for f in plugins/ship/skills/*/scripts/*.sh plugins/chief/skills/run/scripts/*.sh; do bash -n "$f" || exit; done'
 exit "$status"
