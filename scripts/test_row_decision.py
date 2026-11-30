@@ -68,6 +68,14 @@ class RowDecisionTests(unittest.TestCase):
         self.assertIn('zero write or retry authority', result.stdout)
         self.assertNotIn('earlier-writer', result.stdout)
 
+    def test_every_writer_seat_is_an_accepted_writer(self):
+        for writer in ('writer--sol', 'writer--opus', 'writer--fable52'):
+            with self.subTest(writer=writer):
+                self.data['writer'] = writer
+                self.assertEqual(self.run_preflight().returncode, 0)
+        self.data['writer'] = 'writer--other'
+        self.assert_refused(self.run_preflight(), 'writer')
+
     def test_missing_draft_url_or_ci_diagnostic_fails_before_dispatch(self):
         for field in ('pr_url', 'diagnostic'):
             with self.subTest(field=field):

@@ -188,6 +188,9 @@ class ModelRoutingTests(unittest.TestCase):
         for name in ('planner--opus', 'writer--opus'):
             opus = checks.frontmatter((ship / 'agents' / (name + '.md')).read_text())
             self.assertEqual((opus['model'], opus['effort']), ('claude-opus-5-5', 'xhigh'))
+        writer, base = ((ship / 'agents' / (name + '.md')).read_text() for name in ('writer--opus', 'writer--sol'))
+        self.assertEqual(writer.split('\n---\n', 1)[1], base.split('\n---\n', 1)[1])
+        self.assertEqual(checks.frontmatter(writer)['disallowedTools'], checks.frontmatter(base)['disallowedTools'])
         hold = 'If all admitted writer or planner seats are unavailable, retain the task as pending and report the missing seat.'
         self.assertIn(hold, roster)
         self.assertIn(hold, (skill_dir / 'SKILL.md').read_text())
