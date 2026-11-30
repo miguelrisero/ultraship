@@ -1,5 +1,6 @@
 """Retirement appends preserve existing bytes and refuse invalid records."""
 import contextlib
+import hashlib
 import importlib.util
 import io
 import json
@@ -104,6 +105,49 @@ class RetireRowsTests(unittest.TestCase):
                 result = self.run_script({**self.record, 'rows': [self.rows[1], row]})
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertIn('replacement', result.stderr)
+                self.assertEqual(result.stdout, '')
+                self.assertEqual(self.path.read_bytes(), self.old)
+
+    def freeze_decision(self, name, entries, mode=0o444):
+        path = self.directory / name
+        path.write_text(json.dumps({'retire_without_replacement': entries}), encoding='utf-8')
+        path.chmod(mode)
+        return {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
+
+    def test_frozen_decision_retires_listed_row_without_replacement(self):
+        decision = self.freeze_decision('decision.json', [{'rows_file': 'tests/mutation/x.toml', 'id': 'R3'}])
+        rows = [self.rows[1], {'id': 'R3', 'reason': 'deleted the guarded code'}]
+        result = self.run_script({**self.record, 'rows': rows, 'decision': decision})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        content = self.path.read_bytes()
+        self.assertTrue(content.endswith(b'\n[[retired]]\nid = "R3"\nreason = "deleted the guarded code"\n'))
+        self.assertEqual(tomllib.loads(content.decode())['retired'], rows)
+
+    def test_unlisted_or_unverified_decision_refuses_row_without_replacement(self):
+        entry = {'rows_file': 'tests/mutation/x.toml', 'id': 'R3'}
+        listed = self.freeze_decision('listed.json', [entry])
+        inside = self.path.parent / 'inside.json'
+        inside.write_text(json.dumps({'retire_without_replacement': [entry]}), encoding='utf-8')
+        inside.chmod(0o444)
+        link = self.directory / 'link.json'
+        link.symlink_to(listed['path'])
+        decisions = [
+            self.freeze_decision('other-row.json', [{**entry, 'id': 'R4'}]),
+            self.freeze_decision('other-file.json', [{**entry, 'rows_file': 'tests/mutation/y.toml'}]),
+            self.freeze_decision('writable.json', [entry], mode=0o644),
+            self.freeze_decision('extra.json', [{**entry, 'replacement': 'R4'}]),
+            self.freeze_decision('empty.json', []),
+            {**listed, 'sha256': '0' * 64},
+            {**listed, 'extra': True},
+            {'path': str(inside), 'sha256': hashlib.sha256(inside.read_bytes()).hexdigest()},
+            {**listed, 'path': str(link)},
+        ]
+        row = {'id': 'R3', 'reason': 'deleted the guarded code'}
+        for decision in decisions:
+            with self.subTest(decision=decision):
+                result = self.run_script({**self.record, 'rows': [row], 'decision': decision})
+                self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+                self.assertTrue(result.stderr.startswith('REFUSE '), result.stderr)
                 self.assertEqual(result.stdout, '')
                 self.assertEqual(self.path.read_bytes(), self.old)
 

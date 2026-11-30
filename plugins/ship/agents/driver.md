@@ -108,6 +108,8 @@ The scope also includes each qualifying selector repair under step 1.
 3. Retire: when the PR deletes the guarded code, the writer deletes the row table and runs `retire-rows.py`.
    The script appends one `[[retired]]` table per row with the row ID, the reason and the `replacement` row ID.
    The replacement row guards the new code. The anchor guard fails a removed row without a `[[retired]]` entry.
+   When no code at the frozen head carries the guarded behavior, a row needs no `replacement` if a frozen CoC decision lists it under `retire_without_replacement`.
+   The record's `decision` field names that decision by absolute path and SHA256. The script checks that the file is read-only, matches the SHA256 and lists the `rows_file` and row ID.
 4. Add: the writer adds rows for the PR's own new code, each with a claim, a designated test, a subject and a mutant.
    To create an absent rows file, require the frozen CoC decision to name its path and apply the [writer rule](writer--sol.md#native-creation-of-an-absent-rows-file).
    A test-only follow-up PR may also add rows for code that a named earlier merged PR added or changed, when the CoC grants it.
