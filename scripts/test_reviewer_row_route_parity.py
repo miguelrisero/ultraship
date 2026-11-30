@@ -45,7 +45,7 @@ class ReviewerRowRouteParityTests(unittest.TestCase):
                 text = path.read_text()
                 _, sections = split_body(text)
                 if path.stem in ('reviewer--sol', 'reviewer--opus'):
-                    self.assertEqual(set(sections), {ADMISSION, '## Squash-merge containment', REPAIR, REVIEW})
+                    self.assertEqual(set(sections), {ADMISSION, REPAIR, REVIEW})
                     self.assertEqual(text.split('\n---\n', 1)[1], self.sol.split('\n---\n', 1)[1])
                 elif path.stem != 'reviewer--astra':
                     self.assertFalse(sections)
