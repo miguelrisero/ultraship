@@ -11,8 +11,9 @@ Use [reviewer admission for protected row reads](owner-decisions.md#reviewer-adm
 | `ship:planner--fable52` | `claude-fable-5-2` | xhigh | Important and P0 plans, first seat | `planner--sol`, then `planner--opus` |
 | `ship:planner--opus` | `claude-opus-5-5` | xhigh | Plans that are not important or P0, first seat | Normal: `planner--sol`; important and P0: none |
 | `ship:planner--sol` | `gpt-6.2-sol` | xhigh | Fallback for normal, important, and P0 plans | Normal: none; important and P0: `planner--opus` |
-| `ship:writer--sol` | `gpt-6.2-sol` | xhigh | All code | none |
-| `ship:writer--fable52` | `claude-fable-5-2` | high | Code, only when the brief or the owner names Fable 5.2 | `writer--sol` |
+| `ship:writer--sol` | `gpt-6.2-sol` | xhigh | All code | `writer--opus` |
+| `ship:writer--opus` | `claude-opus-5-5` | xhigh | Code when `writer--sol` is unavailable | none |
+| `ship:writer--fable52` | `claude-fable-5-2` | high | Code, only when the brief or the owner names Fable 5.2 | `writer--sol`, then `writer--opus` |
 | `ship:driver` | `claude-opus-5-5` | xhigh | Lane ship tail | `driver--sol` at low Claude quota only |
 | `ship:driver--sol` | `gpt-6.2-sol` | xhigh | Lane ship tail at low Claude quota, with a recorded quota reading | none |
 | `ship:reviewer--sol` | `gpt-6.2-sol` | xhigh | Light panel, slice review, selection, fix read, high and final panels, closing pass, babysit breaker | `reviewer--opus`, `reviewer--sonnet` |
