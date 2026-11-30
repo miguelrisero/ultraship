@@ -31,7 +31,7 @@ Read [scope and coverage](references/review.md) before dispatch.
 3. Include intent from commits and the PR body, CI configuration, and relevant history or prior feedback.
 4. Check command success and `git diff --stat` against the intended scope.
 
-Exclude `tests/mutation/`, generated and vendored content. A failed scope command is a blocked review; an empty scope permits an empty findings array.
+Exclude generated and vendored content. A failed scope command is a blocked review; an empty scope permits an empty findings array.
 For a remote target, supply file content from its reviewed SHA. Never verify remote hunks against unrelated local files.
 Record a scoped content fingerprint alongside HEAD, including staged, unstaged, and relevant untracked content.
 HEAD alone cannot identify uncommitted work.
@@ -51,7 +51,7 @@ A reviewer reports a refused call as blocked scope and continues other permitted
 [Loaded instructions and refusals](../ship/references/owner-decisions.md#loaded-instructions-and-refusals) sets the retry rule and the ask-your-superior rule.
 
 Scope every search call to the permitted paths.
-Exclude generated and vendored content, and any other brief exclusions.
+Exclude `tests/mutation/`, generated and vendored content, and any other brief exclusions.
 Reviewers use Grep, Glob, and Read with exact absolute paths.
 An exact absolute path has no `~`, `.` or `..` segment, repeated or trailing `/`, symlink, surrounding whitespace, or Unicode that is not in NFC form.
 A directory path has no trailing `/`: `/abs/repo/backend/api/services`, not `/abs/repo/backend/api/services/`.
