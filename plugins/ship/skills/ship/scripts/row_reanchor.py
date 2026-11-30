@@ -5,6 +5,8 @@ from collections import Counter
 from contextlib import contextmanager, nullcontext
 import difflib
 import fcntl
+import hashlib
+import itertools
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -14,6 +16,8 @@ import stat
 import subprocess
 import tomllib
 import uuid
+
+PAIR_BYTES = 1024 * 1024
 
 
 class Refused(Exception):
@@ -252,11 +256,15 @@ def hunks(before, after):
     return [(tag, a[i:j], b[k:l]) for tag, i, j, k, l in opcodes(a, b) if tag != 'equal']
 
 
-def derive(old, new, base, head):
-    require(base.count(old) == 1, 'base old count must be 1')
-    a, b = lines(old), lines(new)
-    edits = [op for op in opcodes(a, b) if op[0] != 'equal']
-    require(edits, 'missing mutant hunk')
+def find_line(text, anchor, position, line_start):
+    """With `line_start`, skip matches inside a line, so a short line never matches the tail of a longer one."""
+    index = text.find(anchor, position)
+    while line_start and index > 0 and text[index - 1] != '\n':
+        index = text.find(anchor, index + 1)
+    return index
+
+
+def anchored(old, base, head, a, b, edits):
     offsets = [0]
     for line in a:
         offsets.append(offsets[-1] + len(line))
@@ -277,8 +285,10 @@ def derive(old, new, base, head):
         anchors.append((offsets[start], offsets[end], anchor, replacement))
     origin = base.index(old)
     previous = origin
+    # Only the first anchor can start inside a line: every later one starts after a newline in `old`.
     for start, end, anchor, _ in anchors:
-        require(base.find(anchor, previous) == origin + start, 'anchor is not the first occurrence on main')
+        require(find_line(base, anchor, previous, start > 0) == origin + start,
+                'anchor is not the first occurrence on main')
         previous = origin + end
     if base.count(anchors[0][2]) != 1 or head.count(anchors[0][2]) != 1:
         raise PreWriteRefused('anchor 1 must be unique')
@@ -290,7 +300,7 @@ def derive(old, new, base, head):
             positions.append(positions[-1] + len(line))
     located, cursor = [], 0
     for left, right, anchor, replacement in anchors:
-        start = head.find(anchor, cursor)
+        start = find_line(head, anchor, cursor, left > 0)
         require(start >= 0, 'edit site missing at head')
         cursor = start + len(anchor)
         require(any(base_offsets[i] <= origin + left and origin + right <= base_offsets[j]
@@ -303,9 +313,72 @@ def derive(old, new, base, head):
     head_new = head_old
     for left, right, replacement in reversed(located):
         head_new = head_new[:left - start] + replacement + head_new[right - start:]
+    return head_old, head_new
+
+
+def unique_keys(pairs):
+    """A repeated key would let a reader approve the first value while the parser keeps the last."""
+    value = dict(pairs)
+    require(len(value) == len(pairs), 'pair file repeats a JSON key')
+    return value
+
+
+def site_kept(base, mutant, head, head_mutant):
+    """Replay each base edit on the head lines it maps to through lines the PR left equal.
+
+    Compare text, because difflib may assign an edit to either copy of two identical adjacent lines.
+    """
+    base_lines, head_lines, mutant_lines = lines(base), lines(head), lines(mutant)
+    blocks = [op for op in opcodes(base_lines, head_lines) if op[0] == 'equal']
+    edits = [op for op in opcodes(base_lines, mutant_lines) if op[0] != 'equal']
+    # An insertion on a boundary between two equal blocks maps to both block edges.
+    choices = [sorted({hk + i - bi for _, bi, bj, hk, _ in blocks if bi <= i <= j <= bj}) for _, i, j, _, _ in edits]
+    for starts in itertools.product(*choices):
+        replayed = head_lines[:]
+        for start, (_, i, j, k, l) in sorted(zip(starts, edits), reverse=True):
+            replayed[start:start + j - i] = mutant_lines[k:l]
+        if ''.join(replayed) == head_mutant:
+            return True
+    return False
+
+
+def exact_pair(path, digest, row_file, row_id):
+    """Read the frozen head pair for one row; the hook binds the path and digest to the admission record."""
+    require(os.path.isabs(path) and os.path.realpath(path) == path, 'pair file must be absolute and canonical')
+    with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as handle:
+        info = os.fstat(handle.fileno())
+        require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not info.st_mode & 0o222,
+                'pair file must be a regular read-only file with one link')
+        data = handle.read(PAIR_BYTES + 1)
+    require(len(data) <= PAIR_BYTES, 'pair file exceeds 1 MiB')
+    require(hashlib.sha256(data).hexdigest() == digest, 'pair file SHA-256 differs')
+    value = json.loads(data.decode('utf-8'), object_pairs_hook=unique_keys)
+    require(isinstance(value, dict) and value.get('row_file') == row_file and isinstance(value.get('rows'), list),
+            'pair file must name this row file')
+    entries = [entry for entry in value['rows'] if isinstance(entry, dict) and entry.get('id') == row_id]
+    require(len(entries) == 1 and entries[0].keys() == {'id', 'old', 'new'}
+            and isinstance(entries[0]['old'], str) and isinstance(entries[0]['new'], str),
+            'pair file must hold one id, old and new entry for the row')
+    return entries[0]['old'], entries[0]['new']
+
+
+def derive(old, new, base, head, pair=None):
+    """Use the frozen head pair when given; otherwise derive it from anchors that the PR left unchanged."""
+    require(base.count(old) == 1, 'base old count must be 1')
+    a, b = lines(old), lines(new)
+    edits = [op for op in opcodes(a, b) if op[0] != 'equal']
+    require(edits, 'missing mutant hunk')
+    if pair is None:
+        head_old, head_new = anchored(old, base, head, a, b, edits)
+    else:
+        head_old, head_new = pair
+        if head.count(head_old) != 1:
+            raise PreWriteRefused('pair old must be unique at head')
     require(head.count(head_old) == 1, 'head old count must be 1')
-    require(hunks(base, base.replace(old, new, 1)) == hunks(head, head.replace(head_old, head_new, 1)),
-            'whole-file mutant hunks differ')
+    mutant, head_mutant = base.replace(old, new, 1), head.replace(head_old, head_new, 1)
+    require(hunks(base, mutant) == hunks(head, head_mutant), 'whole-file mutant hunks differ')
+    # The anchor route maps its anchors through equal lines; a pair needs the same proof for its site.
+    require(pair is None or site_kept(base, mutant, head, head_mutant), 'mutant site moved')
     return head_old, head_new, len(edits)
 
 
@@ -511,7 +584,10 @@ def run(args):
 
     base = subject_text('read base subject blob', base_sha)
     head = subject_text('read head subject blob', head_sha)
-    old, new, count = derive(base_values['old'], base_values['new'], base, head)
+    digest = getattr(args, 'pairs_sha256', None)
+    require((getattr(args, 'pairs', None) is None) == (digest is None), 'pair file and its SHA-256 go together')
+    pair = None if digest is None else exact_pair(args.pairs, digest, args.row_file, args.row_id)
+    old, new, count = derive(base_values['old'], base_values['new'], base, head, pair)
     source = lines(text)
     replacements = []
     for key, value in (('old', old), ('new', new)):
@@ -545,7 +621,8 @@ def run(args):
     entry = {'row_file': relative, 'row_id': args.row_id, 'subject': args.subject,
              'expected_count': head_values.get('expect', 1), 'head_old_count': head.count(old),
              'hunk_count': count, 'mutant_unchanged': True, 'changed_statements': len(replacements),
-             'base_lines': base_extent, 'lines': edited_extent, **restoration_fields}
+             'base_lines': base_extent, 'lines': edited_extent, **restoration_fields,
+             **({} if digest is None else {'pairs_sha256': digest})}
     identity = {'lane': lane, 'base': base_sha, 'head': head_sha}
 
     def check_worktree(phase):
@@ -583,6 +660,8 @@ def main():
         for name in ('row-file', 'row-id', 'subject', 'base', 'head'):
             parser.add_argument('--' + name, required=True)
         parser.add_argument('--restoration')
+        parser.add_argument('--pairs')
+        parser.add_argument('--pairs-sha256')
         parser.add_argument('--receipt-dir')
         run(parser.parse_args())
         return 0

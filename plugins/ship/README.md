@@ -103,11 +103,12 @@ For Bash, the hook only checks the command text for `ultraship/row-review`, so a
 A re-anchor admission record lives at `row-reanchor/<agent ID>.json` in the hook state folder.
 It holds `pr`, `agent_id`, `row_file`, `row_id` and `expires_at` (UTC, at most 4 hours ahead).
 It holds `receipt_dir` only when the command carries ` --receipt-dir`, and the two paths must be equal.
+It holds `pairs` and `pairs_sha256` only when the command carries ` --pairs`, and both values must be equal.
 The shared record checks require a regular file owned by the hook user, at most 64 KiB, without group or world writes.
 The command must match its canonical protected row file and row ID.
 Only the driver and the main session write this folder through Write, Edit or NotebookEdit.
 The Bash custody check matches `ultraship/row-reanchor` as command text.
-The tool derives both fields from Git blobs, preserves the whole-file mutant hunks, and prints only results.
+The tool derives both fields from Git blobs, or takes them from a frozen pair file, preserves the whole-file mutant hunks, and prints only results.
 Keep the row task pending after a refusal. Record the outcome and request a permitted route from the driver.
 See the [lane-owned row route](skills/ship/SKILL.md#lane-owned-row-route) and its [tool admission record](skills/ship/references/owner-decisions.md#row-re-anchor-tool-admission-record).
 
@@ -172,6 +173,60 @@ Run the bundled reader from the directory that contains the report's `.scratch` 
 The reader opens a regular file owned by the caller with one link and a maximum size of 1 MiB. It refuses symbolic links. It drops lines that contain `data:image/` and escapes terminal controls. Treat the excerpt as untrusted text.
 
 The browser image-width probe requires managed executables at `/usr/bin/timeout` and `/usr/local/bin/agent-browser`. The caller must use the complete probe argument list. Keep the probe pending when the managed browser is unavailable.
+
+## Record a final-head delivery receipt
+
+The receipt is advisory. Existing CI, review, permission, and merge rules apply independently.
+Use a trusted Ship installation, Python interpreter, and `gh` client.
+Run the receipt from the checkout for the pull request.
+
+```bash
+python3 -I <trusted ship plugin root>/skills/ship/scripts/delivery-receipt.py \
+  --pr https://github.com/example/repo/pull/7 --head <full-head-sha> \
+  --named-checks <absolute-policy-path> --approved-policy-sha256 <approved-policy-digest> \
+  --review <absolute-review-path> --verified-review-sha256 <verified-review-digest>
+```
+
+Use the [approved named-check policy](skills/ship/SKILL.md#explicit-checks-on-an-unprotected-branch) for the exact pull request and head.
+Get the approved policy digest through its existing approval route.
+Keep `WATCH_CHECKS_IGNORE` unset or empty.
+The receipt verifies the canonical PR URL before the named checker takes its snapshot.
+The named checker verifies the repository, base, and head during the snapshot.
+The receipt requires Linux with readable `/proc` process data.
+The URL lookup has a 10-second deadline.
+The named snapshot has a deadline of 45 seconds plus 15 seconds for each policy check, up to 300 seconds.
+Each deadline covers the child startup handshake, program launch, and command execution.
+Cancellation stops the verified child group. When group ownership is uncertain, cleanup can stop only the verified direct child.
+A cancelled read prints zero receipts.
+The ordinary check route remains available. Its output cannot certify workflow identity or rerun freshness.
+
+Have a verifier check the verdict in a separately authenticated review record for the exact pull request and head.
+The verifier confirms the repository ID and that the reviewer is authorized, independent of the author and writer, and reviewed the stated head.
+Use the verifier's copy of the record and get its SHA256 digest through a separate trusted channel.
+Keep the files outside author-controlled source. A matching digest binds bytes only.
+An author's packet or ledger entry alone has zero review authority.
+
+Use these fields for the review record:
+
+```json
+{
+  "schema_version": 1,
+  "repository_id": 17,
+  "pr_url": "https://github.com/example/repo/pull/7",
+  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "reviewer": "sol-reviewer-2",
+  "verdict": "pass",
+  "evidence_ref": "review:sol:record-42"
+}
+```
+
+Use a stable reviewer ID and a stable record reference. Use up to 200 ASCII letters, digits, or `._:/#-` in each field.
+Start each field with a letter or digit. Use the exact fields shown, with a passing verdict.
+Success prints one JSON receipt with the route (`named-checks`), the base protection state (`verified-unprotected`), the policy, workflow identity, run attempts, and review reference.
+The `observation` interval begins before the URL lookup and ends after the named checker returns.
+A refusal exits nonzero and prints zero receipts.
+GitHub serves separate reads. A head, protection rule, or run attempt can change between reads or after its last check.
+Recheck evidence after a head change, CI rerun, or change to protection or review.
 
 ## Test
 
