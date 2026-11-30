@@ -686,8 +686,12 @@ class ApprovedTestAdaptationsTests(unittest.TestCase):
                 'Read no file under `.git`.',
                 'For each tool re-anchor or restoration, require the generated record fields that the brief copies from the tool output.',
                 'Confirm that those fields name the frozen head, the row ID, the expected count, an unchanged mutant and zero changed statements.',
-                'For each retired row, confirm that the PR deletes the guarded code and that its `[[retired]]` table names a `replacement` row.',
-                'Confirm that the replacement row guards the new code at least as tightly as the retired row guarded the old code.',
+                'For each retired row, confirm that the PR deletes the guarded code.',
+                'When no code at the frozen head carries the guarded behavior, accept a `[[retired]]` table with only `id` and `reason`.',
+                'That retirement needs the frozen CoC decision that the brief names by path and SHA-256 and that names the row ID.',
+                'Otherwise, confirm that the `[[retired]]` table names a `replacement` row.',
+                'When a `replacement` row exists, confirm that it guards the code that carries the guarded behavior at the frozen head at least as tightly as the retired row guarded the old code.',
+                'Block approval when you cannot determine whether code at the frozen head carries the guarded behavior.',
                 'For each existing row under review, read only its admitted extent at the base and frozen head.',
                 'For each added row, use the [added row ID proof]',
                 'Read only the admitted head extent for the added row.',
@@ -753,7 +757,8 @@ class ApprovedTestAdaptationsTests(unittest.TestCase):
                     route,
                 )
         review = (
-            'Confirm that the replacement row guards the new code at least as tightly as the retired row guarded the old code.\n'
+            'When a `replacement` row exists, confirm that it guards the code that carries the guarded behavior at the frozen head at least as tightly as the retired row guarded the old code.\n'
+            'Block approval when you cannot determine whether code at the frozen head carries the guarded behavior.\n'
             'For each restored row, confirm from the copied record fields `restoration_base_equal=true`, `restoration_outside_equal=true` and `changed_statements=0`.\n'
             'Confirm that `restoration` and `restoration_parent` match the brief, and that `starting_lines` is `null` for a row that the starting head deletes.\n'
             "Refuse unless the record's base equals the verified merge base that the brief names.\n"
