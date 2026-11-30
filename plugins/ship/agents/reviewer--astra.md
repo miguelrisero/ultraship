@@ -83,9 +83,11 @@ Block approval on a missing or stale decision, any mismatch, or missing passing 
 The driver keeps the PR in draft until the independent review passes at that head.
 
 For each retired row, confirm that the PR deletes the guarded code.
-When the PR adds no code with the guarded behavior, accept a `[[retired]]` table with only `id` and `reason`, under the CoC decision that the brief names.
+When no code at the frozen head carries the guarded behavior, accept a `[[retired]]` table with only `id` and `reason`.
+That retirement needs the frozen CoC decision that the brief names by path and SHA-256 and that names the row ID.
 Otherwise, confirm that the `[[retired]]` table names a `replacement` row.
-Confirm that the replacement row guards the new code at least as tightly as the retired row guarded the old code.
+When a `replacement` row exists, confirm that it guards the new code at least as tightly as the retired row guarded the old code.
+Block approval when you cannot determine whether code at the frozen head carries the guarded behavior.
 For each restored row, confirm from the copied record fields `restoration_base_equal=true`, `restoration_outside_equal=true` and `changed_statements=0`.
 Confirm that `restoration` and `restoration_parent` match the brief, and that `starting_lines` is `null` for a row that the starting head deletes.
 Refuse unless the record's base equals the verified merge base that the brief names.
