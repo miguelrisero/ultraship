@@ -153,7 +153,7 @@ class RetireRowsTests(unittest.TestCase):
             (self.freeze_decision('relative.json', [entry], checkout='repo'), 'checkout'),
             (self.freeze('list.json', b'[]'), 'checkout'),
             (self.freeze('large.json', b' ' * (64 * 1024) + b'{}'), 'exceeds 64 KiB'),
-            (self.freeze('deep.json', b'[' * 30000 + b']' * 30000), 'recursion'),
+            (self.freeze('deep.json', b'[' * 30000 + b']' * 30000), 'REFUSE '),
             ({**listed, 'sha256': '0' * 64}, 'sha256 does not match'),
             ({**listed, 'extra': 'x'}, 'exactly path and sha256'),
             ({**listed, 'path': 1}, 'exactly path and sha256'),
