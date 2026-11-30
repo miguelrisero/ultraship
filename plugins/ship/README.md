@@ -192,7 +192,8 @@ Keep `WATCH_CHECKS_IGNORE` unset or empty.
 The receipt verifies the canonical PR URL before the named checker takes its snapshot.
 The named checker verifies the repository, base, and head during the snapshot.
 The receipt requires Linux with readable `/proc` process data.
-The URL lookup has a 10-second deadline. The named snapshot has a 60-second deadline.
+The URL lookup has a 10-second deadline.
+The named snapshot has a deadline of 45 seconds plus 15 seconds for each policy check, up to 300 seconds.
 Each deadline covers the child startup handshake, program launch, and command execution.
 Cancellation stops the verified child group. When group ownership is uncertain, cleanup can stop only the verified direct child.
 A cancelled read prints zero receipts.
@@ -220,7 +221,7 @@ Use these fields for the review record:
 
 Use a stable reviewer ID and a stable record reference. Use up to 200 ASCII letters, digits, or `._:/#-` in each field.
 Start each field with a letter or digit. Use the exact fields shown, with a passing verdict.
-Success prints one JSON receipt with the policy, workflow identity, run attempts, and review reference.
+Success prints one JSON receipt with the route (`named-checks`), the base protection state (`verified-unprotected`), the policy, workflow identity, run attempts, and review reference.
 The `observation` interval begins before the URL lookup and ends after the named checker returns.
 A refusal exits nonzero and prints zero receipts.
 GitHub serves separate reads. A head, protection rule, or run attempt can change between reads or after its last check.

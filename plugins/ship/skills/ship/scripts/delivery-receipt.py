@@ -203,7 +203,8 @@ def read_command(argv, reason, timeout, check_cancelled):
                     finally:
                         gate.close()
             remaining()
-            require(os.waitstatus_to_exitcode(status) == 0 and not buffers[1], reason)
+            code = os.waitstatus_to_exitcode(status)
+            require(code == 0 and not buffers[1], f'{reason} (exit status {code})')
             output = buffers[0].decode('utf-8')
     except (OSError, UnicodeError):
         raise Refused(reason) from None
@@ -216,7 +217,7 @@ def named_attempts(args, policy_path, count, check_cancelled):
     output = read_command([
         sys.executable, '-I', str(checker), args.pr, '0', '0',
         '--named-checks', str(policy_path), '--approved-policy-sha256', args.approved_policy_sha256,
-    ], 'named checker did not confirm success', timeout=60, check_cancelled=check_cancelled)
+    ], 'named checker did not confirm success', timeout=min(300, 45 + 15 * count), check_cancelled=check_cancelled)
     terminal = re.fullmatch(
         r'named-checks: success head=([0-9a-f]{40}) policy_sha256=([0-9a-f]{64})'
         r'((?: run=[1-9][0-9]* attempt=[1-9][0-9]*)+)\n', output)
@@ -269,6 +270,7 @@ def receipt(args, check_cancelled):
                 'named checker reported different attempts for one workflow')
     return {
         'schema_version': 1, 'kind': 'advisory-delivery-receipt',
+        'route': 'named-checks', 'base_protection': 'verified-unprotected',
         'observation': {'started_at': started_at.isoformat(), 'finished_at': finished_at.isoformat()},
         'pr_url': args.pr, 'repository_id': repository_id, 'base': policy['base'], 'head': args.head,
         'policy_sha256': args.approved_policy_sha256,

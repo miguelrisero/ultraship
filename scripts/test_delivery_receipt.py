@@ -86,6 +86,7 @@ class DeliveryReceiptTests(unittest.TestCase):
 
             # Run __main__ here so the fixture cannot strand a nested receipt process group.
             self.assertEqual(signal.getitimer(signal.ITIMER_REAL), (0.0, 0.0), 'fixture needs an unused alarm')
+            self.assertEqual(len(os.listdir('/proc/self/task')), 1, 'receipt fork tests need a single-threaded test process')
             previous = signal.signal(signal.SIGALRM, deadline)
             try:
                 signal.setitimer(signal.ITIMER_REAL, 90)
@@ -101,9 +102,10 @@ class DeliveryReceiptTests(unittest.TestCase):
             return result, json.loads(counts.read_text()) if counts.exists() else {}
 
     @contextmanager
-    def watch_children(self, *, cancel_before_session=False, fail_stat=False):
+    def watch_children(self, *, cancel_before_session=False, fail_stat_read=0):
         children = []
         reaped = {}
+        stat_reads = 0
         parent = os.getpid()
         fork, setsid, waitpid = os.fork, os.setsid, os.waitpid
         read_text = Path.read_text
@@ -131,8 +133,11 @@ class DeliveryReceiptTests(unittest.TestCase):
             return child, status
 
         def read(path, *args, **kwargs):
-            if fail_stat and children and path == Path(f'/proc/{children[0]}/stat'):
-                raise PermissionError('synthetic process stat denial')
+            nonlocal stat_reads
+            if children and path == Path(f'/proc/{children[0]}/stat'):
+                stat_reads += 1
+                if stat_reads == fail_stat_read:
+                    raise PermissionError('synthetic process stat denial')
             return read_text(path, *args, **kwargs)
 
         previous = signal.signal(signal.SIGTERM, lambda *_: None)
@@ -192,6 +197,7 @@ class DeliveryReceiptTests(unittest.TestCase):
         self.assertEqual(result.stderr, '')
         receipt = json.loads(result.stdout)
         self.assertEqual(receipt['kind'], 'advisory-delivery-receipt')
+        self.assertEqual((receipt['route'], receipt['base_protection']), ('named-checks', 'verified-unprotected'))
         observation = receipt['observation']
         start = datetime.fromisoformat(observation['started_at'])
         finish = datetime.fromisoformat(observation['finished_at'])
@@ -295,21 +301,21 @@ class DeliveryReceiptTests(unittest.TestCase):
 
     def test_missing_or_unreadable_protection_yields_no_receipt(self):
         self.data['api'][f'{BRANCH}/protection'] = [response({'message': 'Forbidden'}, 403)]
-        self.assertEqual(self.refuse('named checker did not confirm success')[f'{BRANCH}/protection'], 1)
+        self.assertEqual(self.refuse('named checker did not confirm success (exit status 4)')[f'{BRANCH}/protection'], 1)
 
     def test_zero_checks_yields_no_receipt(self):
         self.policy['checks'] = []
         self.assertEqual(self.refuse('policy has no checks'), {})
 
     def test_pending_and_failed_ci_yield_no_receipt(self):
-        for status, conclusion in (('queued', None), ('completed', 'failure')):
+        for status, conclusion, code in (('queued', None, 3), ('completed', 'failure', 1)):
             with self.subTest(status=status):
                 self.data['api'][RUN][0]['body'].update(status=status, conclusion=conclusion)
-                self.assertEqual(self.refuse('named checker did not confirm success')[RUN], 1)
+                self.assertEqual(self.refuse(f'named checker did not confirm success (exit status {code})')[RUN], 1)
 
     def test_timeout_refuses_without_printing_child_output(self):
         self.data['stall_endpoint'] = PR_ENDPOINT
-        with self.watch_children() as (children, reaped, _):
+        with self.watch_children() as (children, reaped, group_signal):
             result, _ = self.run_receipt()
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertEqual(result.stdout, '')
@@ -317,6 +323,7 @@ class DeliveryReceiptTests(unittest.TestCase):
             self.assertNotIn('synthetic API output must stay private', result.stderr)
             self.assertEqual(len(children), 1)
             self.assert_reaped(children[0], reaped)
+            group_signal.assert_any_call(children[0], signal.SIGTERM)
 
     def test_term_while_launch_is_pending_reaps_the_child_and_yields_no_receipt(self):
         with self.watch_children(cancel_before_session=True) as (children, reaped, group_signal):
@@ -354,9 +361,16 @@ class DeliveryReceiptTests(unittest.TestCase):
             group_signal.assert_not_called()
 
     def test_unreadable_group_identity_reaps_only_the_direct_child(self):
+        with self.watch_children(fail_stat_read=1) as (children, reaped, group_signal):
+            self.assertEqual(self.refuse('cannot verify subprocess ownership'), {})
+            self.assertEqual(len(children), 1)
+            self.assert_reaped(children[0], reaped)
+            group_signal.assert_not_called()
+
+    def test_group_identity_lost_during_cleanup_reaps_only_the_direct_child(self):
         self.data['stall_endpoint'] = PR_ENDPOINT
-        with self.watch_children(fail_stat=True) as (children, reaped, group_signal):
-            self.refuse('cannot verify subprocess ownership')
+        with self.watch_children(fail_stat_read=2) as (children, reaped, group_signal):
+            self.refuse('could only verify and clean up the direct child')
             self.assertEqual(len(children), 1)
             self.assert_reaped(children[0], reaped)
             group_signal.assert_not_called()
