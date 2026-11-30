@@ -87,7 +87,7 @@ TMPDIR="$PWD/.scratch" python3 plugins/ship/hooks/ultraship_test.py
 TMPDIR="$PWD/.scratch" bash plugins/chief/skills/run/scripts/lane-teardown.test.sh
 ```
 
-`bash scripts/sandboxed-validation.sh` runs every `validate.yml` suite in Bubblewrap with no network and a read-only checkout. It needs `bwrap`.
+`bash scripts/sandboxed-validation.sh` runs every `validate.yml` suite in Bubblewrap with no network and a read-only checkout. It needs `bwrap`. Set `BASE` to compare plugin versions against a ref other than `origin/main`.
 
 Bump the plugin version in `plugin.json` and `.claude-plugin/marketplace.json` for every change inside `plugins/<name>/`. Claude Code caches plugins by version.
 
