@@ -39,8 +39,8 @@ Use `/ship:ship <task>` alone for one task. Full mode adds a plan, a high panel,
 |---|---|---|---|
 | Normal planner | `claude-opus-5-5` | xhigh | `gpt-6.2-sol` (xhigh) |
 | Important planner, including P0 | `claude-fable-5-2` | xhigh | `gpt-6.2-sol` (xhigh), then `claude-opus-5-5` (xhigh) |
-| Writer | `gpt-6.2-sol` | xhigh | — |
-| Opt-in Fable 5.2 writer and reviewer, only when the brief or the owner names Fable 5.2 | `claude-fable-5-2` | high (writer), xhigh (reviewer) | `gpt-6.2-sol` (writer, xhigh), `claude-opus-5-5` (reviewer) |
+| Writer | `gpt-6.2-sol` | xhigh | `claude-opus-5-5` (xhigh) |
+| Opt-in Fable 5.2 writer and reviewer, only when the brief or the owner names Fable 5.2 | `claude-fable-5-2` | high (writer), xhigh (reviewer) | `gpt-6.2-sol` (writer, xhigh), then `claude-opus-5-5` (writer, xhigh); `claude-opus-5-5` (reviewer) |
 | Slice review, selection, fix read, high and final panels, closing pass | `gpt-6.2-sol` | xhigh | `claude-opus-5-5` (xhigh), `claude-sonnet-5-5` |
 | Deep review, simplify | `claude-opus-5-5` | xhigh | `claude-sonnet-5-5` |
 | Required panel seat, billing and authorization verifier | `claude-opus-5-5` | xhigh | `gpt-6.2-astra` (xhigh) |

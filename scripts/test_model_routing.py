@@ -192,6 +192,7 @@ class ModelRoutingTests(unittest.TestCase):
         self.assertEqual(writer.split('\n---\n', 1)[1], base.split('\n---\n', 1)[1])
         fields, base_fields = checks.frontmatter(writer), checks.frontmatter(base)
         self.assertEqual(fields['name'], 'writer--opus')
+        self.assertIn('ship:writer--sol', fields['description'])
         self.assertEqual(checks.inspect_text(writer, ship / 'agents/writer--opus.md'), [])
         own = {'name', 'description', 'model', 'effort'}
         self.assertEqual({k: v for k, v in fields.items() if k not in own},
