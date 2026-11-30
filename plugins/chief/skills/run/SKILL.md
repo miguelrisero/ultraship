@@ -16,9 +16,8 @@ Use authority within the lane brief and your role. Route lane actions through th
 2. Have the authorized driver push the lane's own feature branch for draft CI after Ship's step 9 preflight. Grant draft creation separately. Allow required CI and independent review to follow the draft push. Require both before marking ready or merging. Keep separate protected-row receipt requirements.
 3. Have the assigned agent run isolated local tests under the brief and Ship's execution admission. Keep special-run GO requirements.
 4. Have the authorized driver rerun permitted CI on the lane's current head under Ship's babysit rules. Verify the new attempt.
-5. Route re-anchors of named rows the lane's own diff breaks through the admitted writer. Keep the identical mutant. Require one independent Sol review at the frozen head.
-6. Send `/merge` with merge authority when the PR is ready, required CI is green, and independent review covers the exact head. Complete the thread, browser, and other [merge gates](references/landing.md#ready-and-merge-authority).
-7. Ask the CoC for permission at any time. Retry a refused command only in a form that meets the named rule or fixes its cause. Continue independent work.
+5. Send `/merge` with merge authority when the PR is ready, required CI is green, and independent review covers the exact head. Complete the thread, browser, and other [merge gates](references/landing.md#ready-and-merge-authority).
+6. Ask the CoC for permission at any time. Retry a refused command only in a form that meets the named rule or fixes its cause. Continue independent work.
 
 ## Only the owner
 
@@ -48,7 +47,6 @@ Act by default: use the authority the owner and the CoC already granted in the s
 Stop a step only for a hook denial, a failed check, a hard rule, an owner refusal, a missing special-run GO, or an owner-only item.
 Apply Ship's `Loaded instructions and refusals` to the refused step. Keep that step pending and continue independent work.
 Grant a lane request or run the refused command only within your authority and tool permissions. Record the grant or run in the lane state file.
-Relay the lane's quoted refusal and defect to the CoC and the corrected decision to the lane under ship's decision-defect rule.
 An unverified detail that no rule names is not a stop: name it in one line and continue. A rule that names a missing receipt or evidence still stops its step.
 Use each actionable check to advance a lane: dispatch it, make a ruling, merge it, or send a result. A board edit alone leaves lane work open.
 Only the CoC publishes canonical owner decisions and results in CoC workspace Inputs; chief-local Inputs never satisfy delivery.
@@ -128,48 +126,6 @@ Each driver brief has:
 - The granted commit, push, PR, merge, and production permissions.
 - The instruction to run `ship:ship light` inline, with this contract as its task.
 - The report fields: agent ID, head SHA, PR URL, ledger gaps, CI and review state, next action.
-- This guard constraint, copied verbatim:
-
-```text
-Never widen, raise, or relax a limit, cap, timeout, budget, bound, or guard constant — and
-never adjust a validator or test to accept a new value — to make a check pass. These bounds
-are policy, not obstacles. If a bound blocks the implementation, STOP and report the
-blocking bound and what exceeded it. Fixes go on the consumer side. This applies to test
-baselines, fixtures, and goldens as well as constants: never construct a test whose baseline
-IS the new behavior when the old value is the policy.
-Exception: an owner-requested product-limit change is a feature (owner rule, Input
-2b7e497e-a794-4ab2-a62c-0f1748396967, owner_ui event 485, a_allow). The writer
-implements only the specifically requested product limit, including when that limit
-exists on origin/main. Add boundary tests that accept the new limit and refuse the limit
-plus one unit; for byte limits, refuse one additional byte (for example, accept
-536870912 bytes and refuse 536870913 bytes). For every bound the owner did not ask to
-change, preserve the stop-and-report rule and fix the consumer side, subject to the
-existing branch-only and same-guarantee test-edit exceptions below. This product-limit
-exception grants no authority to change unrelated safety, security, resource, budget, or
-timeout bounds or to weaken other guarantees. Preserve normal review, CI, and applicable
-consent requirements. Record the owner request and its exact scope in the brief and PR
-body. This product-limit exception applies independently of the two exceptions below.
-This rule covers limits that exist on origin/main. Exception: a limit, cap, timeout, budget,
-or bound that only this PR branch added is the lane's design choice (owner rule, Input
-6e43dda9-a1b8-4b0e-a8c8-f3525a67a5e9). Run `git fetch origin main` first and record the
-`origin/main` SHA; when the fetch fails, the exception does not apply. Compare the behavior
-the bound constrains, not its path or name: `git grep` main's whole tree and read the branch
-diff (`git diff origin/main...HEAD`) for the same invariant, including replacements,
-duplicates, validators, test baselines, fixtures, and goldens. A missing path on main is not
-enough evidence. When main has no such bound, change or remove it without an owner question,
-and record the reason and the main SHA in the PR body. Every bound already on main keeps
-this rule, also when the branch moves, renames, replaces, or changes it. Exception: a test,
-fixture, mutation row, census or register edit is allowed without an owner question after
-one council round (no Fable or cf-* models) agrees that the guard keeps its guarantee (owner
-grant 2026-10-26: "ok I give you from now onwards full power to change tests, no need to
-check with me, just do one council round to analyze it makes sense and is appropiate, and do
-it."). Weakening a test to hide a real regression stays forbidden. Record the council
-verdict and the owner words in the PR body. Exception: no step waits for a human to apply
-an edit. When the executor is certain and its Chief or the CoC checked the change, that
-check replaces the council round, and an agent applies it (owner order 2026-10-30: "if
-agent is certain that its ok and he checked with his CoC or Chief ALL GOOD remove that
-blocker everywhere"). Record that check in the PR body.
-```
 
 The driver dispatches `ship:writer--sol` for code and keeps every fix inside its lane.
 

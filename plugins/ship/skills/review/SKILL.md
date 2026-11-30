@@ -51,7 +51,7 @@ A reviewer reports a refused call as blocked scope and continues other permitted
 [Loaded instructions and refusals](../ship/references/owner-decisions.md#loaded-instructions-and-refusals) sets the retry rule and the ask-your-superior rule.
 
 Scope every search call to the permitted paths.
-Exclude `tests/mutation/`, generated and vendored content, and any other brief exclusions.
+Exclude generated and vendored content, and any other brief exclusions.
 Reviewers use Grep, Glob, and Read with exact absolute paths.
 An exact absolute path has no `~`, `.` or `..` segment, repeated or trailing `/`, symlink, surrounding whitespace, or Unicode that is not in NFC form.
 A directory path has no trailing `/`: `/abs/repo/backend/api/services`, not `/abs/repo/backend/api/services/`.
@@ -59,10 +59,8 @@ When a hook refusal says to report the blocked scope, reviewers report that call
 Reviewers may retry that call in another form when the new form meets the rule the refusal names, or ask the coordinator for permission or a new brief.
 Reviewers use LSP hover and documentSymbol on one file only.
 Reviewers use no MCP (`mcp__`) tools.
-Reviewers search only directories that contain no `tests/mutation/` directory.
 Report a failed or empty scoped search to the coordinator; never widen the search scope.
 An explicit repository-root path does not authorize broader discovery.
-Send named protected rows through the separate [lane-owned row review](../../agents/reviewer--sol.md#lane-owned-row-review) with reviewer admission.
 
 - For broad discovery, use `ship:researcher--luna`.
 - Split the diff into bounded slices. Give each slice to a `ship:reviewer--opus` seat with the scope, SHA, evidence, reference path, and read-only boundary. Cover every applicable lens; combine related lenses.
