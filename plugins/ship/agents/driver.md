@@ -101,6 +101,7 @@ The scope also includes each qualifying selector repair under step 1.
 2. Tool re-anchor: allow one counted edit run per row. Apply [pre-write refusal accounting](../skills/ship/references/owner-decisions.md#tool-re-anchor-pre-write-refusals).
    The writer commits the row file alone after a successful edit.
    The tool derives the paired `old` and `new` fields from the subject's new source text and keeps the identical mutant.
+   When the PR rewrote the anchor text, the tool takes the pair from a frozen CoC pair file and keeps the identical mutant.
    It refuses a change to any other field, and it prints no row text.
    The writer's worktree has one user. No other command runs there while the tool runs.
    Concurrent Git commands in the writer's worktree are outside the tool's threat model.
