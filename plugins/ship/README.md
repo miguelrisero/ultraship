@@ -37,7 +37,7 @@ For verification with Chief:
 1. Upgrade Chief to `1.8.9` and Ship to `1.15.58` together.
 2. Start a fresh session with both plugins loaded.
 
-- Writer: `gpt-6.2-sol` at xhigh effort.
+- Writer: `gpt-6.2-sol` at xhigh effort, then `writer--opus` on `claude-opus-5-5` at xhigh.
 - Normal plans: `claude-opus-5-5`, then `gpt-6.2-sol`. Both run at xhigh effort.
 - Important and P0 plans: `claude-fable-5-2`, then `gpt-6.2-sol`, then `claude-opus-5-5`. All run at xhigh effort.
 - Reviewers: `gpt-6.2-sol` at xhigh, `claude-opus-5-5`, `gpt-6.2-astra` and `gpt-6-luna`.
