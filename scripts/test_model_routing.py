@@ -179,7 +179,7 @@ class ModelRoutingTests(unittest.TestCase):
         skill_dir = ship / 'skills/ship'
         roster = (skill_dir / 'references/roster.md').read_text()
         for seat, fallback in (('writer--sol', '`writer--opus`'), ('writer--opus', 'none'),
-                               ('writer--fable52', '`writer--sol`')):
+                               ('writer--fable52', '`writer--sol`, then `writer--opus`')):
             with self.subTest(seat=seat):
                 row, = (line for line in roster.splitlines() if line.startswith(f'| `ship:{seat}` |'))
                 self.assertEqual(row.split('|')[-2].strip(), fallback)
@@ -190,7 +190,12 @@ class ModelRoutingTests(unittest.TestCase):
             self.assertEqual((opus['model'], opus['effort']), ('claude-opus-5-5', 'xhigh'))
         writer, base = ((ship / 'agents' / (name + '.md')).read_text() for name in ('writer--opus', 'writer--sol'))
         self.assertEqual(writer.split('\n---\n', 1)[1], base.split('\n---\n', 1)[1])
-        self.assertEqual(checks.frontmatter(writer)['disallowedTools'], checks.frontmatter(base)['disallowedTools'])
+        fields, base_fields = checks.frontmatter(writer), checks.frontmatter(base)
+        self.assertEqual(fields['name'], 'writer--opus')
+        self.assertEqual(checks.inspect_text(writer, ship / 'agents/writer--opus.md'), [])
+        own = {'name', 'description', 'model', 'effort'}
+        self.assertEqual({k: v for k, v in fields.items() if k not in own},
+                         {k: v for k, v in base_fields.items() if k not in own})
         hold = 'If all admitted writer or planner seats are unavailable, retain the task as pending and report the missing seat.'
         self.assertIn(hold, roster)
         self.assertIn(hold, (skill_dir / 'SKILL.md').read_text())

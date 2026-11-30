@@ -69,12 +69,16 @@ class RowDecisionTests(unittest.TestCase):
         self.assertNotIn('earlier-writer', result.stdout)
 
     def test_every_writer_seat_is_an_accepted_writer(self):
-        for writer in ('writer--sol', 'writer--opus', 'writer--fable52'):
+        writers = sorted(path.stem for path in (SCRIPT.parents[3] / 'agents').glob('writer--*.md'))
+        self.assertIn('writer--opus', writers)
+        for writer in writers:
             with self.subTest(writer=writer):
                 self.data['writer'] = writer
                 self.assertEqual(self.run_preflight().returncode, 0)
-        self.data['writer'] = 'writer--other'
-        self.assert_refused(self.run_preflight(), 'writer')
+        for writer in ('writer--sonnet', 'writer--other'):
+            with self.subTest(writer=writer):
+                self.data['writer'] = writer
+                self.assert_refused(self.run_preflight(), 'writer')
 
     def test_missing_draft_url_or_ci_diagnostic_fails_before_dispatch(self):
         for field in ('pr_url', 'diagnostic'):
