@@ -144,6 +144,13 @@ PY"""
                 result = self.admission(command)
                 self.assertEqual(result.get('hookSpecificOutput', {}).get('permissionDecision'), 'deny')
 
+    def test_glob_and_run_time_program_words_are_denied(self):
+        for command in ('gi? push origin main', 'g? pr merge 1 --squash', '/usr/bin/g[h] pr merge 1',
+                        'bash "$SCRIPT"', 'uv run "$S"', 'bash --unknown x'):
+            with self.subTest(command=command):
+                result = self.admission(command)
+                self.assertEqual(result.get('hookSpecificOutput', {}).get('permissionDecision'), 'deny')
+
     def test_unsupported_assignment_context_preserves_original_refusal(self):
         for command in (
             '''echo "$(head=$(git -C "$worktree" rev-parse HEAD))"''',

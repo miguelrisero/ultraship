@@ -5254,6 +5254,68 @@ def writer_runtime_program(command):
         rest = re.sub(rf'\$(?:{name}(?!\w)|\{{{name}\}})', lambda use: ' ' if use.start() >= later else use[0], rest)
         if not re.search(rf'(?<!\w){name}(?!\w)', re.sub(r'[\'"\\]', '', rest)):
             git_bound.add(name)
+
+    def unresolved_program(raw_word, word, *, code=False):
+        if raw_word in {'[', '[[', '{', '}'} or not unresolved_shell_word(raw_word):
+            return False
+        bound = re.fullmatch(r'"?\$(?:(\w+)|\{(\w+)\})"?', raw_word)
+        if bound and (bound[1] or bound[2]) in git_bound:
+            return False
+        return code or any(char in os.path.basename(raw_word) for char in '$`*?[{')
+
+    def program_operand(base, interpreter, arguments):
+        if arguments[:1] in (['--version'], ['--help']):
+            return 'none', len(arguments), 0
+        if interpreter in {'python', 'pypy', 'pypy3'}:
+            kind, _, operand, offset = python_program(arguments)
+            return kind, operand, offset
+        runner = base in {'uv', 'uvx'}
+        if runner:
+            value_options = {'--directory', '--project', '--with', '--with-editable', '--with-requirements',
+                             '--python', '-p', '--env-file', '--config-file', '--cache-dir', '--from'}
+            switches = {'--frozen', '--locked', '--no-sync', '--isolated', '--script', '-s', '--quiet',
+                        '-q', '--verbose', '-v', '--offline', '--no-project', '--no-config'}
+        elif base in SHELL_INTERPRETERS:
+            value_options = {'-o', '-O', '--rcfile', '--init-file'}
+            switches = {'--noprofile', '--norc', '--posix', '--restricted', '--login', '--verbose'}
+        else:
+            value_options, switches = set(), set()
+        cursor = 0
+        while cursor < len(arguments):
+            option = arguments[cursor]
+            if runner and base == 'uv' and option == 'run':
+                cursor += 1
+                continue
+            if option == '--':
+                return 'script', cursor + 1, 0
+            if option == '-' or not option.startswith('-'):
+                if interpreter and option in INLINE_INTERPRETERS[interpreter][2]:
+                    return 'c', cursor + 1, 0
+                return 'script', cursor, 0
+            flag, equals, _ = option.partition('=')
+            if flag in value_options:
+                cursor += 1 if equals else 2
+                if cursor > len(arguments):
+                    return 'unknown', cursor, 0
+                continue
+            if option in switches:
+                cursor += 1
+                continue
+            if base in SHELL_INTERPRETERS and re.fullmatch(r'-[abefhiklmnprtuvxBCEHPTc]+', option):
+                if 'c' in option:
+                    return 'c', cursor + 1, 0
+                cursor += 1
+                continue
+            if interpreter:
+                short, long, _ = INLINE_INTERPRETERS[interpreter]
+                if flag in long:
+                    return ('c', cursor, len(flag) + 1) if equals else ('c', cursor + 1, 0)
+                if len(option) >= 2 and option[1] in short:
+                    return ('c', cursor, 2) if len(option) > 2 else ('c', cursor + 1, 0)
+            return 'unknown', cursor, 0
+        return 'stdin', cursor, 0
+
+    find_actions = {'-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprint0', '-fprintf', '-fls'}
     pending, seen = [joined], set()
     while pending:
         source = pending.pop()
@@ -5267,12 +5329,46 @@ def writer_runtime_program(command):
         literal_array = re.fullmatch(
             r'[a-z][a-z0-9_]*=\(\[[0-9]+\]=[A-Za-z0-9_]+(?:[ \t]+\[[0-9]+\]=[A-Za-z0-9_]+)*\)[ \t\n]*', text)
         positions = set() if literal_array else shell_command_positions(tokens)
-        for raw_word, _, start, _ in shell_without_redirections(tokens):
-            if start not in positions or raw_word in {'[', '[[', '{', '}'} or not unresolved_shell_word(raw_word):
+        executable = list(shell_without_redirections(tokens))
+        # A program word the scan cannot read, or one with a glob, could name git or gh.
+        if any((unresolved_program(raw_word, word) or re.search(r'[*?]|[^\[]\[', word))
+               for raw_word, word, start, _ in executable if start in positions):
+            return True
+        for index, (name_raw, name, _, _) in enumerate(executable):
+            interpreter = interpreter_name(name)
+            base = os.path.basename(name)
+            if not interpreter and base not in SHELL_INTERPRETERS | {'uv', 'uvx'}:
                 continue
-            bound = re.fullmatch(r'"?\$(?:(\w+)|\{(\w+)\})"?', raw_word)
-            if not (bound and (bound[1] or bound[2]) in git_bound) and any(
-                    char in os.path.basename(raw_word) for char in '$`*?[{'):
+            if grep_data_token(executable, index):
+                continue
+            if index and executable[index - 1][0] in {'-name', '-iname', '-path', '-ipath'}:
+                start = index - 1
+                while start and executable[start - 1][0] not in {';', '&', '|', '`', '\n'}:
+                    start -= 1
+                if (executable[start][0] == 'find'
+                        and re.fullmatch("'[^']*'", executable[index][0])
+                        and not any(token[1] in find_actions for token in executable[start:index])):
+                    continue
+            arguments = executable[index + 1:]
+            if interpreter in {'node', 'nodejs'} and arguments and arguments[0][0] == '--test':
+                # Admit one literal test file, without Node discovery or shell expansion.
+                if (len(arguments) < 2
+                        or not re.fullmatch(r'(?!-)[A-Za-z0-9_./-]+\.[cm]?js', arguments[1][0])
+                        or (len(arguments) > 2 and arguments[2][0] not in {';', '&', '|', ')', '\n'})):
+                    return True
+                continue
+            kind, operand, _ = program_operand(base, interpreter, [token[1] for token in arguments])
+            if kind == 'unknown':
+                return True
+            if operand >= len(arguments):
+                continue
+            arg_raw, arg, _, _ = arguments[operand]
+            if kind == 'c' and base in SHELL_INTERPRETERS and re.fullmatch("'[^']*'", arg_raw):
+                continue
+            # Main admitted an expanded Python script only after it resolved the path; this scan resolves none.
+            if kind == 'script' and interpreter == 'python' and unresolved_shell_word(arg_raw):
+                return True
+            if unresolved_program(arg_raw, arg, code=kind == 'c'):
                 return True
         # An unresolved grep operand is search data, so a wrapper word before it runs nothing.
         search_data = {token[2] for index, token in enumerate(tokens) if grep_data_token(tokens, index)}
