@@ -1070,6 +1070,15 @@ class ToolTests(unittest.TestCase):
         right = {'id': 'target', 'old': 'def a(y):\n    return x > 0\n', 'new': 'def a(y):\n    return x < 0\n'}
         self.invoke(**self.freeze_pairs([right]))
 
+    def test_frozen_pair_accepts_a_deletion_that_difflib_assigns_to_the_other_identical_line(self):
+        # The base diff deletes the second `x`; the head diff, with four added lines below, deletes the first.
+        old, new = 'p1\np2\np3\nx\nx\ns1\n', 'p1\np2\np3\nx\ns1\n'
+        added = 't1\nt2\nt3\nt4\n'
+        self.setup_pair(old, new, old + added)
+        pair = {'id': 'target', 'old': old + added, 'new': new + added}
+        _, output = self.invoke(**self.freeze_pairs([pair]))
+        self.assertIn('changed_statements=2', output.splitlines())
+
     def freeze_pairs(self, rows, row_file=None, mode=0o444, extra=b'', raw=None):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         path = folder / 'pairs.json'

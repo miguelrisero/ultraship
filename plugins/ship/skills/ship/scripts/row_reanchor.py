@@ -6,6 +6,7 @@ from contextlib import contextmanager, nullcontext
 import difflib
 import fcntl
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -323,12 +324,22 @@ def unique_keys(pairs):
 
 
 def site_kept(base, mutant, head, head_mutant):
-    """Map each base edit range through the lines the PR left equal; the head edit must land there."""
-    blocks = [op for op in opcodes(lines(base), lines(head)) if op[0] == 'equal']
-    ranges = [[(i, j) for tag, i, j, _, _ in opcodes(lines(before), lines(after)) if tag != 'equal']
-              for before, after in ((base, mutant), (head, head_mutant))]
-    return all(any(bi <= i <= j <= bj and k == hk + i - bi for _, bi, bj, hk, _ in blocks)
-               for (i, j), (k, _) in zip(*ranges))
+    """Replay each base edit on the head lines it maps to through lines the PR left equal.
+
+    Compare text, because difflib may assign an edit to either copy of two identical adjacent lines.
+    """
+    base_lines, head_lines, mutant_lines = lines(base), lines(head), lines(mutant)
+    blocks = [op for op in opcodes(base_lines, head_lines) if op[0] == 'equal']
+    edits = [op for op in opcodes(base_lines, mutant_lines) if op[0] != 'equal']
+    # An insertion on a boundary between two equal blocks maps to both block edges.
+    choices = [sorted({hk + i - bi for _, bi, bj, hk, _ in blocks if bi <= i <= j <= bj}) for _, i, j, _, _ in edits]
+    for starts in itertools.product(*choices):
+        replayed = head_lines[:]
+        for start, (_, i, j, k, l) in sorted(zip(starts, edits), reverse=True):
+            replayed[start:start + j - i] = mutant_lines[k:l]
+        if ''.join(replayed) == head_mutant:
+            return True
+    return False
 
 
 def exact_pair(path, digest, row_file, row_id):

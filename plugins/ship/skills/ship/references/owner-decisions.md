@@ -493,7 +493,7 @@ The driver records the pair file's path and SHA256 in the `decision` field of th
 The tool reads the pair file only when it is canonical, single-link, read-only, at most 1 MiB and matches the SHA-256. It refuses a repeated JSON key.
 The tool takes the head pair from the file. It refuses unless that `old` appears once at the head.
 It also refuses unless the whole-file mutant hunks at the head equal those at the base.
-It also refuses unless each base edit maps to its head edit through lines that the PR left equal.
+It also refuses unless each base edit, replayed on the head lines it maps to through lines that the PR left equal, gives the pair's head mutant.
 The hook admits the pair options only when the record's `pairs` and `pairs_sha256` equal their values.
 Keep the pair file outside the row file's folder, every protected row path and the hook state folder.
 The tool writes its record `row-auth.json` and the lock under `ship/` in the worktree's Git directory.
