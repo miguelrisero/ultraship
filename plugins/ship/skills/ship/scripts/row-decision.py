@@ -74,7 +74,7 @@ CORRECTION = {
 SCHEMA = {
     'schema_version': literal(1), 'authority': literal('coc-standing-grant'),
     'pr_url': matches(PR), 'lane': text,
-    'writer': matches(r'writer--(?:sol|sonnet|fable52)'),
+    'writer': matches(r'writer--(?:sol|opus|sonnet|fable52)'),
     'checkout': lambda value: path(value, absolute=True),
     'branch': text, 'base': matches(OID), 'head': matches(OID), 'head_tree': matches(OID),
     'rows_file': lambda value: path(value) and value.startswith('tests/mutation/') and value.endswith('.toml'),

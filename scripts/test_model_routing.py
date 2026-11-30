@@ -178,14 +178,16 @@ class ModelRoutingTests(unittest.TestCase):
                 self.assertFalse((ship / 'agents' / (seat + '.md')).exists())
         skill_dir = ship / 'skills/ship'
         roster = (skill_dir / 'references/roster.md').read_text()
-        for seat, fallback in (('writer--sol', 'none'), ('writer--fable52', '`writer--sol`')):
+        for seat, fallback in (('writer--sol', '`writer--opus`'), ('writer--opus', 'none'),
+                               ('writer--fable52', '`writer--sol`')):
             with self.subTest(seat=seat):
                 row, = (line for line in roster.splitlines() if line.startswith(f'| `ship:{seat}` |'))
                 self.assertEqual(row.split('|')[-2].strip(), fallback)
                 if seat == 'writer--fable52':
                     self.assertIn('only when the brief or the owner names Fable 5.2', row)
-        opus = checks.frontmatter((ship / 'agents/planner--opus.md').read_text())
-        self.assertEqual((opus['model'], opus['effort']), ('claude-opus-5-5', 'xhigh'))
+        for name in ('planner--opus', 'writer--opus'):
+            opus = checks.frontmatter((ship / 'agents' / (name + '.md')).read_text())
+            self.assertEqual((opus['model'], opus['effort']), ('claude-opus-5-5', 'xhigh'))
         hold = 'If all admitted writer or planner seats are unavailable, retain the task as pending and report the missing seat.'
         self.assertIn(hold, roster)
         self.assertIn(hold, (skill_dir / 'SKILL.md').read_text())
