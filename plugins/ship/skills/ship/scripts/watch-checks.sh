@@ -28,10 +28,12 @@ if [ -z "$repo" ] || [ -z "$base" ]; then
   echo "cannot determine required contexts: PR base is missing"
   exit 4
 fi
-# Read both protection sources once. Each poll reads the checks once through GraphQL; on a ready PR it also reads
-# each green Actions run once through REST.
+# Read both protection sources once. Each poll reads the checks once through GraphQL.
+# On a ready PR it reads the ready event list once until it succeeds. Each poll reads each green Actions run once,
+# and the jobs of a run created before that event once.
 err="$(mktemp)"
-trap 'rm -f "$err"' EXIT
+skips="$(mktemp)"
+trap 'rm -f "$err" "$skips"' EXIT
 # Only a 404 for absent classic protection means an empty classic set; every other error is unknown.
 if ! classic="$(gh api "repos/$repo/branches/$base/protection/required_status_checks" --jq '.contexts[]' 2>"$err")"; then
   if grep -q 'HTTP 404' "$err" && grep -qE 'Branch not protected|Required status checks not enabled' "$err"; then
@@ -58,12 +60,9 @@ done <<<"$required")"
 # Ship pushes only to a draft PR, and some workflows start no run on ready_for_review. So on a ready PR, a green
 # row from an Actions run on the head counts when the run was created at or after the latest ready_for_review
 # event, or skipped no job. A re-run keeps created_at and replays the draft payload; run_started_at moves.
-# No event means the PR was never a draft. A failed lookup keeps the row pending.
+# No event means the PR was never a draft. A failed lookup keeps the row pending and is retried each poll.
 ready=
-if [ "$draft" != true ] && ! ready="$(gh api "repos/$repo/issues/$number/events" --paginate \
-    --jq '.[] | select(.event == "ready_for_review") | .created_at' 2>/dev/null | tail -n 1)"; then
-  ready=ERROR
-fi
+[ "$draft" = true ] || ready=ERROR
 run_counts() {
   local run sha created skipped
   [ "$ready" != ERROR ] || return 1
@@ -75,10 +74,15 @@ run_counts() {
   fi
   skipped="$(gh api "repos/$repo/actions/runs/$1/jobs?filter=latest" --paginate \
     --jq '.jobs[] | select(.conclusion == "skipped") | .name' 2>/dev/null </dev/null)" || return 1
-  [ -z "$skipped" ]
+  [ -z "$skipped" ] || { printf '%s\n' "$1" >>"$skips"; return 1; }
 }
 
 while :; do
+  if [ "$ready" = ERROR ]; then
+    ready="$(gh api "repos/$repo/issues/$number/events" --paginate \
+      --jq '.[] | select(.event == "ready_for_review") | .created_at' 2>/dev/null | tail -n 1)" || ready=ERROR
+  fi
+  : >"$skips"
   rows="$(gh pr checks "$pr" --required --json bucket,name,link --jq '.[] | [.bucket, .name, .link] | @tsv' 2>/dev/null || true)"
   # Each run is read at most once per poll.
   rows="$(declare -A verdict=()
@@ -120,6 +124,9 @@ while :; do
   if [ "$waited" -ge "$timeout" ]; then
     printf '%s\n' "$rows"
     echo "checks still pending after ${waited}s"
+    if [ -s "$skips" ]; then
+      echo "run $(paste -sd, "$skips") started while the PR was a draft and skipped a job; start a run while the PR is ready"
+    fi
     exit 3
   fi
   sleep "$interval"

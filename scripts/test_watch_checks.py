@@ -11,7 +11,7 @@ WATCH = ROOT / 'plugins/ship/skills/ship/scripts/watch-checks.sh'
 
 class WatchChecksTests(unittest.TestCase):
     def watch(self, classic='build', rules='', rows='pass\tbuild\thttps://example.com/run', ignore='',
-              view='example/repo\tmain', events='', runs='', skipped=''):
+              view='example/repo\tmain', events='', runs='', skipped='', timeout='0', events_fail_once=''):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             gh = directory / 'gh'
@@ -27,7 +27,10 @@ case "$1 $2" in
     [ "$RULES" != ERROR ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
     [ "$RULES" != NOTPROTECTED ] || { echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1; }
     printf '%s\\n' "$RULES" ;;
-  'api repos/example/repo/issues/7349/events') [ "$EVENTS" != ERROR ] || exit 1; printf '%s\\n' "$EVENTS" ;;
+  'api repos/example/repo/issues/7349/events') [ "$EVENTS" != ERROR ] || exit 1
+    # EVENTS_FAIL_ONCE: the first events read fails, later reads succeed.
+    [ -z "$EVENTS_FAIL_ONCE" ] || [ -e "$CALLS.events" ] || { : > "$CALLS.events"; exit 1; }
+    printf '%s\\n' "$EVENTS" ;;
   'api repos/example/repo/actions/runs/'*'/jobs?filter=latest')
     id="${2%/jobs*}"
     printf '%s\\n' "$SKIPPED" | awk -v id="${id##*/}" '$1 == id {print $2}' ;;
@@ -40,11 +43,15 @@ case "$1 $2" in
 esac
 ''')
             gh.chmod(0o755)
+            sleep = directory / 'sleep'
+            sleep.write_text('#!/bin/sh\n')
+            sleep.chmod(0o755)
             env = {**os.environ, 'PATH': f'{directory}{os.pathsep}{os.environ["PATH"]}',
                    'CLASSIC': classic, 'RULES': rules, 'ROWS': rows, 'WATCH_CHECKS_IGNORE': ignore,
                    'VIEW': view, 'EVENTS': events, 'RUNS': runs, 'SKIPPED': skipped,
+                   'EVENTS_FAIL_ONCE': events_fail_once,
                    'CALLS': str(directory / 'calls')}
-            result = subprocess.run(['bash', str(WATCH), '7349', '0', '0'],
+            result = subprocess.run(['bash', str(WATCH), '7349', '0', timeout],
                                     env=env, capture_output=True, text=True, timeout=10)
             calls = directory / 'calls'
             result.run_reads = calls.read_text().splitlines() if calls.exists() else []
@@ -117,6 +124,15 @@ esac
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
                 if expected == 3:
                     self.assertIn('pending\tci-gate', result.stdout)
+                self.assertEqual('run 111 started while the PR was a draft and skipped a job' in result.stdout,
+                                 name in ('draft run skipped integration', 're-run of a draft run'))
+
+    def test_failed_events_lookup_is_retried_on_the_next_poll(self):
+        rows = 'pass\tci-gate\thttps://github.com/example/repo/actions/runs/111/job/5'
+        result = self.watch(classic='ci-gate', rows=rows, view='example/repo\tmain\tHEAD\tfalse\t7349',
+                            events='2026-11-30T10:00:00Z', timeout='600', events_fail_once='1',
+                            runs='111 HEAD 2026-11-30T11:00:00Z 2026-11-30T11:00:00Z')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_rows_from_one_run_read_that_run_once_per_poll(self):
         link = 'https://github.com/example/repo/actions/runs/111/job/'
