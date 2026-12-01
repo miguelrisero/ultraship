@@ -4688,11 +4688,45 @@ def thread_write_hard(command):
 SCRIPT_SCAN_BYTES = 1 << 20
 
 
+def heredoc_bodies(command):
+    """Yield the header line and body text of each heredoc in shell text, including an unterminated one."""
+    operator = r'''(?<!<)<<(?!<)(-?)[ \t]*('[^'\n]+'|"[^"\n]+"|\\?[^\s<>;&|()'"`]+)'''
+    pending = []
+    for line in command.splitlines(keepends=True):
+        if pending:
+            delimiter, tabs, header, body = pending[0]
+            if (line.lstrip('\t') if tabs else line).removesuffix('\n') == delimiter:
+                pending.pop(0)
+                yield header, ''.join(body)
+            else:
+                body.append(line)
+            continue
+        for match in re.finditer(operator, line):
+            pending.append((re.sub(r'''['"\\]''', '', match[2]), bool(match[1]), line, []))
+    for _, _, header, body in pending:
+        yield header, ''.join(body)
+
+
+def interpreter_kinds(text):
+    """Return 'shell' and 'code' for the shell and other interpreter words that the text names."""
+    words = re.split(r'''[\s;&|()<>'"`]+''', text)
+    return ({'shell'} if any(os.path.basename(word) in SHELL_INTERPRETERS for word in words) else set()) | (
+        {'code'} if any(interpreter_name(word) for word in words) else set())
+
+
 def script_api_write(command, cwd):
     """Return a write reason when an interpreter in the command runs a local script whose text shows a GitHub API write."""
     shell = command.replace('\\\n', '')
+    # A heredoc that a header line feeds to an interpreter is code: a shell body gets this whole scan, other code
+    # gets the script-file check. Bodies for other programs stay data.
+    for header, body in heredoc_bodies(shell):
+        kinds = interpreter_kinds(header)
+        reason = ((script_api_write(body, cwd) if 'shell' in kinds else None)
+                  or (thread_write_hard(re.sub(r'[,()\[\]]', ' ', body)) if kinds else None))
+        if reason:
+            return reason
     try:
-        # Heredoc bodies are data; an apostrophe in one must not read as an open quote.
+        # Heredoc bodies are read above; an apostrophe in one must not read as an open quote here.
         shell = shell_without_heredoc_bodies(shell)
         lexer = shlex.shlex(shell, posix=True, punctuation_chars=';&|\n()<>')
         lexer.whitespace = ' \t\r'
@@ -4700,10 +4734,7 @@ def script_api_write(command, cwd):
         lexer.commenters = ''
         words = list(lexer)
     except ValueError:
-        if any(interpreter_name(word) or os.path.basename(word) in SHELL_INTERPRETERS
-               for word in re.split(r'''[\s;&|()<>'"`]+''', shell)):
-            return 'script scan could not parse command'
-        return None
+        return 'script scan could not parse command' if interpreter_kinds(shell) else None
     helper = Path(__file__).resolve().parent.parent / 'skills/babysit/scripts/thread_reply.py'
     running = False
     for word in words:
