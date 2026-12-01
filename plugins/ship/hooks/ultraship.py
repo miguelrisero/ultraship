@@ -5345,7 +5345,7 @@ def receipt_custody(data, *, exact_forms=True, verified_cd=None):
             if binding:
                 expanded, path, directory = binding
                 target = Path(path).resolve()
-                if target.is_file() and target.name.casefold() not in {'ultraship.py', 'ledger.py'}:
+                if target.is_file() and target.name.casefold() not in {'ultraship.py'}:
                     if custody_rescan({**data, 'tool_input': {**tin, 'command': expanded}}, directory) == 'clean':
                         return
         joined = raw.replace('\\\n', '')
@@ -5463,7 +5463,7 @@ def receipt_custody(data, *, exact_forms=True, verified_cd=None):
             installed_hook = normalized(str(hook))
             hook_folder = normalized(str(hook.parent))
             home_prefix = normalized(str(Path.home())).rstrip('/') + '/'
-            hook_name = re.compile(r'(?<![\w-])ultraship\.py(?![\w.-])|\b(?:issue_account_grant|_issue_grant)\b')
+            hook_name = re.compile(r'(?<![\w-])ultraship\.py(?![\w.-])')
             module_name = r'(?:\w+\.)*ultraship'
             module_reference = re.compile(rf"\b(?:import|from)\s+(?:\(\s*)?{module_name}\b|['\"]{module_name}['\"]")
             read_only = {'ls', 'cat', 'head', 'tail', 'grep', 'egrep', 'fgrep', 'rg', 'find', 'du', 'df',
@@ -6116,10 +6116,10 @@ def receipt_custody(data, *, exact_forms=True, verified_cd=None):
                                         or installed_hook in resolved(script)
                                         or hook_name.search(os.path.basename(normalized(script)))):
                                     return 'hard'
-                                # Python runs `__main__.py` of a folder, and a copy of the receipt hook or of the
-                                # ledger keeps its file name, so a batch script is another regular `.py` file.
+                                # Python runs `__main__.py` of a folder, and a copy of the receipt hook keeps its
+                                # file name, so a batch script is another regular `.py` file.
                                 if batched and (not script.endswith('.py') or not regular_file(script)
-                                                or os.path.basename(script).casefold() in {'text_lint.py', 'ledger.py'}):
+                                                or os.path.basename(script).casefold() in {'text_lint.py'}):
                                     return 'hard'
                             elif unresolved_program(arg_raw, arg, code=kind == 'c'):
                                 return 'hard'

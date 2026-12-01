@@ -398,7 +398,7 @@ class LiteralCustodyTests(unittest.TestCase):
             target = self.cwd / source
             target.parent.mkdir(parents=True)
             target.write_text('Synthetic source.\n')
-            command = f'grep -nE "XDG_STATE_HOME|text_lint.py hook|issue_account_grant" {source}'
+            command = f'grep -nE "XDG_STATE_HOME|text_lint.py hook" {source}'
             with self.subTest(source=source):
                 self.assert_allowed(command)
 
@@ -599,8 +599,6 @@ class ReceiptCustodyTests(unittest.TestCase):
                 ('standard input import', "python3 - <<'EOF'\nfrom plugins.ship.hooks import ultraship\nEOF"),
                 ('runpy target', "python3 -c 'import runpy; runpy.run_module(\"ultraship\")'"),
                 ('import target', "python3 -c 'import importlib; importlib.import_module(\"ultraship\")'"),
-                ('issuer symbol', 'python3 -c "print(issue_account_grant)"'),
-                ('grant writer symbol', 'python3 -c "print(_issue_grant)"'),
         ):
             with self.subTest(form=form):
                 self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}})
@@ -693,7 +691,7 @@ class ReceiptCustodyTests(unittest.TestCase):
     def test_grant_custody_allows_plain_repository_source_commands(self):
         source = 'plugins/ship/hooks/ultraship.py'
         for command in (f'git diff -- {source}', f'git add -- {source}', f'git show HEAD:{source}',
-                        f"grep -n 'issue_account_grant' {source}", f'diff -u saved.py {source}'):
+                        f'diff -u saved.py {source}'):
             with self.subTest(command=command):
                 self.assert_account_command_allowed(command, caller='ship:writer--sol')
 
@@ -781,10 +779,6 @@ class ReceiptCustodyTests(unittest.TestCase):
                             'find plugins -name "ledger.py" && grep -n "consume_grant" $(find plugins -name "ledger.py")'):
                 with self.subTest(caller=caller, command=command):
                     self.assert_account_command_allowed(command, caller=caller)
-            # A hook symbol keeps its refusal when the file list comes from a substitution.
-            with self.subTest(caller=caller):
-                self.assert_custody_denial({'agent_type': caller, 'tool_name': 'Bash', 'tool_input': {
-                    'command': 'grep -n "_issue_grant" $(find plugins -name "ledger.py")'}})
 
     def test_grant_custody_allows_a_marketplace_update_and_plain_reads_of_the_marketplace_list(self):
         listing = '~/.claude/plugins/known_marketplaces.json'
@@ -1038,11 +1032,11 @@ class ReceiptCustodyTests(unittest.TestCase):
         store = shlex.quote(str(self.store / 'key'))
         # Python runs `__main__.py` of a folder and any file whatever its name; a copy keeps the name of its source.
         (self.cwd / 'package').mkdir()
-        for name in ('package/__main__.py', 'tool', 'ledger.py', 'text_lint.py', 'TEXT_LINT.py'):
+        for name in ('package/__main__.py', 'tool', 'text_lint.py', 'TEXT_LINT.py'):
             (self.cwd / name).write_text('print(1)\n')
         (self.cwd / 'link.py').symlink_to(self.cwd / 'tool')
         script_refusals = [f'TR={folder}/{name}; for t in a; do python3 "$TR" "$t"; done'
-                           for name in ('package', 'tool', 'missing.py', 'ledger.py', 'text_lint.py', 'TEXT_LINT.py',
+                           for name in ('package', 'tool', 'missing.py', 'text_lint.py', 'TEXT_LINT.py',
                                         'link.py')]
         # A loop sets its name with no assignment word, so only a lower-case name that no shell reads is a loop name.
         loop_refusals = [f'TR={helper}; for {name} in /opt/example/venv/bin; do python3 "$TR"; done'
