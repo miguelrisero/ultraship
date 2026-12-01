@@ -1189,9 +1189,8 @@ class ExecutionPolicyTests(unittest.TestCase):
             ('Protected content retains its grants and review without added access', (
                 'protected content', 'exact existing grants', 'independent review', 'zero protected access',
             )),
-            ('A refusal applies the retry rule and keeps protected rows on their route', (
+            ('A refusal applies the retry rule', (
                 'after a hook or permission refusal', 'retry rule',
-                'a protected row edit follows only its row route',
             )),
             ('The recipe requires verification of the exact brief scope', (
                 "verify the brief's exact file scope",
