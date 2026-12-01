@@ -1328,14 +1328,26 @@ class HookTests(unittest.TestCase):
                   'gh api repos/o/r/git/trees -f base_tree=abc',
                   'gh api --method POST repos/o/r/git/commits --input c.json',
                   'gh api repos/o/r/git/refs -f ref=refs/heads/x -f sha=abc',
+                  'gh api -X PATCH repos/o/r/git/refs/heads/x -f sha=abc',
                   'gh api -X PATCH repos/{owner}/{repo}/git/refs/heads/x -f sha=abc')
+        thread_rule = ' Rule: gh api write outside the helper.'
+        expected = {'': (thread_rule, 'Report the blocked step and named rule to the superior named in your brief.'),
+                    'ship:driver': (thread_rule, 'Report the blocked step and named rule to your chief.')}
         for caller in ('', 'ship:driver', 'ship:writer--opus'):
             for command in writes:
                 with self.subTest(caller=caller, command=command):
                     denial = self.decision(command, caller)
                     self.assert_guarded(denial)
-                    self.assertIn('report it to your superior', denial['permissionDecisionReason'])
-            self.assertEqual(self.decision('gh api repos/o/r/git/blobs/abc', caller), {})
+                    texts = expected.get(caller) or (
+                        (' Rule: writer GitHub read-only rule: Writers may run only read-only gh commands.',)
+                        if '{owner}' in command else
+                        (' Rule: writer GitHub read-only rule: Writers cannot send mutating GitHub API requests; '
+                         'use a REST GET.',))
+                    for text in texts:
+                        self.assertIn(text, denial['permissionDecisionReason'])
+            for command in ('gh api repos/o/r/git/blobs/abc', 'gh api -X GET repos/o/r/git/trees/abc -f recursive=1'):
+                with self.subTest(caller=caller, command=command):
+                    self.assertEqual(self.decision(command, caller), {})
 
     def test_script_run_by_interpreter_path_is_scanned_for_api_writes(self):
         write = ('import subprocess\nREPO = "o/r"\n'
