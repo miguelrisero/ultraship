@@ -161,8 +161,7 @@ Use this record for the [lane-owned row review](../../../agents/reviewer--sol.md
 
 In Bash, name the record by its literal absolute path for `chmod 600` and the final delete.
 The hook refuses a Bash command that puts `$`, `{`, `*`, `?`, `[` or a backtick near the state folder, or names that folder with `cd` or `pushd` (state folder custody rule).
-The hook admits Read of one listed file, and Grep with one listed file as `path` and no `glob` or `type`.
-Glob, LSP, and every other read under `tests/mutation` stay denied.
+The hook admits only the reads in [protected row admission](../../../agents/reviewer--sol.md#protected-row-admission).
 Only the driver and the main session write the record folders. The record grants zero authority by itself.
 
 ## Row re-anchor tool admission record
@@ -172,7 +171,7 @@ Use this record to admit the row re-anchor command on the [lane-owned row route]
 1. Dispatch the writer with a first message that asks for `ready` and permits zero row reads.
 2. Take the agent ID from the Agent tool result.
 3. Write `${XDG_STATE_HOME:-~/.local/state}/ultraship/row-reanchor/<agent ID>.json` with native Write. Name the file as in the reviewer record.
-4. Include `pr` (the PR URL), `agent_id`, `row_file` (the canonical absolute protected path), `row_id` and `expires_at` (UTC, at most 4 hours ahead).
+4. Include `pr` (the PR URL), `agent_id`, `row_file` (the canonical absolute protected path), `row_id` and `expires_at` (`YYYY-MM-DDTHH:MM:SSZ`, UTC, at most 4 hours ahead).
    Add `pairs` and `pairs_sha256`, or `receipt_dir`, only for a command that carries that option, with the same values.
 5. Run `chmod 600` on the record, send the writer the exact command with SendMessage, and remove the record when the writer returns.
 
@@ -182,6 +181,8 @@ Then append, in this order and only when needed:
 - ` --restoration <commit>` with the full restoration commit SHA on the restore step;
 - ` --pairs <absolute path> --pairs-sha256 <SHA-256>` when the PR rewrote the anchor text and a frozen CoC pair file in the CoC workspace's `.scratch/coc/rows/` supplies the head pair;
 - ` --receipt-dir <absolute path>` when the lane may write only inside its workspace.
+
+The tool reads the pair file only when it is canonical, single-link, read-only, at most 1 MiB and matches the SHA-256: a JSON object whose `row_file` equals `--row-file`, with exactly one `rows` entry for the row ID, keyed exactly `id`, `old` and `new`.
 
 Before you write the record, verify the pair file's path, SHA256, `pr_url` and `head`, and that each subject file has the same blob ID at that `head` and at the run head.
 Keep the pair file and the receipt directory outside the row file's folder, every protected row path and the hook state folder.
