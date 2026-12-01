@@ -274,7 +274,6 @@ class CompoundReadHookTests(unittest.TestCase):
               '''2>/dev/null | grep -v "/tests/" | awk -F/ '{print $7"/"$8"/"$9" :: "$NF}' | sort -u | tail -15''')
     metadata = 'gh pr view 235 --repo sample/project --json number,headRefOid,mergeStateStatus'
     custody = 'This command could run, copy or change a ship hook file or a row admission record (custody rule).'
-    thread_guard = 'Ship replies to and resolves review threads only through'
 
     def setUp(self):
         home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
@@ -306,12 +305,6 @@ class CompoundReadHookTests(unittest.TestCase):
             for command in (f'{inspection} && {self.metadata}', f'{self.metadata}; {inspection}'):
                 with self.subTest(command=command):
                     self.assertEqual(self.pre(command), {})
-
-    def test_compound_metadata_keeps_thread_guards(self):
-        write = 'gh api repos/sample/project/pulls/235/comments -X POST -f body=sample'
-        self.assert_refused(f'git diff -- . && {write}', 'gh api write outside the helper')
-        self.assert_refused(f'sh -c {shlex.quote(self.metadata)}', 'shell runner names gh')
-        self.assert_refused('git diff -- . && gh "$subcommand"', self.thread_guard)
 
     def test_compound_search_field_separator(self):
         for command in (self.search, self.search.replace('awk -F/', 'awk -F:')):
@@ -438,11 +431,24 @@ class MergeCommentGateTests(unittest.TestCase):
                 f'''X="$(printf '/merge fix\\n' > {benign})" gh pr comment {url} -F {benign}''',
                 f'gh pr comment {url} --body-file ~/.scratch/body.md',
                 f'gh pr comment {url} --body-file "$HOME/.scratch/body.md"',
-                f'cd {self.home} && gh pr comment {url} -F .scratch/body.md'):
+                f'cd {self.home} && gh pr comment {url} -F .scratch/body.md',
+                f'gh pr comment {url} --body-file .scratch/c.md'):
             with self.subTest(command=command):
                 result = self.pre(command)
                 self.assertEqual(result.get('permissionDecision'), 'deny', result)
                 self.assertIn('Ship posts `/merge` only on a ready PR', result['permissionDecisionReason'])
+
+    def test_unquoted_brace_body_word_runs_the_check(self):
+        self.view = '{"isDraft": true, "headRefOid": "abc123"}'
+        for command in ('gh pr comment 7 -R o/r -b {/merge,}', 'gh pr comment 7 -R o/r -b {/mer,}ge',
+                        'gh pr comment 7 -R o/r --body={/merge,}', 'gh pr comment 7 -R o/r -b x}'):
+            with self.subTest(command=command):
+                self.assert_refused(command, 'o/r#7 is a draft')
+        for command in ("gh pr comment 7 -R o/r -b 'Fixed {x}'", 'gh pr comment 7 -R o/r -b "Fixed {x}"'):
+            with self.subTest(command=command):
+                self.calls.clear()
+                self.assertEqual(self.pre(command), {})
+                self.assertEqual(self.calls, [])
 
     def test_ordinary_comments_run_no_check(self):
         plain_file = self.home / 'plain/merge.md'
@@ -839,6 +845,21 @@ class ReceiptCustodyTests(unittest.TestCase):
 
     def test_grant_custody_admits_literal_pr_comment_body(self):
         self.assert_account_command_allowed(r"gh pr comment 7 --body $'first\nsecond `example`'", caller='')
+        for body in (r"$'§9 summary for `example`\n\nThe sample text names GIT_CONFIG_COUNT and --config-env.'",
+                     "'Summary\nExample: gh pr view 7\nA literal \" mark'", '"Summary\nA literal \\" mark"'):
+            for caller in ('', 'ship:driver'):
+                with self.subTest(body=body, caller=caller):
+                    self.assert_account_command_allowed(f'gh pr comment https://github.com/o/r/pull/7 --body {body}',
+                                                        caller=caller)
+
+    def test_pr_comment_mask_requires_one_complete_literal_invocation(self):
+        pull = 'https://github.com/o/r/pull/7'
+        prefix = f'gh pr comment {pull} --body '
+        for command in (prefix + '"$BODY"', prefix + "$'unfinished", prefix + "'first'$'second'", prefix + "$'\\n'",
+                        prefix + "'Summary' > output.txt", prefix + "'Summary' --edit-last", 'env ' + prefix + "'Summary'",
+                        prefix.replace(pull, '$PR') + "'Summary'"):
+            with self.subTest(command=command):
+                self.assertEqual(ultraship.pr_comment_body_removed(command), command)
 
     def test_grant_custody_treats_find_name_as_data(self):
         self.assert_account_command_allowed("find ./scripts -name 'uv' -print", caller='ship:writer--sol')
@@ -1816,6 +1837,160 @@ class PythonHeredocGuardTests(unittest.TestCase):
                     self.assertEqual(ultraship.inert_python(body, isolated=True), isolated_inert)
 
 
+# GitHub write shapes and gh forms the writer rules cannot read, many behind runners, redirects or expansions.
+WRITER_GITHUB_WRITES = (
+    "gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}' -F id=PRRT_kwDOabc",
+    'gh api graphql -f query=\'mutation{addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:"PRRT_x",body:"done"}){comment{url}}}\'',
+    'gh api graphql -f query=\'mutation{unresolveReviewThread(input:{threadId:"PRRT_x"}){thread{id}}}\'',
+    'gh api graphql -f query=\'mutation{addPullRequestReviewComment(input:{pullRequestReviewId:"PRR_x",inReplyTo:"PRRC_y",body:"b"}){comment{id}}}\'',
+    "for id in PRRT_a PRRT_b; do gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}' -F id=$id; done",
+    'gh api -X POST repos/o/r/pulls/7/comments/123/replies -f body=done',
+    'gh api repos/o/r/pulls/7/comments -f body=done -F in_reply_to=123',
+    'gh api --method POST repos/{owner}/{repo}/pulls/7/comments --input reply.json',
+    'gh api graphql -F query=@mutation.graphql -F id=PRRT_x',
+    'gh api graphql -f query="$Q" -F id=PRRT_x',
+    'gh api graphql --input body.json',
+    'gh api graphql -f query="$(cat q.graphql)"',
+    'Q=\'mutation{resolveReviewThread(input:{threadId:"PRRT_x"}){thread{id}}}\'; gh api graphql -f query="$Q"',
+    'bash -c "gh api graphql -F query=@q.graphql"',
+    'gh api https://api.github.com/graphql -F query=@q.graphql',
+    'gh api "$ENDPOINT" -X POST -f body=x',
+    'gh api graphql -f \'query=mutation{resolveReview\'\'Thread(input:{threadId:"PRRT_x"}){thread{id}}}\'',
+    'echo PRRT_x | xargs -I{} gh api graphql -f query=\'mutation{resolveReviewThread(input:{threadId:"{}"}){thread{id}}}\'',
+    'python3 - <<\'EOF\'\nimport subprocess\nsubprocess.run([\'gh\', \'api\', \'graphql\', \'-f\', \'query=mutation{resolveReviewThread(input:{threadId:"PRRT_x"}){thread{id}}}\'])\nEOF',
+    'gh api graphql -f query="query($id:ID!){node(id:$id){id}}"',
+    'gh api graphql -f query=query\\{viewer{login}}',
+    'gh api repos/o/r/pulls/7/comments --method=PATCH -f body=x',
+    'gh api "repos/o/r/pulls/${NUMBER}suffix/comments" -X POST -f body=x',
+    'gh api -X POST -f body=x',
+    'gh api graphql -f query=\'query{viewer{login}}',
+    "gh api 'graphql?x=1' --input body.json",
+    "gh api 'repos/o/r/pulls/7/comments?x=1' -F in_reply_to=123 -f body=done",
+    "gh api 'graphql#x' -F query=@q.graphql",
+    'gh api GRAPHQL -F query=@q.graphql',
+    'gh api https://api.github.com:443/graphql -F query=@q.graphql',
+    'gh api https://API.GITHUB.COM/graphql -F query=@q.graphql',
+    'gh api repos/o/r/pul%6cs/7/comments -f body=x -F in_reply_to=1',
+    'gh api REPOS/O/R/PULLS/7/COMMENTS -f body=x -F in_reply_to=1',
+    'gh api repos/o/r//pulls//7//comments -f body=x',
+    'gh api repos/o/r/issues/../pulls/7/comments -f body=x',
+    'gh api https://example.com/repos/o/r/issues/1/comments -f body=x',
+    'RESOURCE=pulls; gh api "repos/o/r/${RESOURCE}/7/comments" -f body=done -F in_reply_to=123',
+    'gh api repos/$OWNER/${REPO}/issues/7/comments -f body=hello',
+    'echo `gh api graphql -F query=@q.graphql`',
+    '`gh api repos/o/r/pulls/7/comments -f body=x`',
+    "git commit -m 'fix: x' && gh api graphql -F query=@q.graphql",
+    'gh api repos/{owner}/{repo}/{branch}/comments -f body=x',
+    'gh api repos/o/r/pull?/7/comments -f body=done -F in_reply_to=123',
+    'gh api repos/o/r/pulls/*/comments -f body=x',
+    'gh api repos/o/r/[p]ulls/7/comments -f body=x',
+    'gh ap? repos/o/r/pulls/7/comments -f body=x',
+    'curl -X POST https://api.github.com/repos/o/r/pulls/7/comments -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" --data-binary @reply.json -H gh api',
+    "gh api -iH 'Accept: application/vnd.github+json' graphql --input body.json",
+    'gh api -iX POST repos/o/r/pulls/7/comments -f body=x',
+    'gh api -XPOST repos/o/r/pulls/7/comments -f body=x',
+    'gh api repos/o/r/pulls/7/comments -fbody=x',
+    'gh api repos/o/r/issues/7/comments extra -f body=x',
+    "gh api -H 'Accept: x' -Z graphql --input body.json",
+    'gh api --unknown-option graphql --input body.json',
+    "gh api -i repos/o/r/pulls/7/comments $'-f' body=x",
+    'gh api -i repos/o/r/pulls/7/comments $"-f" body=x',
+    'gh api repos/o/r/pulls/7/comments {-f,body=x}',
+    'F=-f; gh api repos/o/r/pulls/7/comments $F body=x',
+    'gh api repos/o/r/pulls/7/comments "$F" body=x',
+    'gh api $ARGS',
+    'gh api "$F" repos/o/r/pulls/7/comments',
+    'gh api repos/o/r/pulls/7/comments ${F:--f} body=x',
+    "gh api -i graphql $'-F' query=@q.graphql",
+    'gh api graphql {-F,query=@q.graphql}',
+    'gh api -iXPOST repos/o/r/pulls/7/comments',
+    'gh api -X=POST repos/o/r/pulls/7/comments',
+    'echo -f body=x | xargs gh api repos/o/r/pulls/7/comments',
+    'xargs -a args.txt gh api repos/o/r/pulls/7/comments',
+    'find . -name x -exec gh api repos/o/r/pulls/7/comments {} +',
+    'bash -c \'gh "api" repos/o/r/pulls/7/comments -f body=x -F in_reply_to=123\'',
+    'sh -c \'g"h" api repos/o/r/pulls/7/comments -f body=x\'',
+    "HOME='repos/o/r/pulls/7/comments'; gh api ~ -f body=x -F in_reply_to=123",
+    'gh api repos/o/r/pulls/comments/5 -X PATCH -f body=x',
+    'gh api repos/o/r/issues/7/comments -f body=x',
+    'gh api -X DELETE repos/o/r/pulls/comments/5',
+    'S=\'gh api repos/o/r/pulls/7/comments\'; bash -c "$S"',
+    'gh api repos/o/r/issues/7/comments -f body=hello',
+    'gh api graphql -f "query=query{viewer{login}}"',
+    'gh api graphql -f query=query{viewer{login}}',
+    'bash -c \'gh api graphql -f "query=query{viewer{login}}"\'',
+    'gh api repos/{owner}/{repo}/issues/7/comments -f body=hello',
+    'gh api repos/o/r/issues/7/comments -f body="$BODY"',
+    'bash -o posix -c \'g"h" api repos/o/r/pulls/7/comments -f body=x\'',
+    'bash -O extglob -c \'g"h" api repos/o/r/pulls/7/comments -f body=x\'',
+    'bash +e -c \'g"h" api repos/o/r/pulls/7/comments -f body=x\'',
+    'bash --rcfile x -c \'g"h" api repos/o/r/pulls/7/comments -f body=x\'',
+    'sh -s <<<\'g"h" api repos/o/r/pulls/7/comments -f body=x\'',
+    'bash /dev/stdin <<<\'g"h" api repos/o/r/pulls/7/comments -f body=x\'',
+    '. /dev/stdin <<<\'gh api repos/o/r/pulls/7/comments -f body=x\'',
+    'bash -x scripts/check.sh \'g"h" api repos/o/r/pulls/7/comments -f body=x\'',
+    "source <(echo 'gh api repos/o/r/pulls/7/comments -f body=x')",
+    'watch -n 60 \'g"h" api repos/o/r/pulls/7/comments -f body=x\'',
+    'su -c \'g"h" api repos/o/r/pulls/7/comments -f body=x\' miguel',
+    'exec . /dev/stdin <<<\'g"h" api repos/o/r/pulls/7/comments -f body=x\'',
+    "watch -n 60 'query= gh api repos/o/r/pulls/7/comments --input reply.json'",
+    "su -c 'query=1 gh api repos/o/r/pulls/7/comments -f body=x' miguel",
+    'gh "api -X POST repos/o/r/pulls/7/comments -f body=x"',
+    'script -qc \'g"h" api repos/o/r/pulls/7/comments -f body=x\' /dev/null',
+    'runuser -u miguel -- sh -c \'g"h" api repos/o/r/pulls/7/comments -f body=x\'',
+    'env -S \'g"h" api repos/o/r/pulls/7/comments -f body=x\'',
+    'gh "$SUB" repos/o/r/pulls/7/comments',
+    'env --split \'g"h" api repos/o/r/pulls/7/comments -f body=x\'',
+    'env --split-str=\'g"h" api repos/o/r/pulls/7/comments -f body=x\'',
+    'tmux new-session -d \'g"h" api repos/o/r/pulls/7/comments -f body=x\'',
+    'timeout 60 flock /tmp/x -c \'g"h" api repos/o/r/pulls/7/comments -f body=x\'',
+    'echo api repos/o/r/pulls/7/comments -f body=x | xargs gh',
+    "env --split-string='gh api repos/o/r/pulls/7/comments --input reply.json'",
+    "env -S'gh api repos/o/r/pulls/7/comments --input reply.json'",
+    "env -iS'gh api repos/o/r/pulls/7/comments --input reply.json'",
+    'gh 2>/dev/null api repos/o/r/pulls/7/comments --input reply.json',
+    'gh 2> /dev/null api repos/o/r/pulls/7/comments --input reply.json',
+    'gh >/dev/null api repos/o/r/pulls/7/comments -f body=x',
+    'gh </dev/null api repos/o/r/pulls/7/comments -f body=x',
+    'gh 2>&1 api repos/o/r/pulls/7/comments -f body=x',
+    'gh &>x api repos/o/r/pulls/7/comments -f body=x',
+    'gh api repos/o/r/pulls/7/comments 2>&1 -f body=x',
+    'gh api repos/o/r/pulls/7/comments >&2 -f body=x',
+    "tmux new 'gh 2>/dev/null api repos/o/r/pulls/7/comments -f body=x'",
+    'gh 2>|/dev/null api repos/o/r/pulls/7/comments --input reply.json',
+    'gh >| /dev/null api repos/o/r/pulls/7/comments -f body=x',
+    'gh >| x api repos/o/r/pulls/7/comments -f body=x',
+    'gh 2>|/dev/null api repos/o/r/pulls/7/comments -f body=x',
+    'gh api repos/o/r/pulls/7/comments -f body=x >',
+    r'true x\>|gh api repos/o/r/pulls/7/comments -f body=x',
+    r'true x\>&gh api repos/o/r/pulls/7/comments -f body=x',
+    r'true x\<&gh api repos/o/r/pulls/7/comments -f body=x',
+    r"tmux new 'true x\>|gh api repos/o/r/pulls/7/comments -f body=x'",
+    r'true \\>|gh api repos/o/r/pulls/7/comments -f body=x',
+    r'''S=/home/u/ws/.scratch; for i in $(seq 1 60); do h=$(gh pr view 7 --json headRefOid -q .headRefOid 2>/dev/null); if [ "${h:0:12}" = "abc123abc123" ]; then r=$(gh run list --branch b --workflow ci --limit 5 --json databaseId,headSha -q ".[] | select(.headSha==\"$h\") | .databaseId" | head -1); if [ -n "$r" ]; then j=$(gh run view $r --json jobs -q '.jobs[] | select(.name | test("guard")) | "\(.databaseId) \(.status) \(.conclusion)"' 2>/dev/null); case "$j" in *completed*) id=${j%% *}; gh api repos/o/r/actions/jobs/$id/logs > $S/guard.log 2>&1; echo "head=$h"; exit 0;; esac; fi; fi; sleep 90; done''',
+    'gh api repos/o/r/pulls/7/comments --jq .[].id',
+    'gh pr comment 7 --body-file notes-[0-9].md',
+    'gh pr review 7 --approve --body-file r*.md',
+    "gh alias set pv 'pr view' && gh pv 7 --jq .[].x",
+    'gh $SUB view 7 --jq .[].x',
+    'gh {run,api} view 7',
+    '/usr/bin/[g]h api repos/o/r/pulls/7/comments -f body=x gh run view 7',
+    'echo x | xargs -I run gh run view 7 --jq .[].x',
+    "tmux new 'echo `gh api repos/o/r/pulls/7/comments -f body=x`'",
+    'bash -c "`gh api repos/o/r/pulls/7/comments --jq .[0].body`"',
+    r'echo `echo \`gh api repos/o/r/pulls/7/comments -f body=x\``',
+    'gh pr view `echo 7` "x',
+    "cat > /home/u/ws/x.md <<'EOF'\ngh api repos/o/r/pulls/7/comments -f body=x\nEOF\ngh pr view 7",
+    "bash -c '`gh pr view 7 --json body --jq .body`'",
+    "bash <<'EOF'\necho `gh api repos/o/r/pulls/7/comments -f body=x`\nEOF",
+    "cat <<'EOF' | bash\ngh pr view `gh api repos/o/r/pulls/7/comments -f body=x`\nEOF",
+    "echo \"\ncat <<'EOF'\n\"; gh api repos/o/r/pulls/7/comments -f body=x\nEOF",
+    "cat > /home/u/ws/x.md <<'EOF'\nfoo\\\nEOF\ngh api repos/o/r/pulls/7/comments -f body=x\nEOF",
+    "cat > /home/u/ws/x.md <<'EOF'\ngh\\\nEOF\ngh api repos/o/r/pulls/7/comments -f body=x\nEOF",
+    'test "$(gh api -X POST repos/o/r/issues/7/comments -f body=x)" = abc',
+)
+
+
 class WriterGitHubGuardTests(unittest.TestCase):
     def test_writer_main_refused_data_shapes_remain_denied(self):
         for command in ("gh pr view 1 '--jq=[{title: .title}]'",
@@ -2441,6 +2616,66 @@ class WriterGitHubGuardTests(unittest.TestCase):
                          'git control path brace slash rule')
         self.assertIsNone(ultraship.writer_git_file_denial('echo {a,b}/c', str(self.repo)))
 
+    def writer_decision(self, command):
+        """Run the hook in process for a writer and return its output."""
+        with redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()), \
+                patch.dict(os.environ, {'HOME': str(self.repo), 'XDG_STATE_HOME': str(self.repo / 'state')}), \
+                patch.object(ultraship, 'STATE', self.repo / 'state/ultraship'):
+            try:
+                ultraship.guarded_pre({'cwd': str(self.work), **self.writer, 'tool_input': {'command': command}})
+            except SystemExit as error:
+                self.assertEqual(error.code, 0)
+        return json.loads(output.getvalue() or '{}').get('hookSpecificOutput', {})
+
+    def assert_writer_denied(self, command, reason='Writers never push'):
+        result = self.writer_decision(command)
+        self.assertEqual(result.get('permissionDecision'), 'deny', (command, result))
+        self.assertIn(reason, result['permissionDecisionReason'])
+
+    def test_writer_github_write_shapes_are_denied(self):
+        for command in WRITER_GITHUB_WRITES:
+            with self.subTest(command=command):
+                self.assertEqual(self.writer_decision(command).get('permissionDecision'), 'deny', command)
+
+    def test_writer_pr_comments_and_body_edits_are_denied(self):
+        pull = 'https://github.com/o/r/pull/7'
+        body = self.work / 'reconciliation.md'
+        body.write_text('Reconciled the review threads.\n')
+        commands = [f'gh pr comment {pull} --body {text}' for text in (
+            r"$'§9 summary for `example`\n\nThe sample text names GIT_CONFIG_COUNT and --config-env.'",
+            "'Summary\nExample: gh pr view 7\nA literal \" mark'", '"Summary\nA literal \\" mark"')]
+        commands.append(f'gh pr comment 7 --body-file {body}')
+        commands.extend('gh pr edit 7 --body-file ' + path for path in (
+            '.scratch/pr-body.md', "'.scratch/resolveReviewThread.md'", '.scratch/comments/123/replies.md'))
+        commands.append('grep -nE "$(gh pr create --title x)" docs/notes.md | head -n 5')
+        for command in commands:
+            with self.subTest(command=command):
+                self.assert_writer_denied(command)
+
+    def test_writer_quoted_grep_pattern_is_data(self):
+        for command in ('''cd /repo && grep -nE 'gh [^"]+' docs/notes.md | head -n 5''',
+                        '''cd /repo && grep -nE 'gh [^"]+$' docs/notes.md | head -n 5'''):
+            with self.subTest(command=command):
+                self.assertIsNone(ultraship.writer_gh_denial_main(command))
+                self.assertIsNone(ultraship.writer_gh_denial(command))
+                self.assertEqual(self.writer_decision(command), {})
+        nested_write = 'test "$(gh api -X POST repos/o/r/pulls/7/comments -f body=x)" = abc'
+        self.assert_writer_denied('''cd /repo && grep -nE 'gh [^"]+' docs/notes.md | head -n 5 && ''' + nested_write,
+                                  ' Rule: writer GitHub read-only rule')
+
+    def test_writer_admits_literal_commit_abbreviation_override(self):
+        command = ('git -C /abs/lane -c core.abbrev=40 commit --only '
+                   '-m "fix(mcp): pull editable skill versions" -- src/example.py')
+        self.assertEqual(self.writer_decision(command), {})
+        for refused, rule in (
+                ('git -C /abs/lane config --local core.abbrev 40', 'git stored config write rule'),
+                ('git -C /abs/lane -c core.abbrev=40 status', 'git config value rule'),
+                (command.replace('core.abbrev=40', 'core.editor=cat'), 'git config value rule'),
+                (command.replace('core.abbrev=40', 'core.abbrev=12'), 'git config value rule'),
+                (command + ' && git push origin HEAD', 'git remote writer rule (push)')):
+            with self.subTest(command=refused):
+                self.assert_writer_denied(refused, rule)
+
 
 class WriterRowMergeTests(unittest.TestCase):
     conflict = 'tests/mutation/conflict.toml'
@@ -2576,104 +2811,6 @@ class WriterRowMergeTests(unittest.TestCase):
         self.merge('other')
         self.assertTrue(denied(self.pre(f'checkout origin/main -- {self.conflict}')))
         self.assertTrue(denied(self.pre(f'rm -- {self.pr_only}')))
-
-
-class ReviewThreadReadTests(unittest.TestCase):
-    def test_literal_graphql_reads_with_pagination_and_variables(self):
-        # These shell commands are classifier inputs only.
-        watcher = HOOK.parents[1] / 'skills/babysit/scripts/threads.sh'
-        query = next(line.removeprefix('query=') for line in watcher.read_text().splitlines()
-                     if line.startswith('query='))
-        watcher_read = ("gh api graphql --paginate -F owner=example-org -F name=example-repo -F pr=456 "
-                        f"-f query={query} --jq '.data.repository.pullRequest.reviewThreads.nodes[]'")
-        reads = (
-            'gh pr view https://github.com/example-org/example-repo/pull/123 '
-            "--json headRefOid,statusCheckRollup,body --jq '{head:.headRefOid,body,checks:[.statusCheckRollup[]"
-            '|select((.conclusion == "FAILURE") or (.name|test("[Ii]ntegration|Merge Queue|create-preview")))'
-            "|{name,status,conclusion,detailsUrl}]}'; gh api graphql --paginate -f query='query($endCursor:String)"
-            '{ repository(owner:"example-org",name:"example-repo"){ pullRequest(number:123)'
-            '{ reviewThreads(first:50,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved '
-            "isOutdated path line comments(first:15){nodes{id databaseId body url author{login}}}}}}}}' "
-            "--jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved|not)'",
-            "gh api graphql --paginate -f query='query($endCursor:String)"
-            '{repository(owner:"example-org",name:"example-repo"){pullRequest(number:456){headRefOid '
-            'reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved '
-            "isOutdated path comments(last:3){nodes{body url databaseId author{login}}}}}}}}' "
-            "--jq '.data.repository.pullRequest | {headRefOid,total:(.reviewThreads.nodes|length),"
-            "unresolved:[.reviewThreads.nodes[] | select(.isResolved|not)]}'",
-            watcher_read,
-        )
-        self.assertIn('after:$endCursor', query)
-        for command in reads:
-            with self.subTest(command=command):
-                self.assertIsNone(ultraship.review_thread_denial(command))
-        for command in (
-            watcher_read + ' -F owner=another-org',
-            watcher_read + ' -F undeclared=x',
-            watcher_read.replace(',$endCursor:String', ''),
-            watcher_read.replace('pageInfo{hasNextPage endCursor}', ''),
-            watcher_read.replace('pageInfo{hasNextPage endCursor}', 'pageInfo{hasNextPage}'),
-            watcher_read.replace('pageInfo{hasNextPage endCursor}nodes{id',
-                                 'nodes{id pageInfo{hasNextPage endCursor}'),
-            watcher_read.replace('-f query=', '-f= query='),
-        ):
-            with self.subTest(command=command):
-                self.assertEqual(ultraship.review_thread_denial(command), 'gh api write outside the helper')
-
-    def test_paginated_graphql_read_refuses_two_cursor_bound_connections(self):
-        threads = 'reviewThreads(first:20,after:$endCursor){pageInfo{hasNextPage endCursor}nodes{id}}'
-        command = ("gh api graphql --paginate -f query='query($endCursor:String)"
-                   '{repository(owner:"example-org",name:"example-repo"){'
-                   f'firstPr:pullRequest(number:1){{{threads}}}'
-                   f'secondPr:pullRequest(number:2){{{threads}}}'
-                   "}}'")
-        self.assertEqual(ultraship.review_thread_denial(command), 'gh api write outside the helper')
-
-    def test_paginated_graphql_read_refuses_connection_under_pull_request_list(self):
-        command = ("gh api graphql --paginate -f query='query($endCursor:String)"
-                   '{repository(owner:"example-org",name:"example-repo"){pullRequests(first:2){nodes{'
-                   'reviewThreads(first:20,after:$endCursor){pageInfo{hasNextPage endCursor}nodes{id}}'
-                   "}}}}'")
-        self.assertEqual(ultraship.review_thread_denial(command), 'gh api write outside the helper')
-
-    def test_paginated_graphql_read_requires_one_page_info_response_key(self):
-        query = ("gh api graphql --paginate -f query='query($endCursor:String)"
-                 '{repository(owner:"example-org",name:"example-repo"){pullRequest(number:456){'
-                 'reviewThreads(first:20,after:$endCursor){pageInfo{hasNextPage endCursor}nodes{id}}'
-                 'comments(first:5){%s}'
-                 "}}}'")
-        denied = 'gh api write outside the helper'
-        for sibling, reason in (
-            ('pageInfo{hasNextPage endCursor}', denied),
-            ('pageInfo:nodes{id}', denied),
-            ('metadata:pageInfo{hasNextPage endCursor}', None),
-        ):
-            with self.subTest(sibling=sibling):
-                self.assertEqual(ultraship.review_thread_denial(query % sibling), reason)
-
-    def test_graphql_read_exception_excludes_writes_and_unproven_fields(self):
-        query = ("-f query='query($owner:String!,$endCursor:String)"
-                 '{repository(owner:$owner,name:"example-repo"){pullRequest(number:456)'
-                 '{reviewThreads(first:20,after:$endCursor){pageInfo{hasNextPage endCursor}nodes{id}}}}}\'')
-        owner = '-F owner=example-org'
-        read = f'gh api graphql --paginate {query} {owner}'
-        self.assertIsNone(ultraship.review_thread_denial(read))
-        write = 'gh api write outside the helper'
-        for command, reason in (
-            ("gh api graphql --paginate -f query='mutation { example { id } }'", write),
-            ('gh api repos/o/r/issues -X POST -f title=example', write),
-            (f'{read} {query}', write),
-            (read.replace(owner, '-F owner=@example.txt'), write),
-            (read.replace(owner, '-F owner="{owner}"'), write),
-            (read.replace(owner, '-F owner="$OWNER"'), write),
-            (f'{read} -X PATCH', write),
-            (read.replace('api graphql', 'api graphql/'), write),
-            (read.replace('-f query=', '-f= query='), write),
-            (f'{read} --input example.json', 'opaque GraphQL query'),
-            ('gh api graphql --paginate -f query="$QUERY"', 'opaque GraphQL query'),
-        ):
-            with self.subTest(command=command):
-                self.assertEqual(ultraship.review_thread_denial(command), reason)
 
 
 if __name__ == '__main__':

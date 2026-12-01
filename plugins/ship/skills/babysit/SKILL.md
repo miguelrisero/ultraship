@@ -42,7 +42,7 @@ Apply [CI reads and flaky guard locks](../ship/references/ci-and-locks.md) durin
    Pending work uses the background `sleep 300` Better Review wait in [CI reads and flaky guard locks](../ship/references/ci-and-locks.md); model polling and watcher subagents are forbidden. Unchanged samples stay silent; after each wait exits, the sole reader verifies Better Review on the current head. Messages contain only transitions, blockers, or decision needs. The 5-minute polling cadence covers the initial snapshot and every reader handoff. Better Review custody finishes before the CI reader starts. While it is `in_progress` and younger than 25 minutes, do not push or merge main. A push during a run discards that run.
 2. **Wait for CI.** The background `watch-checks.sh` CI wait in the same reference owns recurring reads. At CI entry and after the wait exits, the sole reader checks required contexts on the current head with `bash "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/watch-checks.sh" <PR> 0 0`, subject to the same cadence. This invocation takes one snapshot and never runs beside the background wait. The checker requires every context from classic protection and branch rules to report and pass. An absent context counts as pending. Pending contexts return custody to the background wait; a rollup transition alone proves neither required-context success nor Better Review coverage. Exit 4 means the checker cannot determine the required contexts; its reason blocks progress until access or protection configuration permits verification. `WATCH_CHECKS_IGNORE` defaults to empty and accepts exact context names, one per line. For checks that report only after `/merge`, the snapshot command is `WATCH_CHECKS_IGNORE="Merge Queue Gate" bash "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/watch-checks.sh" <PR> 0 0`. Ignore only the repository's post-merge-command checks. When the ignore list removes every required context, exit 4 means the base branch requires no check before `/merge`, and waiting changes nothing. Do not post `/merge`. Ask the CoC how this PR may merge.
    The explicit unprotected-branch route in [Completion gate](../ship/SKILL.md#explicit-checks-on-an-unprotected-branch) accepts only the CoC-approved external policy and separately approved digest. Pass both named-check options to the same snapshot command and to the background CI wait. Keep ignore settings empty. The checker must positively prove the unprotected branch and verify every approved tuple on the exact head. Exit 4 blocks progress; it never selects this route automatically. Preserve the sole-reader cadence, background-wait custody, every earlier outcome and every effective refusal.
-3. **Collect.** Read one failed log once per failure with `gh run view <run-id> --log-failed`. List threads with `bash "${CLAUDE_SKILL_DIR}/scripts/threads.sh" <PR>`. Read full comments with `python3 "${CLAUDE_SKILL_DIR}/scripts/thread_reply.py" read <PR-URL> <thread-id>` using an ID from `threads.sh` for this PR.
+3. **Collect.** Read one failed log once per failure with `gh run view <run-id> --log-failed`. List threads with `bash "${CLAUDE_SKILL_DIR}/scripts/threads.sh" <PR>`. Read full comments and their IDs with `gh api --paginate repos/<owner>/<repo>/pulls/<number>/comments` for this PR.
    Save each failed log to `<run-scratch>/ci/<run-id>.log`, and list that path under Readable files in the triage brief.
    Save each thread read to `<run-scratch>/threads/<thread-id>.json`, and list that path under Readable files too.
    Collect [Prelint decisions](#prelint-decisions) separately as advisory evidence.
@@ -50,20 +50,8 @@ Apply [CI reads and flaky guard locks](../ship/references/ci-and-locks.md) durin
 5. **Fix.** Collect every failing check and every unresolved thread before the fix. Send all `real` items from those sources to `ship:writer--sol` as one batch. Apply the [roster](../ship/references/roster.md) when the writer is unavailable. Rerun the affected tests, unless the brief bans local test execution; then CI reruns them. Push once for the round. Never push a partial batch.
 6. **Answer every thread.** Reply with the fix commit or the refuting evidence, then resolve the thread.
    Take each thread ID only from `threads.sh` output for this PR; never build or guess one.
-   Save the reply as a UTF-8 file under `.scratch/` in the physical current directory or under `../.scratch/`.
-   Use a regular file that you own, with one link and at most 64 KiB.
-   Use a path with no symbolic links.
-   The helper reads the thread from GitHub and refuses unless it belongs to this PR's repository and number.
-   The ship hook refuses raw review-thread mutations and REST review-comment replies.
-   If the guard refuses a compound discovery and PR read, keep the work pending. Run each permitted step in its own call.
-   Find the repository first. Then run `gh pr view <PR-URL> --json state` with the verified literal URL.
-   Reply or resolve only after a successful read reports `OPEN`. Keep a failed or unclear read pending.
-   Read UTC with `date -u +%FT%TZ` in its own call. Append it as literal data to the run's scratch log.
-
-   ```bash
-   python3 "${CLAUDE_SKILL_DIR}/scripts/thread_reply.py" reply <PR-URL> <thread-id> <run-scratch>/reply.md
-   python3 "${CLAUDE_SKILL_DIR}/scripts/thread_reply.py" resolve <PR-URL> <thread-id>
-   ```
+   Reply with `gh api repos/<owner>/<repo>/pulls/<number>/comments/<comment-id>/replies -F body=@<run-scratch>/reply.md` on the PR's own repository and number.
+   Resolve the thread with the GraphQL `resolveReviewThread` mutation and its `threads.sh` ID.
 
 ## Better Review
 
@@ -89,7 +77,7 @@ During the answer step, give each decision its own evidence-backed disposition t
 2. Choose `real`, `false-positive`, `duplicate`, `already-fixed`, or `pending`. Use `pending` when the evidence does not support a conclusion. Draft the first line as `Prelint disposition for <exact source comment URL> | body SHA-256 <body-sha256> | evidence head <expected-PR-head> | <disposition>`. Add the independent evidence or its limits below that line. Use a regular UTF-8 scratch file that you own, with one link and no symbolic links.
 3. Run `python3 "<verified-absolute-helper-path>" preflight <PR-URL> <comment-id> <body-sha256> <expected-PR-head> <disposition>` immediately before posting. Use the verified literal helper path and PR URL. Use the collected ID and digest. Use the head for which you assessed the evidence. If the source or head changes, collect and triage again. Require the returned `reference_line` to match the draft's first line exactly. Use the same authenticated account for the preflight and post.
 4. Skip the post when `existing_dispositions` contains a URL. Record that URL. After an uncertain post result, repeat the full preflight. If the reply is still absent and the write remains uncertain, leave the disposition pending.
-5. Post with `gh pr comment <PR-URL> --body-file <run-scratch>/prelint-disposition.md`. Use the verified literal PR URL and scratch file path. Record the source URL, full evidence head, outcome, and disposition URL in the run's scratch log. Never send a Prelint conversation comment to `thread_reply.py` or try to resolve it.
+5. Post with `gh pr comment <PR-URL> --body-file <run-scratch>/prelint-disposition.md`. Use the verified literal PR URL and scratch file path. Record the source URL, full evidence head, outcome, and disposition URL in the run's scratch log. Never try to resolve a Prelint conversation comment.
 
 ## Merge main
 

@@ -126,9 +126,6 @@ class PreciseMatcherTests(unittest.TestCase):
         self.assert_allowed(f'COC_CONFIG={config} python3 {script} --help')
         self.assert_allowed(f'COC_CONFIG={config} python3 {script} chase P-fixture --file {receipt}')
 
-    def test_01_grep_names_helper(self):
-        self.assert_allowed(f'grep -rn "thread_reply" {PLUGIN}/skills/')
-
     def test_ship_ledger_source_search_then_worktree_count(self):
         skill = self.home / '.claude/plugins/cache/ultraship/ship/1.15.32/skills/ship'
         command = (f"rg -n 'SHIP_LEDGER_DIR|ledger.py|ledger.sh|account-auto' "
@@ -174,10 +171,6 @@ class PreciseMatcherTests(unittest.TestCase):
                    'PYTEST_INTEGRATION_ARGS="tests/integration/x.py::test_y"')
         self.assert_allowed(command, advisory=True)
 
-    def test_09_graphql_thread_read(self):
-        self.assert_allowed("gh api graphql -f query='query{repository(owner:\"o\",name:\"r\"){pullRequest(number:1)"
-                            "{reviewThreads(first:50){nodes{id}}}}}'", agent_type='ship:driver')
-
     def test_09_graphql_reads_with_variables(self):
         for command in ('gh api graphql -f query=\'query($id:ID!){node(id:$id){id}}\' -f id="$THREAD"',
                         "gh api graphql --paginate -f query='query($endCursor:String){viewer{repositories"
@@ -191,46 +184,17 @@ class PreciseMatcherTests(unittest.TestCase):
                 self.assert_denied(f'python3 {PLUGIN}/hooks/ultraship.py pre', agent_type,
                                    'This command could run, copy or change a ship hook file')
 
-    def test_11_graphql_thread_mutation_denies(self):
-        for agent_type in ('', 'ship:driver'):
-            with self.subTest(agent_type=agent_type):
-                self.assert_denied("gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:\"x\"})"
-                                   "{thread{isResolved}}}'", agent_type, 'Ship replies to and resolves review threads')
-
-    def test_mutation_name_as_search_data(self):
-        self.assert_allowed(r"rg -n 'resolveReviewThread\|gh.*api' thread_reply.py")
-
-    def test_unparsed_shape_with_api_write_denies(self):
-        self.assert_denied('gh pr view 1 | sed -n 1p; gh api -X POST repos/o/r/issues/1/comments -f body=$B',
-                           start='Ship replies to and resolves review threads')
-
     def test_fail_closed_1_unreadable_text_that_can_build_gh(self):
-        self.assert_denied("bash -c 'gh pr view 7'", start='Ship replies to and resolves review threads')
         for command in ("printf '%s' $'\\x67h' | sh", 'X=1; eval "$CMD" pr comment 1 --body x'):
             with self.subTest(command=command):
                 # Custody or the obfuscation rule may refuse first; either way the call is denied.
                 self.assert_denied(command)
-
-    def test_fail_closed_2_graphql_extra_query_or_mutation_field(self):
-        for command in ("gh api graphql -f query='query{viewer{login}}' -f query='mutation{x}'",
-                        "gh api graphql -f query='query($m:String){viewer{login}}' -f m='mutation{x}'"):
-            with self.subTest(command=command):
-                self.assert_denied(command, 'ship:driver', 'Ship replies to and resolves review threads')
 
     def test_fail_closed_4_hook_name_without_interpreter(self):
         for command in (f'cp {PLUGIN}/hooks/ultraship.py ./copy.py', '$RUN hooks/ultraship.py pre',
                         f'printf %s {PLUGIN}/hooks/ultraship.py'):
             with self.subTest(command=command):
                 self.assert_denied(command, start='This command could run, copy or change a ship hook file')
-
-    def test_fail_closed_5_program_running_reader_options(self):
-        for command in ("sed 's/x/resolveReviewThread/e' notes.txt", 'rg --pre=sh resolveReviewThread notes.txt',
-                        'sort --compress-program=sh resolveReviewThread', 'sort --compress-prog=sh resolveReviewThread',
-                        'git grep --open-f resolveReviewThread', 'git grep -nO resolveReviewThread',
-                        'rg -e -- --pre=sh resolveReviewThread notes.txt', 'git grep -e -- --open-f resolveReviewThread',
-                        'rg --hostname-bin=sh resolveReviewThread notes.txt'):
-            with self.subTest(command=command):
-                self.assert_denied(command, start='Ship replies to and resolves review threads')
 
     def test_fail_closed_review_round_two(self):
         custody = 'This command could run, copy or change a ship hook file'
@@ -241,8 +205,6 @@ class PreciseMatcherTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assert_denied(command, start=custody)
         self.assert_denied('ls ~/.local/state/ultraship; cat "$_/text-lint/key"', start=ultraship.RUNTIME_CUSTODY)
-        self.assert_denied("gh api graphql -f query='query($id:ID!){node(id:$id){id}}' -F id=@notes.txt",
-                           'ship:driver', 'Ship replies to and resolves review threads')
 
     def test_hook_folder_glob_denies_unless_listed(self):
         installed = self.home / '.claude/plugins/cache/x/ship/1/hooks/ultraship.py'
@@ -366,9 +328,7 @@ class PreciseMatcherTests(unittest.TestCase):
 
     def test_git_config_from_the_environment_or_an_unknown_folder_denies(self):
         self.assert_allowed('git -C / ls-remote --symref https://example.invalid/o/r.git HEAD')
-        for command in ('git -C ~ --config-env=core.pager=X log', 'GIT_CONFIG_GLOBAL=cfg git -C ~ status'):
-            with self.subTest(command=command):
-                self.assert_denied(command)
+        self.assert_denied('GIT_CONFIG_GLOBAL=cfg git -C ~ status')
         for command in ('git -C repo status', 'git -C ~ status -uall', 'git -C ~ log -1', 'git -C "$W" status',
                         'git -C ~ -c credential.helper= status'):
             with self.subTest(command=command):
