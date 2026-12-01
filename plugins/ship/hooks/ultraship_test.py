@@ -394,7 +394,8 @@ class MergeCommentGateTests(unittest.TestCase):
                 "gh pr comment 7 -R o/r -b '/merge fix: y'\necho --body ok",
                 "gh pr comment 7 -R o/r 2>/dev/null -b '/merge fix: y'",
                 "gh pr comment 7 -R o/r -b '/merge fix: y' # --body ok",
-                "gh pr comment 7 -R o/r --body-file - <<'EOF'\n/merge fix: y\nEOF",
+                "gh pr comment 7 -R o/r --body-file - <<'EOF'\n/merge x\nEOF",
+                "gh pr comment 7 -R o/r -b '﻿/merge fix: y'",
                 f'gh pr comment 7 -R o/r --body-file {body_file}',
                 "gh pr comment 7 -R o/r -b '/MERGE fix: y'"):
             with self.subTest(command=command):
@@ -410,6 +411,8 @@ class MergeCommentGateTests(unittest.TestCase):
         (self.home / 'x.md').write_text('Summary of the review\n')
         for command in (
                 f'gh pr comment 7 -R o/r -F /dev/stdin < {body}',
+                f'gh pr comment {url} --body "$(cat {body})"',
+                f'B=$(cat {body}); gh pr comment {url} -b "$B"',
                 f'gh pr comment {url} --body-file "~/x.md"',
                 f'gh pr comment {url} --body-file ~"/x.md"',
                 f"printf '/merge\\n' > {benign} && gh pr comment 7 -R o/r -F {benign}",
@@ -431,6 +434,7 @@ class MergeCommentGateTests(unittest.TestCase):
         long_file.write_text('x' * 65537 + '\n/merge fix: y\n')
         for command in (
                 f'gh pr comment 7 -R o/r --body-file {long_file}',
+                "gh pr comment 7 -R o/r -F - <<'EOF'\nThanks, fixed in the next commit.\nEOF",
                 "gh pr comment 7 -R o/r -b 'Ready for review'",
                 "gh pr comment 7 -R o/r -b 'Send /merge after CI'",
                 "gh pr comment 7 -R o/r -b '/merged already'",

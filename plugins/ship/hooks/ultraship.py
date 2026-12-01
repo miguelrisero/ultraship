@@ -5043,7 +5043,7 @@ def pr_comment_body_removed(command):
 
 
 WATCH_CHECKS = Path(__file__).resolve().parents[1] / 'skills/ship/scripts/watch-checks.sh'
-MERGE_LINE = re.compile(r'(?im)^\s*/merge(?:\s|$)')
+MERGE_LINE = re.compile(r'(?im)^[\s﻿]*/merge(?:\s|$)')
 MERGE_WAIT = ' Wait until the PR is ready and its required checks are green, then post `/merge` again.'
 MERGE_UNPARSED = ('the hook could not parse the PR number and repository of a `/merge` comment. '
                   'Name the PR by URL, or add `--repo`, and post the comment again.')
@@ -5051,8 +5051,9 @@ COMMENT_WRITERS = (['pr', 'comment'], ['issue', 'comment'], ['pr', 'review'])
 COMMENT_OPTIONS = {'--body': 'b', '--body-file': 'F', '--repo': 'R'}
 
 
-# shortcut: a text scan, so an inline body built without the literal `/merge` text (a variable set in an earlier
-# call) passes. A body file is read only in a lone command; a copy, `mv` or other step runs the check instead.
+# shortcut: a text scan, so an inline body from a variable set in an earlier call passes; a same-command
+# substitution or assignment runs the check. A body file is read only in a lone command; a copy, `mv` or other
+# step runs the check instead.
 # Upgrade to a merge-bot check on GitHub. `gh api` comment writes are refused by the review-thread guard.
 def merge_comment_targets(command):
     """Return the PR word and `--repo` value of each gh comment write whose body is or can be `/merge`."""
@@ -5075,9 +5076,15 @@ def merge_comment_targets(command):
             start = previous[2]
         tokens.append((raw, value, start, end))
     # With no separator, input redirect or substitution, nothing in the command can write or feed a body file.
-    alone = not re.search(r'\$\(|`', outside_single_quotes(command)) and not any(
-        set(raw) <= set(';&|()`\n') and not set(raw) & set('<>') or set(raw) <= set('<>&|') and '<' in raw
-        for raw, _, _, _ in tokens)
+    plain = not re.search(r'\$\(|`', outside_single_quotes(command)) and not any(
+        set(raw) <= set(';&|()`\n') and not set(raw) & set('<>') for raw, _, _, _ in tokens)
+    inputs = [index for index, (raw, _, _, _) in enumerate(tokens) if set(raw) <= set('<>&|') and '<' in raw]
+    alone, heredoc = plain and not inputs, None
+    # A lone stdin heredoc with a quoted delimiter gives `-F -` a literal body.
+    if (plain and len(inputs) == 1 and tokens[inputs[0]][0] == '<<' and inputs[0] + 1 < len(tokens)
+            and tokens[inputs[0] - 1][3] < tokens[inputs[0]][2] and tokens[inputs[0] + 1][0][0] in '\'"'):
+        match = re.fullmatch(rf'[^\n]*\n(.*?\n)?{re.escape(tokens[inputs[0] + 1][1])}\s*', command, re.S)
+        heredoc = (match[1] or '') if match else None
     targets = []
     for index, (_, word, _, _) in enumerate(tokens):
         if os.path.basename(word) != 'gh':
@@ -5124,11 +5131,12 @@ def merge_comment_targets(command):
             if kind == 'R':
                 repo = argument
             elif kind == 'b':
-                texts.append(None if re.search(r'[$`]', visible) else argument)
+                texts.append(argument if not re.search(r'[$`]', visible) else None if alone else '/merge')
             else:
                 # Bash expands only an unquoted tilde prefix that ends at the first slash.
                 file = os.path.expanduser(argument) if re.match(r'~[A-Za-z0-9_.-]*/', raw) else argument
-                text = '/merge'  # Fail closed: only a read of a regular file that nothing else can write replaces it.
+                # Fail closed: only a quoted stdin heredoc or a regular file that nothing else can write replaces it.
+                text = heredoc if argument == '-' and heredoc is not None else '/merge'
                 if (alone and [token[1] for token in tokens].count(argument) == 1
                         and not re.search(r'[$`*?[]', visible) and os.path.isabs(file) and os.path.isfile(file)
                         and not any(re.match(r'/(?:dev|proc)(?:/|$)', name)
