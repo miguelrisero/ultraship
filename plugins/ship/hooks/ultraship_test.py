@@ -498,6 +498,7 @@ class MergeCommentGateTests(unittest.TestCase):
                         f'gh api -t -f repos/o/r/issues/7/c%6fmments -F body=@{body}',
                         f'gh api repos/o/r/issues/7/./comments -F body=@{body}',
                         f'gh api a=b/../repos/o/r/issues/7/c%6fmments -F body=@{body}',
+                        f'gh api a=b/../repositories/1/issues/7/c%6fmments --input {body}',
                         "echo L21lcmdl | base64 -d | xargs -I{} bash -c 'gh pr comment 7 --repo o/r --body {}'",
                         'gh api repos/o/r/pulls/7/merge-notes -f body=/merge',
                         "gh api graphql -f query='mutation($b:String!){addComment(input:{body:$b})}' -f b=\"$B\""):
@@ -516,7 +517,8 @@ class MergeCommentGateTests(unittest.TestCase):
                         "{thread{isResolved}}}' -f id=\"$THREAD\"",
                         "gh api graphql -f query='query{node(id:\"x\"){...on PullRequest{number}}}'",
                         "gh api repos/o/r/pulls/7/comments/9/replies -f body='Fixed in https://github.com/o/r/commit/a1.'",
-                        "gh api repos/o/r/pulls/7/comments/9/replies -f body='Done... 95%'"):
+                        "gh api repos/o/r/pulls/7/comments/9/replies -f body='Done... 95%'",
+                        "gh api repos/o/r/pulls/7/comments/9/replies -f body='The gate reads gh api repos/o/r/... calls.'"):
             with self.subTest(command=command):
                 self.calls.clear()
                 self.assertEqual(self.pre(command), {})

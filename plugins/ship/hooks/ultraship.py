@@ -4550,8 +4550,9 @@ def merge_comment_targets(command):
             # fails closed.
             words = [(raw, value) for raw, value, _, _ in tokens[index + 1:position]]
             # A word the shell can change, or an encoded or dot-segment path, can hide an endpoint. A word in
-            # field shape without `repos/` and an option word are no path.
-            hides = [expands(raw) or not re.match(r'-|[A-Za-z_][\w\[\]]*=(?!.*repos/)', value, re.I | re.S)
+            # field shape and an option word are no path. An endpoint the gate cannot read still has every body
+            # source checked below.
+            hides = [expands(raw) or not re.match(r'-|[A-Za-z_][\w\[\]]*=', value)
                      and bool(re.search(r'%|\.\.|//|/\./', re.sub(r'^https?://[^/]+', '', value)))
                      for raw, value in words]
             dynamic = any(hides)
@@ -4569,8 +4570,9 @@ def merge_comment_targets(command):
                     raise ValueError('graphql /merge')
                 continue
             if not endpoints and not dynamic:
-                if '/merge' in folded or any(MERGE_LINE.search(body_file_text(match[1], raw, alone, tokens))
-                                             for raw, value in words if (match := re.search(r'body=@(.+)$', value))):
+                if ('/merge' in folded or any(value.startswith('--input') for _, value in words)
+                        or any(MERGE_LINE.search(body_file_text(match[1], raw, alone, tokens))
+                               for raw, value in words if (match := re.search(r'body=@(.+)$', value)))):
                     targets.append(('', None))  # An endpoint the gate cannot read can still post `/merge`.
                 continue
             # A second endpoint word can be a decoy, so the PR stays unknown.
