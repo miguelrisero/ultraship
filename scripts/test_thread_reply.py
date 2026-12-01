@@ -1357,11 +1357,19 @@ class HookTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             Path(folder, 'remote_commit.py').write_text(write)
             Path(folder, 'read_blob.py').write_text(read)
+            Path(folder, 'large.py').write_text(read + '#' * (1 << 20))
             for caller in ('', 'ship:driver', 'ship:writer--opus'):
-                for command in (f'python3 -I {folder}/remote_commit.py o/r main',
-                                'python3 remote_commit.py o/r main', 'python3 -X dev -u ./remote_commit.py'):
+                for command, rule in ((f'python3 -I {folder}/remote_commit.py o/r main', 'gh api write'),
+                                      ('python3 remote_commit.py o/r main', 'gh api write'),
+                                      ('python3 -X dev -u ./remote_commit.py', 'gh api write'),
+                                      ('python3 -W ignore remote_commit.py', 'gh api write'),
+                                      ('python3 "remote_commit.py', 'script scan could not parse command'),
+                                      ('python3 large.py', 'script too large to scan')):
                     with self.subTest(caller=caller, command=command):
-                        self.assert_guarded(self.decision(command, caller, cwd=folder))
+                        denial = self.decision(command, caller, cwd=folder)
+                        self.assert_guarded(denial)
+                        if caller != 'ship:writer--opus':
+                            self.assertIn(rule, denial['permissionDecisionReason'])
                 for command in (f'python3 -I {folder}/read_blob.py', 'python3 read_blob.py'):
                     with self.subTest(caller=caller, command=command):
                         self.assertEqual(self.decision(command, caller, cwd=folder), {})

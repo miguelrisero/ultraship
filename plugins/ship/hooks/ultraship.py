@@ -4690,40 +4690,41 @@ SCRIPT_SCAN_BYTES = 1 << 20
 
 def script_api_write(command, cwd):
     """Return a write reason when an interpreter in the command runs a local script whose text shows a GitHub API write."""
+    shell = command.replace('\\\n', '')
     try:
-        lexer = shlex.shlex(command.replace('\\\n', ''), posix=True, punctuation_chars=';&|\n()<>')
+        # Heredoc bodies are data; an apostrophe in one must not read as an open quote.
+        shell = shell_without_heredoc_bodies(shell)
+        lexer = shlex.shlex(shell, posix=True, punctuation_chars=';&|\n()<>')
         lexer.whitespace = ' \t\r'
         lexer.whitespace_split = True
         lexer.commenters = ''
         words = list(lexer)
     except ValueError:
+        if any(interpreter_name(word) or os.path.basename(word) in SHELL_INTERPRETERS
+               for word in re.split(r'''[\s;&|()<>'"`]+''', shell)):
+            return 'script scan could not parse command'
         return None
     helper = Path(__file__).resolve().parent.parent / 'skills/babysit/scripts/thread_reply.py'
-    running, inline = False, None
+    running = False
     for word in words:
         if all(char in ';&|\n()<>' for char in word):
             running = False
         elif interpreter_name(word) or os.path.basename(word) in SHELL_INTERPRETERS:
             running = True
-            inline = (r'-[A-Za-z]*c' if os.path.basename(word) in SHELL_INTERPRETERS
-                      else r'-[A-Za-z]*[cm]' if interpreter_name(word) == 'python' else None)
-        elif running and word.startswith('-'):
-            # Inline code or a module runs no script operand; that inline code stays outside this scan.
-            if re.match(inline, word) if inline else code_option(word):
-                running = False
-        elif running:
-            # The first operand that is a file is the script, so an option value such as `-X dev` cannot hide it.
+        elif running and not word.startswith('-'):
+            # Every operand that is a file is read, so an option value such as `-W ignore` cannot hide the script.
+            # shortcut: a relative path resolves against the hook cwd, so an earlier `cd` in the command changes the real folder; track `cd` if that shape appears.
             path = Path(cwd or os.getcwd(), os.path.expanduser(word))
             try:
-                if not path.is_file():
-                    continue
-                running = False
-                if path.resolve() == helper:
+                if not path.is_file() or path.resolve() == helper:
                     continue
                 with open(path, 'rb') as handle:
-                    text = handle.read(SCRIPT_SCAN_BYTES).decode('utf-8', 'replace')
+                    data = handle.read(SCRIPT_SCAN_BYTES + 1)
             except OSError:
                 continue
+            if len(data) > SCRIPT_SCAN_BYTES:
+                return f'script too large to scan: {word}'
+            text = data.decode('utf-8', 'replace')
             # List-form arguments such as ["gh", "api", "--method", "POST"] read as plain shell words.
             reason = thread_write_hard(re.sub(r'[,()\[\]]', ' ', text))
             if reason:
