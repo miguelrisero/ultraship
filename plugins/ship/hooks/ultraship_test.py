@@ -332,6 +332,20 @@ class CompoundReadHookTests(unittest.TestCase):
     def test_compound_search_keeps_program_checks(self):
         self.assert_refused(self.search + ' | "$program"', self.custody)
 
+    def test_pgrep_full_wait_loop_is_refused(self):
+        for command in ('while pgrep -f battery.sh; do sleep 30; done',
+                        'until ! pgrep -fl x >/dev/null; do sleep 5; done',
+                        'while true; do pgrep -af x || break; sleep 5; done',
+                        'while [ -n "$(pgrep -f x)" ]; do sleep 5; done'):
+            with self.subTest(command=command):
+                self.assert_refused(command, 'wait for CI with `skills/ship/scripts/watch-checks.sh`')
+
+    def test_lone_pgrep_full_and_plain_pgrep_loop_are_allowed(self):
+        for command in ('pgrep -f battery.sh', 'while pgrep battery; do sleep 5; done',
+                        'while true; do sleep 5; done; pgrep -f x'):
+            with self.subTest(command=command):
+                self.assertEqual(self.pre(command), {})
+
 
 class MergeCommentGateTests(unittest.TestCase):
     """A driver `/merge` comment needs a ready PR and green required checks; `gh` and watch-checks.sh are stubbed."""

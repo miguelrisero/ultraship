@@ -5195,6 +5195,31 @@ def merge_comment_denial(command):
     return None
 
 
+def pgrep_wait_loop(text, looping=False):
+    """Whether a `while` or `until` loop runs `pgrep -f` in its condition, its body or a substitution there."""
+    try:
+        tokens = shell_raw_words(shell_without_heredoc_bodies(text))
+        positions, loops = shell_command_positions(tokens), []
+        for index, (raw, value, start, _) in enumerate(tokens):
+            inside = looping or 'while' in loops or 'until' in loops
+            if start in positions and value in ('while', 'until', 'for', 'select'):
+                loops.append(value)
+            elif start in positions and value == 'done' and loops:
+                loops.pop()
+            elif inside and start in positions and posixpath.basename(value) == 'pgrep':
+                for option_raw, option, _, _ in tokens[index + 1:]:
+                    if option_raw in {';', '&', '|', '(', ')', '`', '\n'}:
+                        break
+                    if re.fullmatch(r'-[A-Za-z]*f[A-Za-z]*|--full', option):
+                        return True
+            elif ('$(' in raw or '`' in raw) and any(
+                    pgrep_wait_loop(body, inside) for body in shell_substitution_bodies(raw)):
+                return True
+    except ValueError:
+        pass  # shortcut: a command the lexer cannot read passes this convenience rule; the other guards still run.
+    return False
+
+
 def thread_command_config(command):
     normalized = re.sub(r'''['"\\]''', '', command.replace('\\\n', ''))
     for match in re.finditer(r'[^\s;&|(){}]+', normalized):
@@ -6871,6 +6896,10 @@ def checks(data):
         if reason:
             deny('Ship posts `/merge` only on a ready PR whose required checks are green at the current head. '
                  'Rule: ' + reason)
+        if pgrep_wait_loop(str(tin.get('command', ''))):
+            deny("A `while` or `until` loop that runs `pgrep -f` matches its own command line and other sessions' "
+                 'processes, so it can spin for hours. Wait for a known PID with `tail --pid=<pid> -f /dev/null` run '
+                 'in the background, or wait for CI with `skills/ship/scripts/watch-checks.sh`. Rule: pgrep wait loop.')
     if role(data, 'researcher') and DISCOVERY.match(tool):
         counter = STATE / 'budget' / re.sub(r'[^\w.-]', '_', data.get('agent_id') or 'unknown')
         counter.parent.mkdir(parents=True, exist_ok=True)
