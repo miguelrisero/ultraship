@@ -406,7 +406,12 @@ class MergeCommentGateTests(unittest.TestCase):
         benign, body, url = self.home / '.scratch/c.md', self.home / '.scratch/body.md', 'https://github.com/o/r/pull/7'
         benign.write_text('Summary of the review\n')
         body.write_text('/merge fix(x): y\n')
+        # Bash leaves a quoted tilde literal, so gh reads `./~/x.md`; the hook must not trust the benign `$HOME/x.md`.
+        (self.home / 'x.md').write_text('Summary of the review\n')
         for command in (
+                f'gh pr comment 7 -R o/r -F /dev/stdin < {body}',
+                f'gh pr comment {url} --body-file "~/x.md"',
+                f'gh pr comment {url} --body-file ~"/x.md"',
                 f"printf '/merge\\n' > {benign} && gh pr comment 7 -R o/r -F {benign}",
                 f'''gh pr comment 7 -R "$(printf '/merge fix\\n' > {benign}; echo o/r)" -F {benign}''',
                 f'''X="$(printf '/merge fix\\n' > {benign})" gh pr comment {url} -F {benign}''',

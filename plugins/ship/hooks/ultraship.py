@@ -5074,9 +5074,10 @@ def merge_comment_targets(command):
             raw = value = previous[0] + raw
             start = previous[2]
         tokens.append((raw, value, start, end))
-    # With no separator, heredoc or substitution, nothing in the command can write a body file before gh reads it.
+    # With no separator, input redirect or substitution, nothing in the command can write or feed a body file.
     alone = not re.search(r'\$\(|`', outside_single_quotes(command)) and not any(
-        set(raw) <= set(';&|()`\n') and not set(raw) & set('<>') or raw.startswith('<<') for raw, _, _, _ in tokens)
+        set(raw) <= set(';&|()`\n') and not set(raw) & set('<>') or set(raw) <= set('<>&|') and '<' in raw
+        for raw, _, _, _ in tokens)
     targets = []
     for index, (_, word, _, _) in enumerate(tokens):
         if os.path.basename(word) != 'gh':
@@ -5125,15 +5126,16 @@ def merge_comment_targets(command):
             elif kind == 'b':
                 texts.append(None if re.search(r'[$`]', visible) else argument)
             else:
-                file = os.path.expanduser(argument) if raw.startswith('~') else argument
-                text = '/merge'  # Another step, stdin or a path the hook cannot fix may supply `/merge`.
+                # Bash expands only an unquoted tilde prefix that ends at the first slash.
+                file = os.path.expanduser(argument) if re.match(r'~[A-Za-z0-9_.-]*/', raw) else argument
+                text = '/merge'  # Fail closed: only a read of a regular file that nothing else can write replaces it.
                 if (alone and [token[1] for token in tokens].count(argument) == 1
-                        and not re.search(r'[$`*?[]', visible) and os.path.isabs(file)):
-                    text = None
+                        and not re.search(r'[$`*?[]', visible) and os.path.isabs(file) and os.path.isfile(file)
+                        and not any(re.match(r'/(?:dev|proc)(?:/|$)', name)
+                                    for name in (os.path.normpath(file), os.path.realpath(file)))):
                     try:
-                        if os.path.isfile(file):
-                            with open(file, errors='replace') as handle:
-                                text = handle.read(65537)  # GitHub limits a comment body to 65,536 characters.
+                        with open(file, errors='replace') as handle:
+                            text = handle.read(65537)  # GitHub limits a comment body to 65,536 characters.
                     except OSError:
                         pass
                 texts.append(text)
