@@ -8,10 +8,6 @@
       {
         "matcher": "^(Read|Grep|Glob|LSP|WebFetch|mcp__fff__.*)$",
         "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/ultraship.py\" pre", "timeout": 15, "onFailure": "block" }]
-      },
-      {
-        "matcher": "Agent|Task|SendMessage|mcp__bettercoding__(create_input|update_input)",
-        "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/text_lint.py\" hook", "onFailure": "block" }]
       }
     ],
     "SubagentStop": [

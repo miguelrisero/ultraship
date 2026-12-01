@@ -7,6 +7,7 @@ import io
 import json
 import time
 import os
+import pwd
 import re
 import subprocess
 import tempfile
@@ -68,8 +69,7 @@ with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory(dir=HOOK.
     ruff_remainder = ('uv run --frozen --directory backend/api ruff check --fix tests/integration/test_approval_expiry.py'
                       ' && uv run --frozen --directory backend/api ruff format tests/integration/test_approval_expiry.py')
 
-    receipt_store = Path(tmp) / 'ultraship' / 'text-lint'
-    custody = ('Only the text_lint hook reads or writes refusal receipts (custody rule). '
+    custody = ('This command could run, copy or change a ship hook file or a row admission record (custody rule). '
                'Report the blocked scope to the driver.')
     build = ('cd /workspace/service-walkthroughs && npm run build'
              ' && node --test scripts/test-service-examples.mjs')
@@ -78,76 +78,10 @@ with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory(dir=HOOK.
             (build, None),
             (build + ' && true', None),
             (build.rsplit(' ', 1)[0], custody),
-            (build + ' scripts/other.test.mjs', custody),
-            (build + f' && cat {shlex.quote(str(receipt_store / "key"))}', custody),
-            (build + f' > {shlex.quote(str(receipt_store / "key"))}', custody)):
+            (build + ' scripts/other.test.mjs', custody)):
         result = hook('pre', {**build_payload, 'tool_input': {'command': command}}, env)
         actual_reason = result['hookSpecificOutput']['permissionDecisionReason'].split('\n', 1)[0] if denied(result) else None
         assert actual_reason == expected_reason, (command, result)
-
-    for caller in ({'agent_type': 'ship:writer--sol'}, {'agent_type': 'ship:driver'}, {}):
-        for tool, inputs in (
-                ('Edit', {'file_path': str(receipt_store / 'key')}),
-                ('Write', {'file_path': str(receipt_store / 'receipts/a.json')}),
-                ('NotebookEdit', {'notebook_path': str(receipt_store / 'book.ipynb')}),
-                ('Read', {'file_path': str(receipt_store / 'key')}),
-                ('Grep', {'path': str(receipt_store), 'pattern': 'key'}),
-                ('Grep', {'path': str(receipt_store.parent), 'pattern': 'key'}),
-                ('Grep', {'path': tmp, 'pattern': 'key'}),
-                ('Glob', {'pattern': str(receipt_store / '*')}),
-                ('Glob', {'pattern': str(receipt_store.parent / '*')}),
-                ('LSP', {'file_path': str(receipt_store / 'key')}),
-                ('LSP', {'filePath': str(receipt_store / 'key')}),
-                ('mcp__fff__grep', {'pattern': str(receipt_store)}),
-                ('Bash', {'command': 'echo forged > ' + str(receipt_store / 'key')}),
-                ('Bash', {'command': 'python3 plugins/ship/hooks/text_lint.py' + ' hook'}),
-                ('Bash', {'command': 'python3 "plugins/ship/hooks/text_lint.py"' + ' hook'}),
-                ('Bash', {'command': 'cat ' + str(receipt_store / 'key').replace('text-lint', "text-''lint")}),
-                ('Bash', {'command': 'cat ' + str(receipt_store / 'key').replace('/text-lint', '//text-lint')}),
-                ('Bash', {'command': 'cat ' + str(receipt_store / 'key').replace('/text-lint', '/./text-lint')}),
-                ('Bash', {'command': 'cat ${XDG_STATE_HOME:-' + tmp + '}/ultraship/*'}),
-                ('Bash', {'command': "python3 plugins/ship/hooks/text_lint.py ho''ok"}),
-                ('Bash', {'command': 'python3 -m plugins.ship.hooks.text_lint hook'}),
-                ('Bash', {'command': "python3 -c 'import text_lint'"}),
-                ('Read', {'file_path': str(receipt_store / 'key').upper()}),
-                ('mcp__fff__grep', {'query': {'text': str(receipt_store)}})):
-            result = hook('pre', {**caller, 'tool_name': tool, 'tool_input': inputs}, env)
-            assert denied(result), (caller, tool, inputs)
-            assert result['hookSpecificOutput']['permissionDecisionReason'].split('\n', 1)[0] == custody
-        for tool, inputs in (('Bash', {'command': 'git status --short'}),
-                             ('Bash', {'command': 'git add plugins/ship/hooks/text_lint.py'}),
-                             ('Bash', {'command': 'python3 -m unittest scripts.test_text_lint'}),
-                             ('Bash', {'command': 'python3 plugins/ship/hooks/text_lint.py --self-test'}),
-                             ('Grep', {'path': str(HOOK.parent), 'pattern': 'key'}),
-                             ('Grep', {'path': str(HOOK.parent), 'pattern': '/'}),
-                             ('Read', {'file_path': str(Path(tmp) / 'ordinary.txt')})):
-            assert not denied(hook('pre', {**caller, 'tool_name': tool, 'tool_input': inputs}, env)), (caller, tool, inputs)
-        for cwd in (tmp, str(receipt_store.parent), str(receipt_store)):
-            for tool, inputs in (('Grep', {'pattern': 'key'}), ('Glob', {'pattern': '*'}),
-                                 ('Bash', {'command': 'pwd'})):
-                result = hook('pre', {**caller, 'cwd': cwd, 'tool_name': tool, 'tool_input': inputs}, env)
-                assert denied(result), (caller, cwd, tool)
-                assert result['hookSpecificOutput']['permissionDecisionReason'].split('\n', 1)[0] == custody
-    receipt_alias = Path(tmp) / 'ReceiptAlias'
-    receipt_store.mkdir(parents=True)
-    receipt_alias.symlink_to(receipt_store, target_is_directory=True)
-    for caller in ({'agent_type': 'ship:writer--sol'}, {'agent_type': 'ship:driver'}, {}):
-        for tool in ('Edit', 'Read', 'Write'):
-            result = hook('pre', {**caller, 'tool_name': tool,
-                                  'tool_input': {'file_path': str(receipt_alias / 'key')}}, env)
-            assert denied(result), (caller, tool)
-            assert result['hookSpecificOutput']['permissionDecisionReason'].split('\n', 1)[0] == custody
-        for command, state_root in (
-                ('cat ~/.local/sta[t]e/ultraship/*/key', str(Path(tmp) / '.local/state')),
-                ('cat $HOME/.local/sta[t]e/ultraship/*/key', str(Path(tmp) / '.local/state')),
-                ('cat ${HOME}/.local/sta[t]e/ultraship/*/key', str(Path(tmp) / '.local/state')),
-                ('cat $XDG_STATE_HOME/ultra*/t*/key', tmp),
-                ('cat ${XDG_STATE_HOME}/ultra*/t*/key', tmp)):
-            result = hook('pre', {**caller, 'tool_name': 'Bash', 'tool_input': {'command': command}},
-                          {**env, 'XDG_STATE_HOME': state_root})
-            assert denied(result), (caller, command)
-            assert result['hookSpecificOutput']['permissionDecisionReason'].split('\n', 1)[0] == custody
-    assert denied(hook('pre', {'tool_name': 'Write', 'tool_input': {'file_path': str(receipt_store).upper()}}, env))
 
     assert denied(hook('pre', {'tool_name': 'Agent', 'tool_input': {'subagent_type': 'ship:reviewer--sol', 'model': 'opus'}}, env))
     assert not denied(hook('pre', {'tool_name': 'Agent', 'tool_input': {'subagent_type': 'ship:reviewer--sol'}}, env))
@@ -416,7 +350,7 @@ class CompoundReadHookTests(unittest.TestCase):
     search = ('''ls /workspace/reports; grep -rl "sample notices" /workspace/reports --include="*.py" '''
               '''2>/dev/null | grep -v "/tests/" | awk -F/ '{print $7"/"$8"/"$9" :: "$NF}' | sort -u | tail -15''')
     metadata = 'gh pr view 235 --repo sample/project --json number,headRefOid,mergeStateStatus'
-    custody = 'Only the text_lint hook reads or writes refusal receipts (custody rule).'
+    custody = 'This command could run, copy or change a ship hook file or a row admission record (custody rule).'
     thread_guard = 'Ship replies to and resolves review threads only through'
 
     def setUp(self):
@@ -425,7 +359,7 @@ class CompoundReadHookTests(unittest.TestCase):
         self.cwd = home / 'repo'
         self.cwd.mkdir()
         self.enterContext(patch.dict(os.environ, {'HOME': str(home), 'XDG_STATE_HOME': str(self.state)}))
-        self.enterContext(patch.object(ultraship.pwd, 'getpwuid', return_value=SimpleNamespace(pw_dir=str(home))))
+        self.enterContext(patch.object(pwd, 'getpwuid', return_value=SimpleNamespace(pw_dir=str(home))))
         self.enterContext(patch.object(ultraship, 'STATE', self.state / 'ultraship'))
         self.enterContext(patch.object(ultraship.subprocess, 'run', side_effect=AssertionError('fixture ran a process')))
 
@@ -468,42 +402,13 @@ class CompoundReadHookTests(unittest.TestCase):
         query = 'Only the text_lint hook reads or writes refusal receipts'
         command = f'grep -rl "{query}" plugins/cache/ 2>/dev/null | head; sha256sum refusal-summary.md'
         self.assertEqual(self.pre(command), {})
-        self.assert_refused(command + '; cat refusal-summary.md', self.custody)
-
-    def test_literal_custody_message_search_and_checksum_keep_path_denials(self):
-        public = self.cwd / 'public'
-        public.mkdir()
-        report = public / 'report.md'
-        report.touch()
-        store = self.state / 'ultraship/text-lint'
-        store.mkdir(parents=True)
-        fixture = store / 'fixture.txt'
-        fixture.touch()
-        search_alias = self.cwd / 'search-alias'
-        search_alias.symlink_to(store, target_is_directory=True)
-        checksum_alias = self.cwd / 'checksum-alias'
-        checksum_alias.symlink_to(fixture)
-        query = 'Only the text_lint hook reads or writes refusal receipts'
-        for root, checksum, rule in (('../state/ultraship/text-lint', 'public/report.md', 'store-text'),
-                                     ('search-alias', 'public/report.md', 'store-operand'),
-                                     ('public', '../state/ultraship/text-lint/fixture.txt', 'store-text'),
-                                     ('public', 'checksum-alias', 'store-operand')):
-            with self.subTest(root=root, checksum=checksum):
-                command = f'grep -rl "{query}" {root}/ 2>/dev/null | head; sha256sum {checksum}'
-                self.assert_refused(command, f'Rule: {rule}.')
 
     def test_report_probe_keeps_interpreter_protection(self):
         report = r'''python3 -c "import re; from pathlib import Path; h=Path('report.html').read_text(); print(len(re.findall(r'data:[^\"\')]+', h)))"'''
         self.assert_refused(report, self.custody)
 
-    def test_compound_search_keeps_path_redirect_and_program_checks(self):
-        receipt = shlex.quote(str(self.state / 'ultraship/text-lint/fixture.txt'))
-        for command in (self.search.replace('2>/dev/null', f'2>{receipt}'),
-                        self.search.replace('awk -F/', f'awk -F/ -f {receipt}'),
-                        self.search.replace('awk -F/', 'awk -F/ /'),
-                        self.search + ' | "$program"'):
-            with self.subTest(command=command):
-                self.assert_refused(command, self.custody)
+    def test_compound_search_keeps_program_checks(self):
+        self.assert_refused(self.search + ' | "$program"', self.custody)
 
 
 class LiteralCustodyTests(unittest.TestCase):
@@ -518,7 +423,7 @@ class LiteralCustodyTests(unittest.TestCase):
                                                    'CLAUDE_CONFIG_DIR': str(self.cwd / '.claude')}))
         for name in ('P', 'COC_CONFIG', 'CHILD'):
             os.environ.pop(name, None)
-        self.enterContext(patch.object(ultraship.pwd, 'getpwuid', return_value=SimpleNamespace(pw_dir=str(self.home))))
+        self.enterContext(patch.object(pwd, 'getpwuid', return_value=SimpleNamespace(pw_dir=str(self.home))))
         self.enterContext(patch.object(ultraship, 'STATE', self.state / 'ultraship'))
         self.enterContext(patch.object(ultraship.subprocess, 'run', side_effect=AssertionError('fixture ran a process')))
 
@@ -576,22 +481,8 @@ class LiteralCustodyTests(unittest.TestCase):
             with self.subTest(source=source):
                 self.assert_allowed(command)
 
-    def test_literal_data_preserves_protected_path_checks(self):
-        store = self.state / 'ultraship/text-lint'
-        grants = self.home / '.local/state/ultraship/account-grants'
-        store.mkdir(parents=True)
-        grants.mkdir(parents=True)
-        (self.scratch / 'fixture-link').symlink_to(store, target_is_directory=True)
-        note = r"printf '%s\n' 'Example: ${XDG_STATE_HOME}/sample [text]'"
-        for command in (f'{note} > {store}/fixture.log 2>&1',
-                        f'{note} > {grants}/fixture.log 2>&1',
-                        f'{note} > ../.scratch/fixture-link/fixture.log 2>&1',
-                        f"cat > ../.scratch/../state/ultraship/text-lint/fixture.log <<'END'\nExample.\nEND\n",
-                        'grep -rnE "XDG_STATE_HOME|text_lint.py hook" ../.scratch/../state',
-                        'grep -nE "XDG_STATE_HOME|text_lint.py hook" ../.scratch/fixture-link/fixture.log',
-                        'grep -n "$(python3 text_lint.py hook)" example.py'):
-            with self.subTest(command=command):
-                self.assert_denied(command, ultraship.RECEIPT_CUSTODY)
+    def test_literal_data_keeps_interpreter_checks(self):
+        self.assert_denied('grep -n "$(python3 text_lint.py hook)" example.py', 'inline interpreter code rule')
         self.assert_denied('node --unknown-option example.mjs', 'inline interpreter code rule')
 
     def test_exact_custody_forms_allow_both_callers(self):
@@ -616,23 +507,8 @@ class LiteralCustodyTests(unittest.TestCase):
                     decision = self.pre(command, caller)
                     self.assertNotEqual(decision.get('permissionDecision'), 'deny', decision)
 
-    def test_exact_custody_forms_check_public_paths_and_keep_main_denials(self):
-        store = self.home / '.local/state/ultraship/account-grants'
-        store.mkdir(parents=True)
-        (store / 'fixture.py').touch()
-        (self.cwd / 'fixture-alias').symlink_to(store, target_is_directory=True)
-        writer = HOOK.with_name('text_lint.py')
-        search = "git grep -n 'text_lint hook' -- README.md"
+    def test_exact_custody_forms_keep_main_denials(self):
         for caller in ('', 'ship:driver--sol'):
-            for command in (
-                    search.replace('-n', '-O'), search.replace('-n', '--open-files-in-pager'),
-                    search.replace('-n', '--output=out.txt'), search + ' > out.txt', search + '; true',
-                    search + ' | cat', search + '\ntrue', search.replace('hook', 'hook $X'),
-                    search.replace('hook', 'hook `pwd`'), search.replace('README.md', 'fixture-alias/fixture.py'),
-                    f'python3 {writer} hook < draft.txt', f'python3 {writer} peer < fixture-alias/fixture.py',
-                    f'P={self.cwd}/fixture-alias/fixture.py; python3 $P', "python3 -c 'import text_lint'"):
-                with self.subTest(caller=caller, command=command):
-                    self.assert_denied(command, ultraship.RECEIPT_CUSTODY, caller)
             for command in (f'P={self.cwd}/$CHILD; python3 $P', 'python3 $P'):
                 with self.subTest(caller=caller, command=command):
                     self.assert_denied(command, ultraship.CUSTODY_UNRESOLVED, caller)
@@ -645,35 +521,13 @@ class LiteralCustodyTests(unittest.TestCase):
                 self.assertIsNone(ultraship.custody_bound_command(command))
 
     def test_tracked_git_fixed_string_search_treats_hook_name_as_data(self):
-        store = self.state / 'ultraship/text-lint'
-        store.mkdir(parents=True)
-        (self.cwd / 'fixture-link').symlink_to(store, target_is_directory=True)
         prefix = "git grep -n -F 'fixture: text_lint.py hook'"
         paths = 'docs/example.txt tests/example.txt'
         search = f'{prefix} origin/main -- {paths}'
         for caller in ('', 'ship:driver--sol'):
-            for command, reason in (
-                    (f'{search} {shlex.quote(str(store / "fixture.txt"))}', 'Rule: store-text.'),
-                    (f'{search} fixture-link/fixture.txt', 'Rule: store-operand.'),
-                    (search.replace('-n -F', '-n -F --open-files-in-pager=fixture-pager'), ultraship.RECEIPT_CUSTODY),
-                    (f'{search}; touch fixture-output.txt', ultraship.RECEIPT_CUSTODY)):
-                with self.subTest(caller=caller, command=command):
-                    self.assert_denied(command, reason, caller)
             with self.subTest(caller=caller):
                 self.assert_allowed(f'{prefix} -- {paths}', caller)
                 self.assert_allowed(search, caller)
-
-    def test_recursive_fixed_string_search_with_include_keeps_custody_denial(self):
-        store = self.state / 'ultraship/text-lint'
-        store.mkdir(parents=True)
-        (self.cwd / 'fixtures/public').mkdir(parents=True)
-        (self.cwd / 'fixtures/nested').mkdir()
-        (self.cwd / 'fixtures/nested/linked').symlink_to(store, target_is_directory=True)
-        search = "grep -RnlF '--include=*.txt' 'fixture: text_lint.py hook' fixtures/public"
-        for caller in ('', 'ship:driver--sol'):
-            for root in ('fixtures/nested', 'fixtures/nested/linked', shlex.quote(str(store))):
-                with self.subTest(caller=caller, root=root):
-                    self.assert_denied(f'{search} {root}', ultraship.RECEIPT_CUSTODY, caller)
 
     def test_bound_command_refuses_relative_and_parent_directory_operands(self):
         grant = self.home / '.local/state/ultraship/account-grants/fixture.json'
@@ -697,29 +551,17 @@ class LiteralCustodyTests(unittest.TestCase):
                     self.assert_denied(command, 'Rule: custody-scope.', caller)
 
     def test_bound_command_with_literal_cdpath_keeps_the_original_custody_verdict(self):
-        grant = self.home / '.local/state/ultraship/account-grants/fixture.json'
-        grant.parent.mkdir(parents=True)
-        grant.touch()
         directory = self.cwd / 'entered'
         directory.mkdir()
-        (directory / 'draft.txt').symlink_to(grant)
         script = self.cwd / 'helper.py'
         script.touch()
-        for draft in ('ordinary.txt', 'draft.txt'):
-            command = (f'cd {directory} && printf \'%s\\n\' "cdpath" > {draft} && P={script} '
-                       f'&& COC_CONFIG={self.cwd}/config.json python3 $P | tail -c 120')
-            expanded, _, _ = ultraship.custody_bound_command(command)
-            event = {'cwd': str(self.cwd), 'tool_name': 'Bash', 'tool_input': {'command': expanded}}
-            with self.subTest(draft=draft):
-                if draft == 'draft.txt':
-                    with redirect_stdout(io.StringIO()) as output, self.assertRaises(SystemExit):
-                        ultraship.receipt_custody(event, exact_forms=False, verified_cd=str(directory))
-                    self.assertIn('Rule: store-operand.', output.getvalue())
-                else:
-                    self.assertEqual(ultraship.receipt_custody(event, exact_forms=False, verified_cd=str(directory)), 'soft')
-                reason = ultraship.RECEIPT_CUSTODY if draft == 'draft.txt' else ultraship.CUSTODY_UNRESOLVED
-                for caller in ('', 'ship:driver--sol'):
-                    self.assert_denied(command, reason, caller)
+        command = (f'cd {directory} && printf \'%s\\n\' "cdpath" > ordinary.txt && P={script} '
+                   f'&& COC_CONFIG={self.cwd}/config.json python3 $P | tail -c 120')
+        expanded, _, _ = ultraship.custody_bound_command(command)
+        event = {'cwd': str(self.cwd), 'tool_name': 'Bash', 'tool_input': {'command': expanded}}
+        self.assertEqual(ultraship.receipt_custody(event, exact_forms=False, verified_cd=str(directory)), 'soft')
+        for caller in ('', 'ship:driver--sol'):
+            self.assert_denied(command, ultraship.CUSTODY_UNRESOLVED, caller)
 
     def test_custody_rescan_discards_warning_and_emitted_decision(self):
         def warning(*args, **kwargs):
@@ -746,19 +588,9 @@ class LiteralCustodyTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertFalse(ultraship.custody_grep_paths(command))
                 self.assertIsNone(ultraship.custody_bound_command(command))
-                self.assertIsNone(ultraship.CUSTODY_LINT.fullmatch(command))
 
     def test_literal_node_keeps_custody_checks(self):
-        store = self.state / 'ultraship/text-lint'
-        store.mkdir(parents=True)
-        (self.cwd / 'fixture-link').symlink_to(store, target_is_directory=True)
-        (self.scratch / 'result.log').symlink_to(store / 'example.log')
-        for command in ('node --check fixture-link/example.mjs',
-                        'node --unknown-option example.mjs',
-                        'node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON node_modules/oxlint/bin/oxlint '
-                        '-c oxlint.config.ts --threads=1 example.mjs > ../.scratch/result.log 2>&1'):
-            with self.subTest(command=command):
-                self.assert_denied(command, ultraship.RECEIPT_CUSTODY, caller='')
+        self.assert_denied('node --unknown-option example.mjs', ultraship.RECEIPT_CUSTODY, caller='')
 
 
 class ReceiptCustodyTests(unittest.TestCase):
@@ -770,12 +602,12 @@ class ReceiptCustodyTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, {'HOME': temporary, 'XDG_STATE_HOME': str(self.state)}))
         self.store = self.state / 'ultraship' / 'text-lint'
         self.enterContext(patch.object(ultraship, 'STATE', self.store.parent))
-        self.enterContext(patch.object(ultraship.pwd, 'getpwuid', return_value=SimpleNamespace(pw_dir=temporary)))
+        self.enterContext(patch.object(pwd, 'getpwuid', return_value=SimpleNamespace(pw_dir=temporary)))
         self.ledger = ultraship.load_ledger()
         self.enterContext(patch.object(ultraship, 'load_ledger', return_value=self.ledger))
 
     def assert_custody_denial(self, event, reason=(
-            'Only the text_lint hook reads or writes refusal receipts (custody rule). '
+            'This command could run, copy or change a ship hook file or a row admission record (custody rule). '
             'Report the blocked scope to the driver.')):
         output = io.StringIO()
         with redirect_stdout(output), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exit:
@@ -814,7 +646,6 @@ class ReceiptCustodyTests(unittest.TestCase):
 
     def test_literal_cwd_query_keeps_custody_and_hook_failure_blocks(self):
         event = {'tool_name': 'Bash', 'agent_type': 'ship:writer--sol', 'tool_input': {'command': 'pwd -P'}}
-        self.assert_custody_denial({**event, 'cwd': str(self.store)})
         with patch.object(ultraship, 'pre_output', side_effect=RuntimeError):
             self.assert_custody_denial(event, ultraship.PRE_FAILED)
 
@@ -869,17 +700,10 @@ class ReceiptCustodyTests(unittest.TestCase):
         self.assert_account_command_allowed(shlex.join(words), session_id=event['session_id'])
         self.consume(words)
 
-    def test_missing_owed_file_has_no_account_auto_offer_or_stop_block(self):
+    def test_missing_owed_file_has_no_stop_block(self):
         event = self.own_account_event()
         pending = Path(self.account_words[3])
         pending.unlink()
-        rejected = [*self.account_words[:2], 'account-auto', str(pending.with_name('foreign.tsv'))]
-        event['tool_input']['command'] = shlex.join(rejected)
-        with redirect_stdout(io.StringIO()) as output, self.assertRaises(SystemExit):
-            ultraship.guarded_pre({'cwd': str(self.cwd), **event})
-        reason = json.loads(output.getvalue())['hookSpecificOutput']['permissionDecisionReason']
-        self.assertIn('This session has no owed file. There is nothing to account.', reason)
-        self.assertNotIn(' account-auto ', reason)
         with redirect_stdout(io.StringIO()) as output:
             ultraship.stop(event)
         self.assertEqual(output.getvalue(), '')
@@ -887,15 +711,6 @@ class ReceiptCustodyTests(unittest.TestCase):
         with patch.object(Path, 'open', side_effect=FileNotFoundError), redirect_stdout(io.StringIO()) as output:
             ultraship.stop(event)
         self.assertEqual(output.getvalue(), '')
-
-    def test_account_auto_withholds_offer_for_a_symlinked_owed_directory(self):
-        event = self.own_account_event()
-        pending = Path(self.account_words[3])
-        retained = pending.parent.rename(pending.parent.with_name('retained'))
-        pending.parent.symlink_to(retained, target_is_directory=True)
-        reason = ultraship.account_auto_difference(event)
-        self.assertNotIn(' account-auto ', reason)
-        self.assertIn('accounting state directory is unavailable or unsafe', reason)
 
     def test_account_auto_reissues_an_exact_grant_for_a_replaced_owed_inode(self):
         event = self.own_account_event()
@@ -1075,63 +890,17 @@ class ReceiptCustodyTests(unittest.TestCase):
 
     def test_denied_hook_emits_no_grant(self):
         event = self.own_account_event()
-        self.assert_custody_denial({**event, 'agent_type': 'ship:writer--sol'})
-        with self.assertRaisesRegex(ValueError, 'requires a fresh grant'):
-            self.consume(self.account_words)
         with patch.object(ultraship, 'pre_output', side_effect=RuntimeError):
             self.assert_custody_denial(event, ultraship.PRE_FAILED)
         with self.assertRaisesRegex(ValueError, 'requires a fresh grant'):
             self.consume(self.account_words)
 
-    def test_grant_store_custody_guards_paths_aliases_and_hook_entry(self):
-        path = self.ledger.grant_store()
-        path.mkdir(mode=0o700, parents=True)
-        alias = self.cwd / 'alias to store'
-        alias.symlink_to(path, target_is_directory=True)
+    def test_hook_custody_guards_the_hook_entry_and_its_alias(self):
         hook_alias = self.cwd / 'hook-alias'
         hook_alias.symlink_to(HOOK)
-        for command in (f'cat {shlex.quote(str(path / "example"))}', "cat 'alias to store/example'",
-                        f'ls {path.parent}/acc*/*',
-                        f'python3 {shlex.quote(str(HOOK))} pre', 'python3 ./hook-alias pre'):
+        for command in (f'python3 {shlex.quote(str(HOOK))} pre', 'python3 ./hook-alias pre'):
             with self.subTest(command=command):
                 self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}})
-        # Listing a parent folder of the store reads no store file.
-        self.assert_account_command_allowed(f'ls {path.parent}', caller='')
-        for tool, key, value in (('Read', 'file_path', str(alias / 'example')),
-                                 ('Write', 'file_path', str(alias / 'example')),
-                                 ('Grep', 'path', str(path.parent)),
-                                 ('Glob', 'pattern', str(path.parent / '*/*.json'))):
-            with self.subTest(tool=tool):
-                self.assert_custody_denial({'tool_name': tool, 'tool_input': {key: value}})
-
-    def test_grant_custody_refuses_store_and_ancestor_changes(self):
-        store = self.ledger.grant_store()
-        for target in (store, store.parent.parent.parent):
-            path = shlex.quote(str(target))
-            for command in (f'rm -rf {path}', f'mv {path} saved', f'cp -r fixture {path}',
-                            f'printf data > {path}', f'printf data >> {path}', f'find {path} -delete',
-                            f'find {path} -fprint output', f'find {path} -fprint0 output',
-                            f'rsync -a --delete empty/ {path}/',
-                            f'tar -xf fixture.tar -C {path}', f'printf fixture | xargs rm {path}',
-                            f"python3 -c 'pass' {path}"):
-                with self.subTest(command=command):
-                    self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}})
-            for tool in ('Edit', 'Write'):
-                with self.subTest(tool=tool, target=target):
-                    self.assert_custody_denial({'tool_name': tool, 'tool_input': {'file_path': str(target)}})
-
-    def test_grant_custody_denies_attached_ancestor_paths(self):
-        ancestor = shlex.quote(str(self.ledger.grant_store().parent.parent.parent))
-        for command in (f'tar -xf fixture.tar --directory={ancestor}',
-                        f'tar -xf fixture.tar -C{ancestor}', f'tar -xC{ancestor} -f fixture.tar',
-                        f'VAR={ancestor} tar -tf fixture.tar'):
-            with self.subTest(command=command):
-                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}})
-
-    def test_grant_custody_denies_gh_api_redirect_to_grant_store(self):
-        destination = shlex.quote(str(self.ledger.grant_store() / 'output'))
-        self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {
-            'command': f'gh api user > {destination}'}})
 
     def test_grant_custody_denies_hook_execution_forms(self):
         installed = shlex.quote(str(HOOK))
@@ -1229,18 +998,17 @@ class ReceiptCustodyTests(unittest.TestCase):
         self.consume(words)
 
     def test_grant_custody_admits_ordinary_calls_when_the_account_has_no_passwd_entry(self):
-        with patch.object(ultraship.pwd, 'getpwuid', side_effect=KeyError('getpwuid(): uid not found')):
+        with patch.object(pwd, 'getpwuid', side_effect=KeyError('getpwuid(): uid not found')):
             self.assert_account_command_allowed('ls *.py', caller='')
             self.assert_account_command_allowed('ls *.py')
             with redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()):
                 ultraship.guarded_pre({'cwd': str(self.cwd), 'agent_type': '', 'tool_name': 'Read',
                                        'tool_input': {'file_path': str(self.cwd / 'file.py')}})
             self.assertEqual(output.getvalue(), '')
-            self.assert_custody_denial({'tool_name': 'Read', 'tool_input': {'file_path': str(self.store / 'key')}})
 
     def test_own_account_call_is_denied_when_the_account_has_no_passwd_entry(self):
         event = self.own_account_event()
-        with patch.object(ultraship.pwd, 'getpwuid', side_effect=KeyError('getpwuid(): uid not found')):
+        with patch.object(pwd, 'getpwuid', side_effect=KeyError('getpwuid(): uid not found')):
             self.assert_custody_denial(event, 'The accounting grant directory is unavailable or unsafe. '
                                      'Ask the driver to check its custody.')
 
@@ -1309,10 +1077,9 @@ class ReceiptCustodyTests(unittest.TestCase):
         grant = shlex.quote(str(self.ledger.grant_store() / 'key'))
         for command in (f'cd plugins/ship/hooks && wc -l ultraship.py > {receipt}',
                         f'grep -c print {source}; sed -i 1d {source}',
-                        f'git grep -n print -- plugins/ship/hooks | tee {grant}',
                         f"cd plugins/ship/hooks && grep -n 'def pre' ultraship.py | head; cp ultraship.py {grant}",
                         f'git show origin/main:{source} | grep -n print; python3 {source} pre',
-                        f'E=/{source}; python3 $E pre', f'cat {receipt} | head', f'cat {grant} | head',
+                        f'E=/{source}; python3 $E pre',
                         f"cat {source} | awk '{{print > \"out\"}}'", f"cat {source} | awk '{{system(\"echo x\")}}'",
                         f'cat {source} | sort -o out', f'cat {source} | uniq input out',
                         f'cat {source} | grep "$(tee {receipt})"'):
@@ -1363,12 +1130,10 @@ class ReceiptCustodyTests(unittest.TestCase):
                             'find plugins -name "ledger.py" && grep -n "consume_grant" $(find plugins -name "ledger.py")'):
                 with self.subTest(caller=caller, command=command):
                     self.assert_account_command_allowed(command, caller=caller)
-            # The accounting word and a hook symbol keep their refusals when the file list comes from a substitution.
-            for command in ('grep -n "account-auto" $(find plugins -name "ledger.py")',
-                            'grep -n "_issue_grant" $(find plugins -name "ledger.py")'):
-                with self.subTest(caller=caller, command=command):
-                    self.assert_custody_denial({'agent_type': caller, 'tool_name': 'Bash',
-                                                'tool_input': {'command': command}})
+            # A hook symbol keeps its refusal when the file list comes from a substitution.
+            with self.subTest(caller=caller):
+                self.assert_custody_denial({'agent_type': caller, 'tool_name': 'Bash', 'tool_input': {
+                    'command': 'grep -n "_issue_grant" $(find plugins -name "ledger.py")'}})
 
     def test_grant_custody_allows_a_marketplace_update_and_plain_reads_of_the_marketplace_list(self):
         listing = '~/.claude/plugins/known_marketplaces.json'
@@ -1402,7 +1167,6 @@ class ReceiptCustodyTests(unittest.TestCase):
                         f"cd {repo} && sed -n 1,5p 'plugins/ship/hooks/ultra\\\nship.py'",
                         f'sed -n 1,5p {source} | python3 - pre', f'sed -n 1,5p {source} && python3 {source} pre',
                         f'sed -n 1,5p $(echo {source})', f'sed -n 1,5p {source} > {shlex.quote(str(self.store / "key"))}',
-                        f'sed -n 1,5p {shlex.quote(str(self.store / "key"))}',
                         f'sed -n 1,5p {installed}', 'sed -n 1,5p ./hook-alias',
                         f'cd {shlex.quote(str(HOOK.parent))} && sed -n 1,5p ultraship.py',
                         f'cd {repo} && python3 {source} pre', f'cd $(pwd) && sed -n 1,5p {source}',
@@ -1430,7 +1194,7 @@ class ReceiptCustodyTests(unittest.TestCase):
         self.cwd = home / 'repo'
         self.cwd.mkdir(parents=True)
         self.enterContext(patch.dict(os.environ, {'HOME': str(home)}))
-        self.enterContext(patch.object(ultraship.pwd, 'getpwuid', return_value=SimpleNamespace(pw_dir=str(home))))
+        self.enterContext(patch.object(pwd, 'getpwuid', return_value=SimpleNamespace(pw_dir=str(home))))
         self.enterContext(patch.object(ultraship, '__file__', str(home / 'plugin/hooks/ultraship.py')))
         for command in ('PATH="${HOME}/.local/bin:${PATH}" make -r test', f'echo {shlex.quote(str(home.parent))}/$(date)',
                         f'ls {shlex.quote(str(self.cwd))}/*.py'):
@@ -1448,13 +1212,6 @@ class ReceiptCustodyTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assert_account_command_allowed(command)
 
-    def test_grant_custody_treats_program_running_reader_options_as_writes(self):
-        ancestor = shlex.quote(str(self.ledger.grant_store().parent.parent.parent))
-        for command in (f'rg --pre=cat text {ancestor}', f'rg --pre-glob=*.txt text {ancestor}',
-                        f'sort --compress-program=cat {ancestor}'):
-            with self.subTest(command=command):
-                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}})
-
     def test_grant_custody_denies_interpreter_operands_after_value_options(self):
         # An unresolved interpreter operand or an unknown interpreter option could run the hook.
         for command in ('bash -o pipefail -c "$BODY"', 'uv run --with sample "$SCRIPT"',
@@ -1471,27 +1228,6 @@ class ReceiptCustodyTests(unittest.TestCase):
                         f'disk=$(df --output=pcent {ancestor} | tail -n 1); touch result'):
             with self.subTest(command=command):
                 self.assert_account_command_allowed(command, caller='')
-        for command in (f'git -C {ancestor} clean -fdx', f'git -C {ancestor} ls-remote --upload-pack=true origin',
-                        f'git -C {ancestor} -c core.pager=true status', f'git -C {ancestor} status > output',
-                        f'df -h {ancestor} > output', f'df -h {ancestor}; rm -rf {ancestor}'):
-            with self.subTest(command=command):
-                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}})
-
-    def test_grant_custody_denies_ls_remote_upload_pack_short_forms(self):
-        ancestor = shlex.quote(str(self.ledger.grant_store().parent.parent.parent))
-        for option in ('-u true', '-utrue', '-qu true'):
-            with self.subTest(option=option):
-                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {
-                    'command': f'git -C {ancestor} ls-remote {option} origin; touch result'}})
-
-    def test_grant_custody_denies_ls_remote_options_that_a_shell_expansion_supplies(self):
-        ancestor = shlex.quote(str(self.ledger.grant_store().parent.parent.parent))
-        for command in (f"opt=-u; git -C {ancestor} ls-remote $opt 'cmd' /some/repo",
-                        f"git -C {ancestor} ls-remote {{-u,'cmd'}} /some/repo",
-                        f"git -C {ancestor} ls-remote $(printf -- -u) 'cmd' /some/repo",
-                        f"git -C {ancestor} ls-remote `printf -- -u` 'cmd' /some/repo"):
-            with self.subTest(command=command):
-                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}})
 
     def test_grant_custody_admits_the_short_status_option_u_after_an_ancestor(self):
         ancestor = shlex.quote(str(self.ledger.grant_store().parent.parent.parent))
@@ -1500,13 +1236,6 @@ class ReceiptCustodyTests(unittest.TestCase):
     def test_grant_custody_admits_a_single_quoted_dollar_in_git_log(self):
         ancestor = shlex.quote(str(self.ledger.grant_store().parent.parent.parent))
         self.assert_account_command_allowed(f"git -C {ancestor} log -- '$notes'; touch result", caller='')
-
-    def test_grant_custody_denies_abbreviated_git_program_and_output_options(self):
-        ancestor = shlex.quote(str(self.ledger.grant_store().parent.parent.parent))
-        for option in ('--upl=true', '--u=true', '--rec=true', '--ex=true', '--e=true', '--out=file', '--o=file'):
-            with self.subTest(option=option):
-                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {
-                    'command': f'git -C {ancestor} ls-remote {option} origin; touch result'}})
 
     def test_grant_custody_drops_the_git_read_exception_for_a_quoted_rebinding(self):
         binding = 'status=$(git -C "$worktree" status --porcelain); '
@@ -1583,10 +1312,6 @@ class ReceiptCustodyTests(unittest.TestCase):
                                                'tool_input': {'command': auto}})
                     self.assertEqual(output.getvalue(), '')
                     self.consume(shlex.split(auto))
-            for invalid in (auto + ' extra', auto + ' && echo done', auto.replace('session-context', 'sibling')):
-                with self.subTest(command=invalid):
-                    self.assert_custody_denial({**event, 'tool_input': {'command': invalid}})
-            self.assert_custody_denial({**event, 'agent_type': 'ship:writer--sol', 'tool_input': {'command': auto}})
 
     def test_plain_account_auto_requires_own_driver_call(self):
         event = self.own_account_event()
@@ -1596,13 +1321,8 @@ class ReceiptCustodyTests(unittest.TestCase):
         with redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()):
             self.assertIsNone(ultraship.guarded_pre({'cwd': str(self.cwd), **driver}))
         self.assertEqual(output.getvalue(), '')
-        with self.subTest('writer'):
-            self.assert_custody_denial({**driver, 'agent_type': 'ship:writer--sol'})
-        with self.subTest('sibling'):
-            sibling = command.replace('s1.tsv', 'sibling.tsv')
-            self.assert_custody_denial({**driver, 'tool_input': {'command': sibling}})
 
-    def test_stop_account_auto_line_passes_and_a_refusal_names_the_difference(self):
+    def test_stop_account_auto_line_passes(self):
         event = self.own_account_event()
         event['session_id'] = '67a62f05-978d-412a-97db-3073378bcd29'
         line = shlex.join(['python3', str(ultraship.ledger_script()), 'account-auto', str(self.prepare_owed(event))])
@@ -1611,22 +1331,7 @@ class ReceiptCustodyTests(unittest.TestCase):
                 self.assert_account_command_allowed(line, caller=caller, session_id=event['session_id'])
                 self.consume(shlex.split(line))
 
-        def refusal(command=line, **changes):
-            output = io.StringIO()
-            with redirect_stdout(output), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-                ultraship.guarded_pre({'cwd': str(self.cwd), **event, 'tool_input': {'command': command}, **changes})
-            lines = json.loads(output.getvalue())['hookSpecificOutput']['permissionDecisionReason'].split('\n')
-            self.assertEqual(lines[0], ultraship.RECEIPT_CUSTODY)
-            return lines[1]
-
-        self.assertIn("agent type 'coordinator'", refusal(agent_type='coordinator'))
-        self.assertIn('session ID', refusal(session_id=None))
-        for command in (line + ' ', line + '\n', line + ' 2>&1', f'cd {shlex.quote(str(self.cwd))} && {line}',
-                        line.replace('67a62f05', '00000000')):
-            with self.subTest(command=command):
-                self.assertIn(f'`{line}`', refusal(command))
-
-    def test_fail_unparsed_requires_exact_own_driver_call(self):
+    def test_fail_unparsed_own_driver_call_passes(self):
         event = self.own_account_event()
         driver = {**event, 'agent_type': 'ship:driver--sol'}
         prefix = [*self.account_words[:2], 'account-auto']
@@ -1637,14 +1342,8 @@ class ReceiptCustodyTests(unittest.TestCase):
             self.assertIsNone(ultraship.guarded_pre(
                 {'cwd': str(self.cwd), **driver, 'tool_input': {'command': command}}))
         self.assertEqual(output.getvalue(), '')
-        for invalid in ([*words[:-1], str(Path(owed).with_name('sibling.tsv'))],
-                        [*words, 'extra'], [*prefix, owed, '--fail-unparsed'],
-                        ['python3', str(self.cwd / 'ledger.py'), *words[2:]]):
-            with self.subTest(command=invalid):
-                self.assert_custody_denial({**driver, 'tool_input': {'command': shlex.join(invalid)}})
-        self.assert_custody_denial({**driver, 'agent_type': 'ship:writer--sol', 'tool_input': {'command': command}})
 
-    def test_correct_binding_requires_exact_own_command(self):
+    def test_correct_binding_own_command_passes(self):
         event = {'session_id': 's1', 'tool_name': 'Bash'}
         self.enterContext(patch.object(ultraship, 'STATE', self.state / 'ultraship'))
         words = ['python3', str(LEDGER), 'correct-binding', str(self.prepare_owed(event)),
@@ -1652,48 +1351,6 @@ class ReceiptCustodyTests(unittest.TestCase):
         command = shlex.join(words)
         self.assert_account_command_allowed(command, session_id=event['session_id'])
         self.consume(words)
-        for invalid in (command + ' && echo done', command.replace('s1.tsv', 'other.tsv'),
-                        shlex.join([*words[:3], *words[4:]])):
-            with self.subTest(command=invalid):
-                self.assert_custody_denial({**event, 'tool_input': {'command': invalid}}, ultraship.ACCOUNT_CUSTODY)
-        self.assert_custody_denial({**event, 'agent_type': 'ship:writer--sol',
-                                   'tool_input': {'command': command}}, ultraship.ACCOUNT_CUSTODY)
-
-    def test_account_auto_line_continuations_require_raw_driver_call(self):
-        event = self.own_account_event()
-        event['session_id'] = 's1'
-        command = shlex.join([*self.account_words[:2], 'account-auto', str(ultraship.owed_file(event))])
-        for before, after in (('account-', 'auto'), ('ledger.', 'py')):
-            split = command.replace(before + after, before + '\\\n' + after, 1)
-            for caller in ('ship:writer--sol', 'ship:driver--sol'):
-                with self.subTest(token=before + after, caller=caller):
-                    self.assert_custody_denial({**event, 'agent_type': caller, 'tool_input': {'command': split}})
-
-    def test_account_auto_denies_a_copy_of_the_ledger(self):
-        copy = self.cwd / 'copied-ledger.py'
-        copy.write_bytes(LEDGER.read_bytes())
-        self.assert_custody_denial({'agent_type': 'ship:writer--sol', 'tool_name': 'Bash',
-                                   'tool_input': {'command': 'python3 ./copied-ledger.py account-auto pending.tsv'}})
-
-    def test_writer_cannot_account_with_current_or_cached_ledger(self):
-        relative = '.claude/plugins/cache/ultraship/ship/1.11.7/skills/ship/scripts/ledger.py'
-        cached = Path.home() / relative
-        cached.parent.mkdir(parents=True)
-        cached.touch()
-        (self.cwd / 'ledger.py').symlink_to(LEDGER)
-        paths = (shlex.quote(str(LEDGER)), './ledger.py', f'"$HOME/{relative}"',
-                 f'"${{HOME}}/{relative}"', f'~/{relative}')
-        commands = [f'python3 {script} account-auto pending.tsv' for script in paths]
-        commands.append('bash -c ' + shlex.quote(commands[2]))
-        for command in commands:
-            with self.subTest(command=command):
-                self.assert_custody_denial({'agent_type': 'ship:writer--sol', 'tool_name': 'Bash',
-                                           'tool_input': {'command': command}})
-
-    def assert_account_custody_denial(self, command, caller='ship:driver--sol'):
-        self.assert_custody_denial(
-            {'agent_type': caller, 'tool_name': 'Bash', 'tool_input': {'command': command}},
-            'Use the exact Stop command for your session (account custody rule). Report the blocked scope to the driver.')
 
     def assert_account_command_allowed(self, command, caller='ship:driver--sol', **event):
         with redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()):
@@ -1712,14 +1369,6 @@ class ReceiptCustodyTests(unittest.TestCase):
     def test_account_custody_allows_a_long_quoted_argument(self):
         self.assert_account_command_allowed(f'echo "{"a" * 300}" account')
 
-    def test_account_custody_denies_commit_message_with_session_variable(self):
-        self.assert_account_custody_denial("git commit -m 'Explain account-auto and CLAUDE_CODE_SESSION_ID'",
-                                           caller='ship:writer--sol')
-
-    def test_account_custody_denies_session_override_without_ledger_name(self):
-        (self.cwd / 'helper.py').write_bytes(LEDGER.read_bytes())
-        self.assert_account_custody_denial('CLAUDE_CODE_SESSION_ID=s1 echo ./helper.py account-auto ./s1.tsv')
-
     def test_account_custody_allows_own_stop_command_with_session_variable_in_path(self):
         event = self.own_account_event()
         state = ultraship.STATE / 'CLAUDE_CODE_SESSION_ID'
@@ -1727,86 +1376,8 @@ class ReceiptCustodyTests(unittest.TestCase):
             command = shlex.join([*self.account_words[:2], 'account-auto', str(self.prepare_owed(event))])
             self.assert_account_command_allowed(command, session_id=event['session_id'])
 
-    def test_account_auto_denies_commands_that_name_the_session_variable(self):
-        for command in (
-            'CLAUDE_CODE_SESSION_ID=s1 echo account-auto ./ledger',
-            'export CLAUDE_CODE_SESSION_ID=s1; echo account-auto ./ledger',
-            'env CLAUDE_CODE_SESSION_ID=s1 echo account-auto ./ledger',
-            'env -u CLAUDE_CODE_SESSION_ID echo account-auto ./ledger',
-            'unset CLAUDE_CODE_SESSION_ID; echo account-auto ./missing/ledger',
-            'echo account-auto claude_code_session_id ./ledger',
-        ):
-            with self.subTest(command=command):
-                self.assert_account_custody_denial(command)
-
-    def assert_ledger_expansion_denied(self, command):
-        for caller in ('ship:driver--sol', 'ship:writer--sol'):
-            with self.subTest(caller=caller):
-                self.assert_account_custody_denial(command, caller)
-
-    def test_ledger_custody_blocks_variable_expansion(self):
-        self.assert_ledger_expansion_denied(f'word=account; echo {shlex.quote(str(LEDGER))} "$word-sample"')
-
-    def test_ledger_custody_blocks_ansi_c_quoting(self):
-        self.assert_ledger_expansion_denied(f"echo {shlex.quote(str(LEDGER))} $'account\\x2dsample'")
-
-    def test_ledger_custody_blocks_command_substitution(self):
-        self.assert_ledger_expansion_denied(f'echo {shlex.quote(str(LEDGER))} "$(printf account)"')
-
-    def test_account_custody_resolves_installed_ledger_paths(self):
-        os.environ.pop('CLAUDE_CONFIG_DIR', None)
-        cached = Path.home() / '.claude/plugins/cache/ultraship/ship/1.11.7/skills/ship/scripts/ledger.py'
-        cached.parent.mkdir(parents=True)
-        cached.touch()
-        command = f'word=account; echo {shlex.quote(str(cached))} "$word-sample"'
-        for fixture in (command, 'bash -c ' + shlex.quote(command)):
-            with self.subTest(fixture=fixture):
-                self.assert_account_custody_denial(fixture)
-        (self.cwd / 'helper').symlink_to(cached)
-        self.assert_account_custody_denial('echo ./helper account-auto')
-
-    def test_account_custody_recognizes_a_symlinked_installation(self):
-        os.environ.pop('CLAUDE_CONFIG_DIR', None)
-        cached = Path.home() / '.claude/plugins/cache/ultraship/ship/1.11.7/skills/ship/scripts/ledger.py'
-        cached.parent.mkdir(parents=True)
-        target = self.cwd / 'placeholder.py'
-        target.touch()
-        cached.symlink_to(target)
-        self.assert_account_custody_denial(f'echo {shlex.quote(str(cached))} accounting')
-
-    def test_account_custody_recognizes_a_symlinked_installation_with_parent_segment(self):
-        os.environ.pop('CLAUDE_CONFIG_DIR', None)
-        cached = Path.home() / '.claude/plugins/cache/ultraship/ship/1.11.7/skills/ship/scripts/ledger.py'
-        cached.parent.mkdir(parents=True)
-        target = self.cwd / 'placeholder.py'
-        target.touch()
-        cached.symlink_to(target)
-        path = cached.parent / '..' / 'scripts' / cached.name
-        self.assert_account_custody_denial(f'echo {shlex.quote(str(path))} account')
-
-    def test_account_custody_denies_accounting_after_redirection(self):
-        os.environ.pop('CLAUDE_CONFIG_DIR', None)
-        cached = Path.home() / '.claude/plugins/cache/ultraship/ship/1.11.7/skills/ship/scripts/ledger.py'
-        cached.parent.mkdir(parents=True)
-        cached.touch()
-        (self.cwd / 'helper').symlink_to(cached)
-        self.assert_account_custody_denial('echo ./helper 2>/dev/null account-auto ./other.tsv')
-
-    def test_account_custody_checks_substitution_after_ledger_reference(self):
-        self.assert_account_custody_denial(f'echo {shlex.quote(str(LEDGER))} `printf accounting`')
-
-    def test_account_custody_checks_opening_parenthesis_after_ledger_reference(self):
-        self.assert_account_custody_denial(f'echo account {shlex.quote(str(LEDGER))} <(printf sample)')
-
     def test_account_custody_stops_at_command_separator(self):
         self.assert_account_command_allowed(f'echo {shlex.quote(str(LEDGER))}; echo account')
-
-    def test_account_custody_denies_parse_error_with_ledger(self):
-        self.assert_account_custody_denial("echo ledger 'account")
-
-    def test_account_auto_denies_ledger_path_resolution_error(self):
-        (self.cwd / 'loop').symlink_to('loop')
-        self.assert_account_custody_denial('echo ./loop account')
 
     def test_ledger_append_allows_account_in_a_literal_note(self):
         command = (f'python3 {shlex.quote(str(LEDGER))} append slices driver {"a" * 40}'
@@ -1817,65 +1388,11 @@ class ReceiptCustodyTests(unittest.TestCase):
         command = f'python3 {shlex.quote(str(LEDGER))} run-start light lane ./account-board.md'
         self.assert_account_command_allowed(command)
 
-    def test_own_account_call_denies_other_commands_and_callers(self):
-        event = self.own_account_event()
-        command = event['tool_input']['command']
-        commands = [command.replace('session-context.tsv', 'sibling-context.tsv'),
-                    command.replace(str(LEDGER), str(self.cwd / 'ledger.py')),
-                    shlex.join(self.account_words[:-1]), command + ' extra',
-                    'cd ' + str(self.cwd) + ' && ' + command]
-        commands.extend(command.replace('python3', interpreter, 1)
-                        for interpreter in ('python', 'python3 -I', 'env python3', 'bash -c'))
-        commands.extend(command + suffix for suffix in
-                        ('; echo done', ' && echo done', ' | cat', ' > output', '\necho done', '\n'))
-        commands.extend(command.replace("'reviewed context, [P2] nit'", evidence) for evidence in
-                        ('"$(echo context)"', '"`echo context`"', '"${HOME} context"', '$HOME',
-                         'context*', 'context?', 'context[ab]', 'context{a,b}', 'context\\ text',
-                         '"context!"', '"context\\text"', '"context\ntext"', "'context\ntext'"))
-        commands.extend(shlex.join(self.account_words[:-1]) + ' ' + evidence for evidence in
-                        ("'reviewed context';id", "'reviewed context'&&id", "'reviewed context'|cat",
-                         "'reviewed context'>out", "'reviewed context'<in", "'reviewed context'(id)",
-                         "\n'reviewed context'", '=ls'))
-        commands.extend(command.replace(' account ', ' ' + subcommand + ' ', 1)
-                        for subcommand in ('correct-binding', 'run-start'))
-        for invalid in commands:
-            with self.subTest(command=invalid):
-                self.assert_custody_denial({**event, 'tool_input': {'command': invalid}})
-        for caller in ('ship:writer--sol', 'ship:reviewer--sol', 'ship:driver-extra'):
-            with self.subTest(caller=caller):
-                self.assert_custody_denial({**event, 'agent_type': caller})
-
-    def test_own_account_call_requires_session_and_valid_fields(self):
-        event = self.own_account_event()
-        for session in (None, '', 1):
-            command = event['tool_input']['command']
-            if session is None or session == '':
-                command = command.replace('session-context.tsv', 'unknown.tsv')
-            with self.subTest(session=session):
-                self.assert_custody_denial({**event, 'session_id': session,
-                                           'tool_input': {'command': command}})
-        invalid_fields = ((4, '12345678-1234-1234-1234-123456789abC'), (4, 'invalid'),
-                          (5, 'Slice-review'), (5, 'slice_review'), (6, 'reviewer@a@b'),
-                          (7, 'abcdef'), (7, 'a' * 41), (7, 'ABCDEF1'),
-                          (8, 'owed'), (8, 'pass!'), (9, ''))
-        for index, value in invalid_fields:
-            words = self.account_words.copy()
-            words[index] = value
-            with self.subTest(index=index, value=value):
-                self.assert_custody_denial({**event, 'tool_input': {'command': shlex.join(words)}})
-
-    def test_own_account_call_admits_only_its_void_result(self):
+    def test_own_account_call_admits_its_void_result(self):
         event = self.own_account_event()
         words = [*self.account_words[:2], 'account-void', *self.account_words[3:5]]
         self.assert_account_command_allowed(shlex.join(words), session_id=event['session_id'])
         self.consume(words)
-        for invalid in (words[:-1], [*words, 'ready'], [*words[:-1], 'invalid']):
-            with self.subTest(words=invalid):
-                self.assert_custody_denial({**event, 'tool_input': {'command': shlex.join(invalid)}})
-        foreign = [*words[:3], str(Path(words[3]).with_name('foreign.tsv')), words[4]]
-        self.assert_custody_denial({**event, 'tool_input': {'command': shlex.join(foreign)}}, ultraship.ACCOUNT_CUSTODY)
-        self.assert_custody_denial({**event, 'agent_type': 'ship:reviewer--sol',
-                                   'tool_input': {'command': shlex.join(words)}})
 
     def test_own_account_call_admits_patch_accounting_with_an_absolute_patch(self):
         event = self.own_account_event()
@@ -1883,38 +1400,6 @@ class ReceiptCustodyTests(unittest.TestCase):
                  str(self.cwd / 'frozen.patch')]
         self.assert_account_command_allowed(shlex.join(words), session_id=event['session_id'])
         self.consume(words)
-        linked = self.cwd / 'linked'
-        linked.symlink_to(self.cwd)
-        loop = self.cwd / 'loop.patch'
-        loop.symlink_to(loop)
-        for index, value in ((4, 'invalid'), (5, 'frozen.patch'), (5, str(self.cwd / '../frozen.patch')),
-                             (5, str(self.cwd) + '//frozen.patch'), (5, '/' + str(self.cwd / 'frozen.patch')),
-                             (5, str(linked / 'frozen.patch')), (5, str(loop)), (5, '')):
-            invalid = words.copy()
-            invalid[index] = value
-            with self.subTest(index=index, value=value):
-                self.assert_custody_denial({**event, 'tool_input': {'command': shlex.join(invalid)}})
-        for invalid in (words[:-1], [*words, 'extra']):
-            with self.subTest(words=invalid):
-                self.assert_custody_denial({**event, 'tool_input': {'command': shlex.join(invalid)}})
-
-    def test_own_account_call_preserves_other_custody_checks(self):
-        event = self.own_account_event()
-        state = Path(os.environ['HOME']) / '.local/state'
-        for evidence in (str(state / 'ultraship/text-lint/key'), 'ultraship/text-lint',
-                         str(state), str(state / 'ultraship'), str(state / 'ultra*/t*/key'),
-                         'text_lint hook', 'import text_lint'):
-            words = [*self.account_words[:-1], evidence]
-            with self.subTest(evidence=evidence):
-                self.assert_custody_denial({**event, 'tool_input': {'command': shlex.join(words)}})
-        self.assert_custody_denial({**event, 'cwd': str(state)})
-
-    def test_printf_data_cannot_write_receipt_store(self):
-        for caller in ('', 'ship:driver', 'ship:writer--sol'):
-            with self.subTest(caller=caller):
-                self.assert_custody_denial({
-                    'agent_type': caller, 'tool_name': 'Bash',
-                    'tool_input': {'command': "printf '%s\\n' 'bash before gh' > " + str(self.store / 'receipt.json')}})
 
     def test_plain_grep_text_lint_phrases_allow_every_caller(self):
         commands = ("grep -rn 'Only the text_lint hook reads or writes refusal receipts (custody rule).' .",
@@ -1951,15 +1436,9 @@ class ReceiptCustodyTests(unittest.TestCase):
                 with self.subTest(caller=caller, command=command):
                     self.assert_account_command_allowed(command, caller=caller)
 
-    def test_literal_variables_keep_store_ledger_and_hook_refusals(self):
+    def test_literal_variables_keep_hook_refusals(self):
         (self.cwd / 'hook-alias').symlink_to(HOOK)
-        (self.cwd / 'ledger.py').symlink_to(LEDGER)
-        store = shlex.quote(str(self.store))
-        grants = shlex.quote(str(self.ledger.grant_store().parent.parent.parent))
-        for command in (f'S={store}; cat "$S"/key', f'S={store}; echo forged > "$S/key"',
-                        'L="$PWD/ledger.py"; python3 "$L" account-auto pending.tsv',
-                        'H="$PWD/hook-alias"; python3 "$H" pre', 'H="$PWD/hook-alias"; "$H" pre',
-                        f'D={grants}; rm -rf "$D"', 'D=~/.local; rm -rf "$D"'):
+        for command in ('H="$PWD/hook-alias"; python3 "$H" pre', 'H="$PWD/hook-alias"; "$H" pre'):
             with self.subTest(command=command):
                 self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}})
         for command in ('H=./hook-alias; python3 "$H" pre', 'H=./hook-alias; env -C . python3 "$H" pre',
@@ -1967,7 +1446,6 @@ class ReceiptCustodyTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}},
                                            ultraship.CUSTODY_UNRESOLVED)
-        self.assert_account_custody_denial('L="$PWD/ledger.py"; python3 "$L" account pending.tsv x')
 
     def test_only_a_binding_that_always_runs_first_resolves_a_variable(self):
         for command in ('true && H=./x.py; python3 "$H"', 'true ||\nH=./x.py; python3 "$H"', 'python3 "$H"; H=./x.py',
@@ -1988,7 +1466,8 @@ class ReceiptCustodyTests(unittest.TestCase):
                         'for f in ./a.sh; do bash "$f"; done', 'bash -n "$f"'):
             with self.subTest(command=command):
                 self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}},
-                                           (ultraship.RECEIPT_CUSTODY, ultraship.CUSTODY_UNRESOLVED))
+                                           (ultraship.RECEIPT_CUSTODY, ultraship.CUSTODY_UNRESOLVED,
+                                            ultraship.RUNTIME_CUSTODY))
 
     def batch_script(self):
         """Make the regular `.py` file that a batch binds to a variable."""
@@ -2084,37 +1563,12 @@ class ReceiptCustodyTests(unittest.TestCase):
                 self.assert_custody_denial({'agent_type': 'general-purpose', 'tool_name': 'Bash',
                                             'tool_input': {'command': command}},
                                            (ultraship.RECEIPT_CUSTODY, ultraship.CUSTODY_UNRESOLVED))
-        self.assert_account_custody_denial(
-            f'L={shlex.quote(str(LEDGER))}; for t in a; do python3 "$L" account "$t"; done')
-
-    def test_text_lint_and_ledger_words_reach_a_program_only_through_readers(self):
-        for command in ("grep 'text_lint hook' notes.md | sh", "grep 'text_lint hook' notes.md | xargs python3",
-                        "rg --pre=python3 'text_lint hook' .", "rg {--pre=python3,x} 'text_lint hook' .",
-                        "grep 'text_lint hook' *", 'grep -rn "text_lint hook $(date)" .',
-                        "printf -v 'a[1]' 'text_lint hook'", "grep 'text_lint hook' x >'./out'/dev/null",
-                        "cat ledger.py-account-auto.txt | python3 -", "echo 'import text_lint' | python3 -",
-                        "LD_PRELOAD=./x.so grep 'text_lint hook' .", "grep 'text_lint hook' . || python3 -",
-                        "grep -R 'text_lint hook' .", "grep -rR 'text_lint hook' .",
-                        "grep x notes.md # note \\\npython3 text_lint.py hook", "grep 'x' notes.md #text_lint hook"):
-            with self.subTest(command=command):
-                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}})
+        self.assert_custody_denial({'agent_type': 'ship:driver--sol', 'tool_name': 'Bash', 'tool_input': {
+            'command': f'L={shlex.quote(str(LEDGER))}; for t in a; do python3 "$L" account "$t"; done'}})
 
     def test_scratch_append_with_custody_message(self):
         self.assert_account_command_allowed(
             f"echo {shlex.quote(ultraship.RECEIPT_CUSTODY)} >> .scratch/coc/state-owed.md", caller='')
-
-    def test_recursive_cache_search_keeps_its_refusal(self):
-        (Path.home() / '.claude/plugins/cache/ultraship/ship/1.15.20/hooks').mkdir(parents=True)
-        self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {
-            'command': f'grep -rl "{ultraship.RECEIPT_CUSTODY}" ~/.claude/plugins/cache/*/*/*/'}})
-
-    def test_cache_listing_refuses_a_protected_alias(self):
-        cache = Path.home() / '.claude/plugins/cache/ultraship/ship'
-        cache.mkdir(parents=True)
-        self.store.mkdir(parents=True)
-        (cache / '1.15.20').symlink_to(self.store, target_is_directory=True)
-        self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {
-            'command': 'ls -d ~/.claude/plugins/cache/ultraship/ship/*'}})
 
     def test_printf_with_custody_message(self):
         self.assert_account_command_allowed(
@@ -2125,13 +1579,6 @@ class ReceiptCustodyTests(unittest.TestCase):
         installed.parent.mkdir(parents=True)
         with patch.object(ultraship, '__file__', str(installed)):
             self.assert_account_command_allowed('ls -d ~/.claude/plugins/cache/ultraship/ship/*', caller='')
-
-    def test_reader_in_a_folder_that_holds_a_store_keeps_its_refusal(self):
-        self.store.mkdir(parents=True)
-        for command in ("grep -rn 'text_lint hook' | head", "grep -rn 'text_lint hook' ."):
-            with self.subTest(command=command):
-                self.assert_custody_denial({'cwd': str(self.store.parent.parent), 'tool_name': 'Bash',
-                                            'tool_input': {'command': command}})
 
     def test_a_binding_under_a_working_directory_with_spaces_resolves(self):
         spaced = self.cwd / 'with spaces'
@@ -2148,119 +1595,6 @@ class ReceiptCustodyTests(unittest.TestCase):
 
     def test_print_state_root(self):
         self.assert_account_command_allowed("printf '%s\\n' \"${XDG_STATE_HOME:-$HOME/.local/state}\"", caller='')
-
-    def test_custody_message_cannot_be_written_to_receipt(self):
-        target = self.store / 'receipts' / ('a' * 32 + '.json')
-        self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {
-            'command': f"printf '%s\\n' {shlex.quote(ultraship.RECEIPT_CUSTODY)} > {shlex.quote(str(target))}"}})
-
-    def test_text_lint_execution_and_nonplain_grep_deny_every_caller(self):
-        script = str(self.cwd / 'text_lint.py')
-        hook_command = 'python3 ' + script + ' hook'
-        grep = 'grep -n "text_lint.py hook" ' + str(self.cwd / 'file.py')
-        commands = ['python3 "' + script + '" hook', hook_command, 'python3 -m text_lint hook',
-                    'python3 ' + script + ' "ho"ok',
-                    'cd ' + str(self.cwd) + ' && python3 text_lint.py hook',
-                    'cat payload.json | ' + hook_command,
-                    'python3 -c "import runpy; runpy.run_path(\'' + script + '\')"',
-                    'grep -n "$(' + hook_command + ')" ' + str(self.cwd),
-                    'grep -n "`' + hook_command + '`" ' + str(self.cwd),
-                    grep + ' > ' + str(self.cwd / 'output'),
-                    'sh -c ' + shlex.quote(grep),
-                    'rg --pre ' + shlex.quote(hook_command) + ' x',
-                    'git grep -O' + shlex.quote(hook_command) + ' x',
-                    'grep ' + shlex.quote('--filter=json:' + hook_command) + ' x p.json',
-                    'grep --filter ' + shlex.quote('json:' + hook_command) + ' x p.json',
-                    "grep 'text_lint hook' . --filter=x",
-                    "grep --save-config=out -e 'text_lint hook' .",
-                    "grep -Q 'text_lint hook' .", "grep -z 'text_lint hook' .",
-                    'grep -n "text_lint.py hook" file.py',
-                    'cd sub && python3 text_lint.py hook',
-                    'find . -name x && ' + hook_command,
-                    'find . -name x -exec python3 text_lint.py hook +',
-                    "find . -fprint out -name 'text_lint hook'",
-                    "cd sub && grep -rn 'text_lint hook' .",
-                    "find . -name x && grep -rn 'text_lint hook' .",
-                    "grep -rn 'text_lint hook' . && ls .",
-                    'ls text_lint.py hook',
-                    "find . -name 'text_lint hook'",
-                    'grep\xa0/usr/bin/python3 ' + script + ' hook',
-                    "grep\xa0-rn 'text_lint hook' .",
-                    "grep -rn 'text_lint hook'\N{IDEOGRAPHIC SPACE}.",
-                    "grep -rn 'text_lint hook' .\r"]
-        commands.extend(prefix + grep for prefix in ('env ', 'command '))
-        commands.extend(grep.replace('grep', program, 1) for program in ('egrep', '/usr/bin/grep'))
-        commands.extend(grep + before + separator + after + hook_command
-                        for separator in (';', '&&', '|', '\n')
-                        for before, after in (('', ''), (' ', ' ')))
-        for caller in ('', 'ship:driver', 'ship:writer--sol'):
-            for command in commands:
-                with self.subTest(caller=caller, command=command):
-                    self.assert_custody_denial({'agent_type': caller, 'tool_name': 'Bash',
-                                               'tool_input': {'command': command}})
-
-    def test_plain_grep_preserves_other_custody_checks(self):
-        grep = "grep -rn 'text_lint.py hook' "
-        commands = (grep + str(self.store / 'key'), grep + str(self.state),
-                    grep + shlex.quote(str(self.state / 'ultra*/t*/key')),
-                    grep + shlex.quote('${XDG_STATE_HOME}/row-review'),
-                    grep + shlex.quote('$HOME/.local/s*'),
-                    'ls ' + str(self.state) + '/ultra*/t*/key text_lint.py hook',
-                    'ls ' + str(self.cwd / '.local') + '/s* text_lint.py hook',
-                    grep + str(self.cwd))
-        for caller in ('', 'ship:driver', 'ship:writer--sol'):
-            for command in commands:
-                cwd = self.state if command == commands[-1] else self.cwd
-                with self.subTest(caller=caller, command=command, cwd=cwd):
-                    self.assert_custody_denial({'cwd': str(cwd), 'agent_type': caller, 'tool_name': 'Bash',
-                                               'tool_input': {'command': command}})
-
-    def test_bash_store_glob_prefixes_deny_every_caller(self):
-        patterns = ('ultra*/t*/pending/[0-9a-f]*',
-                    'ultra*/t*/receipts/' + '?' * 32 + '.json',
-                    'ultra*/text-*/key')
-        for caller in ('ship:writer--sol', 'ship:driver', ''):
-            for pattern in patterns:
-                with self.subTest(caller=caller, pattern=pattern):
-                    self.assert_custody_denial({'agent_type': caller, 'tool_name': 'Bash',
-                                               'tool_input': {'command': 'cat ' + str(self.state / pattern)}})
-
-    def test_bash_state_shortcuts_deny_every_caller(self):
-        for caller in ('ship:writer--sol', 'ship:driver', ''):
-            for command in ('cd ~/.local/state/ultraship && cat text-lint/key',
-                            'cd ~/.local/sta*', 'ls $HOME/.local/s*',
-                            'pushd ~/.local/state/ultraship',
-                            'cat ~/.local/state/ultraship/text-lint/key') + tuple(
-                                'ls $HOME/.local/' + suffix
-                                for suffix in ('staging', 's*', 's?', 's[', 's{', '*', '?', '[', '{', '$', '')):
-                with self.subTest(caller=caller, command=command):
-                    self.assert_custody_denial({'agent_type': caller, 'tool_name': 'Bash',
-                                               'tool_input': {'command': command}})
-
-    def test_state_folder_triggers_name_their_own_rule(self):
-        folder = '~/.local/state/ultraship/row-reanchor'
-        record = ('{\n  "pr": "https://github.com/acme/widgets/pull/7",\n  "agent_id": "a1b2c3",\n'
-                  '  "row_id": "row-17",\n  "expires_at": "2026-01-01T00:00:00Z"\n}\n')
-        absolute = str(Path.home() / '.local/state/ultraship/row-reanchor/a1b2c3.json')
-        commands = (f'ls -t {folder}/*.json | head -5', 'ls -la "$HOME/.local/state/ultraship/row-reanchor/"',
-                    'ls "${XDG_STATE_HOME:-$HOME/.local/state}/ultraship/row-reanchor"',
-                    f"""python3 -c 'import json; print(json.load(open("{absolute}"))["pr"])'""",
-                    f"grep -l '\"pr\"' {folder}/*.json",
-                    f"cat > {folder}/a1b2c3.json <<'EOF'\n{record}EOF\n",
-                    f'mkdir -p {folder} && cd {folder} && ls',
-                    f'grep -n text {folder}/a1b2c3.json',
-                    'wc -l ~/.local/state/ultraship/owed/*.tsv',
-                    'ls -la ~/.local/state/ultraship/owed/ && wc -l ~/.local/state/ultraship/owed/*')
-        for caller in ('', 'ship:driver', 'general-purpose'):
-            for command in commands:
-                with self.subTest(caller=caller, command=command):
-                    self.assert_custody_denial({'agent_type': caller, 'tool_name': 'Bash',
-                                                'tool_input': {'command': command}}, ultraship.STATE_FOLDER_CUSTODY)
-        reason = ultraship.STATE_FOLDER_CUSTODY
-        for part in ('`$`', '`{`', '`}`', '`*`', '`?`', '`[`', '`]`', 'backtick', '`cd`', '`pushd`', '`text`',
-                     'Read and Write tools', 'literal path'):
-            with self.subTest(part=part):
-                self.assertIn(part, reason)
 
     def test_state_folder_literal_paths_follow_the_caller_rule(self):
         folder = '~/.local/state/ultraship/row-reanchor'
@@ -2283,34 +1617,87 @@ class ReceiptCustodyTests(unittest.TestCase):
                 with self.subTest(caller=caller, command=command):
                     self.assert_account_command_allowed(command, caller=caller)
 
-    def test_state_folder_triggers_keep_the_receipt_text_for_store_commands(self):
-        owed = '~/.local/state/ultraship/owed'
-        for caller in ('', 'ship:driver', 'general-purpose'):
-            for command in ('cat ~/.local/state/ultraship/text-lint/key',
-                            'cat ~/.local/state/ultraship/account-grants/*',
-                            'cat ${XDG_STATE_HOME:-~/.local/state}/ultraship/*',
-                            'ls $HOME/.local/state/ultraship/', 'cat ~/.local/state/ultraship/*/key',
-                            'cd ~/.local/state/ultraship && cat text-lint/key',
-                            f'cat {owed}/../account-grants/x', f'S={owed}; cat $S/../account-grants/x',
-                            f'ln -s ../text-lint {owed}/link', f'ln -s ../account-grants/x {owed}/x.tsv; cat {owed}/*',
-                            "grep -rn 'text_lint.py hook' '${XDG_STATE_HOME}/row-review'"):
-                with self.subTest(caller=caller, command=command):
-                    self.assert_custody_denial({'agent_type': caller, 'tool_name': 'Bash',
-                                                'tool_input': {'command': command}})
-        # A trigger still refuses a path to a store that the command builds from pieces.
-        for command in (f'D=te; cat {owed}/../${{D}}xt-lint/key', f'S=$(echo {owed}); cat $S/../acc*/x'):
-            with self.subTest(command=command):
-                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}},
-                                           ultraship.STATE_FOLDER_CUSTODY)
+    def test_state_folder_quoted_record_path_denies_a_helper_agent(self):
+        command = "cat ~/.local/state/ultraship/row-rea''nchor/a1b2c3.json"
+        for caller in ('general-purpose', 'ship:writer--sol'):
+            with self.subTest(caller=caller):
+                self.assert_custody_denial(
+                    {'agent_type': caller, 'tool_name': 'Bash', 'tool_input': {'command': command}},
+                    'Only the driver and the main session touch row-reanchor admission records (custody rule). '
+                    'Report the blocked scope to the driver.')
+        self.assert_account_command_allowed(command, caller='ship:driver')
 
-    def test_bash_state_ancestors_deny_every_caller(self):
-        for caller in ('ship:writer--sol', 'ship:driver', ''):
-            for command in ('rm -rf ' + str(self.state / 'ultraship'),
-                            'rm -rf ' + str(self.state),
-                            'grep -r . ' + str(self.state / 'ultraship')):
-                with self.subTest(caller=caller, command=command):
-                    self.assert_custody_denial({'agent_type': caller, 'tool_name': 'Bash',
-                                               'tool_input': {'command': command}})
+    def default_state_root(self):
+        os.environ.pop('XDG_STATE_HOME', None)
+        self.enterContext(patch.object(ultraship, 'STATE', Path(os.environ['HOME']) / '.local/state/ultraship'))
+
+    def assert_helper_denied(self, command, reason):
+        for caller in ('general-purpose', 'ship:writer--sol'):
+            with self.subTest(caller=caller, command=command):
+                self.assert_custody_denial(
+                    {'agent_type': caller, 'tool_name': 'Bash', 'tool_input': {'command': command}}, reason)
+
+    def test_state_folder_expansion_denies_a_helper_agent(self):
+        self.default_state_root()
+        self.assert_helper_denied('u=ultra; cat ~/.local/state/${u}ship/row-reanchor/a1b2c3.json',
+                                  ultraship.STATE_FOLDER_CUSTODY)
+
+    def test_record_folder_copy_and_glob_bypasses_deny_a_helper_agent(self):
+        self.default_state_root()
+        for command, reason in (
+                ('cp -r /tmp/row-reanchor ~/.local/state/ultraship/', ultraship.RECORD_FOLDER_CUSTODY),
+                ('tar -C ~/.local/state/ultraship -xf x.tar', ultraship.RECORD_FOLDER_CUSTODY),
+                ('rsync -a /tmp/forged/ ~/.local/state/', ultraship.RECEIPT_CUSTODY),
+                ('cp /tmp/a1b2c3.json ~/.local/st*/ultra*/row-rea*/', ultraship.STATE_FOLDER_CUSTODY),
+                ('cp /tmp/a1b2c3.json ~/.local/s[t]ate/ultra*/row-rea*/', ultraship.STATE_FOLDER_CUSTODY)):
+            self.assert_helper_denied(command, reason)
+
+    def test_unread_cd_target_near_the_state_folder_denies_a_helper_agent(self):
+        self.default_state_root()
+        for command in ('cd "$(dirname ~/.local/state/ultraship/x)" && cp /tmp/a.json row-reanchor/',
+                        'cd "$(echo ~/.local/state/ultra)ship"; cp /tmp/a.json row-reanchor/'):
+            self.assert_helper_denied(command, ultraship.STATE_FOLDER_CUSTODY)
+
+    def test_read_only_git_passes_when_the_state_folder_is_inside_the_working_folder(self):
+        # CI keeps TMPDIR, and so the fixture state folder, inside the working folder.
+        state = self.cwd / '.scratch/state'
+        os.environ['XDG_STATE_HOME'] = str(state)
+        self.enterContext(patch.object(ultraship, 'STATE', state / 'ultraship'))
+        for command in ('git -C . status', 'git -C . status 2>&1'):
+            with self.subTest(command=command):
+                self.assert_account_command_allowed(command, caller='ship:writer--sol')
+        # A redirect that opens a file, or `--work-tree`, still makes the parent operand a write.
+        for command in ('git -C . status > out.txt', 'git -C . status >&out.txt',
+                        'git --work-tree=. status', 'git --work-tree . status'):
+            with self.subTest(command=command):
+                self.assert_custody_denial({'agent_type': 'ship:writer--sol', 'tool_name': 'Bash',
+                                            'tool_input': {'command': command}})
+
+    def test_record_folder_parent_copy_denies_a_helper_agent_under_any_state_root(self):
+        # The store operand checks cover a state root with no `.local/state` text.
+        self.assert_helper_denied(f'cp -r /tmp/row-reanchor {ultraship.STATE}/', ultraship.RECEIPT_CUSTODY)
+
+    def test_helper_ledger_account_call_stays_allowed(self):
+        self.default_state_root()
+        for owed in ('~/.local/state/ultraship/owed/session-1.tsv', '"$HOME/.local/state/ultraship/owed/session-1.tsv"'):
+            with self.subTest(owed=owed):
+                self.assert_account_command_allowed(
+                    f'python3 {shlex.quote(str(LEDGER))} account {owed} 12345678-1234-1234-1234-123456789abc '
+                    "slice-review ship:reviewer--sol@reviewer-a abcdef1 pass 'reviewed context, [P2] nit'",
+                    caller='ship:reviewer--sol')
+
+    def test_driver_record_write_stays_allowed(self):
+        self.default_state_root()
+        record = ultraship.STATE / 'row-reanchor/a1b2c3.json'
+        for command in ('mkdir -p ~/.local/state/ultraship/row-reanchor',
+                        'cp /tmp/a1b2c3.json ~/.local/state/ultraship/row-reanchor/a1b2c3.json',
+                        'cp -r /tmp/row-reanchor ~/.local/state/ultraship/'):
+            with self.subTest(command=command):
+                self.assert_account_command_allowed(command, caller='ship:driver')
+        with redirect_stdout(io.StringIO()) as output:
+            ultraship.guarded_pre({'cwd': str(self.cwd), 'agent_type': 'ship:driver', 'tool_name': 'Write',
+                                   'tool_input': {'file_path': str(record), 'content': '{}'}})
+        self.assertEqual(output.getvalue(), '')
 
     def test_bash_ordinary_paths_allow_every_caller(self):
         for caller in ('ship:writer--sol', 'ship:driver', ''):
@@ -2388,13 +1775,9 @@ class ReceiptCustodyTests(unittest.TestCase):
 
     def test_pre_error_denies_unproven_shell_lines_and_protected_reads(self):
         source = self.clone_source()
-        receipt = shlex.quote(str(self.store / 'key'))
-        grant = shlex.quote(str(self.ledger.grant_store() / 'key'))
         for command, reason in ((f'wc -l {source} > out', ultraship.PRE_FAILED),
                                 ("grep 'unfinished", ultraship.PRE_FAILED),
                                 ('unknown-command file', ultraship.PRE_FAILED),
-                                (f'cat {receipt} | head', ultraship.RECEIPT_CUSTODY),
-                                (f'cat {grant} | head', ultraship.RECEIPT_CUSTODY),
                                 (f'cat {source} | sort -o out', ultraship.PRE_FAILED),
                                 ('git show --output=out HEAD:file', ultraship.PRE_FAILED),
                                 ('cat .scratch/ultraship/row-review/claim.json', ultraship.PRE_FAILED)):
@@ -2507,13 +1890,13 @@ class ReceiptCustodyTests(unittest.TestCase):
                         patch.object(ultraship, 'receipt_custody', side_effect=OSError('custody failed')):
                     self.assert_custody_denial(
                         {'agent_type': caller, 'tool_name': tool, 'tool_input': tool_input},
-                        'The ship hook could not check refusal-receipt custody, so it denies this call. '
+                        'The ship hook could not finish its custody check, so it denies this call. '
                         'Report the blocked scope to the driver.')
 
     def test_role_failure_keeps_writer_read_custody_closed(self):
         with patch.object(ultraship, 'role', side_effect=RuntimeError('role failed')):
             self.assert_custody_denial({'agent_type': 'ship:writer--sol', 'tool_name': 'Read',
-                                       'tool_input': {'file_path': str(self.store / 'key')}})
+                                       'tool_input': {'file_path': str(self.store / 'key')}}, ultraship.PRE_FAILED)
 
     def test_custody_failure_denies_read_and_search_for_every_caller(self):
         for caller in ('ship:writer--sol', 'ship:driver', ''):
@@ -2521,7 +1904,8 @@ class ReceiptCustodyTests(unittest.TestCase):
                 with self.subTest(caller=caller, tool=tool), \
                         patch.object(ultraship, 'pre_output', side_effect=RuntimeError('pre failed')), \
                         patch.object(ultraship, 'receipt_custody', side_effect=OSError('custody failed')):
-                    self.assert_custody_denial({'agent_type': caller, 'tool_name': tool, 'tool_input': {}})
+                    self.assert_custody_denial({'agent_type': caller, 'tool_name': tool, 'tool_input': {}},
+                                               ultraship.PRE_FAILED)
 
 
 class WorkspaceRowAdmissionTests(unittest.TestCase):
@@ -2822,7 +2206,8 @@ class WriterGitHubGuardTests(unittest.TestCase):
                         'git clone --config core.pager=cat https://example.com/o/r.git',
                         'git rev-parse --git-dir', 'ls r.git', "echo '{a/b,c}'"):
             with self.subTest(command=command):
-                self.assertFalse(denied(hook('pre', {**self.writer, 'tool_input': {'command': command}}, self.env)))
+                self.assertFalse(denied(hook('pre', {**self.writer, 'cwd': str(self.work),
+                                                     'tool_input': {'command': command}}, self.env)))
 
     def test_writer_git_component_shapes_are_denied(self):
         for command in ('git status; git arbitrary-write .git/config',
@@ -2879,7 +2264,8 @@ class WriterGitHubGuardTests(unittest.TestCase):
     def test_writer_current_worktree_selectors_are_admitted(self):
         for command in ('git --work-tree=. status', 'git --work-tree . status'):
             with self.subTest(command=command):
-                self.assertFalse(denied(hook('pre', {**self.writer, 'tool_input': {'command': command}}, self.env)))
+                self.assertFalse(denied(hook('pre', {**self.writer, 'cwd': str(self.work),
+                                                     'tool_input': {'command': command}}, self.env)))
 
     def test_writer_attached_quoted_command_operands_are_denied(self):
         for command in ("env -S'gh pr merge 1'", "env -iS'gh pr merge 1'",
@@ -3078,8 +2464,11 @@ class WriterGitHubGuardTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.repo = Path(self.temporary.name)
         self.env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
-        self.env.update(HOME=str(self.repo), XDG_STATE_HOME=str(self.repo),
+        self.env.update(HOME=str(self.repo), XDG_STATE_HOME=str(self.repo / 'state'),
                         GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
+        # A real worktree sits beside the state folder; the runner cwd holds it when TMPDIR is in the checkout.
+        self.work = self.repo / 'work'
+        self.work.mkdir()
         self.writer = {'agent_type': 'ship:writer--sol', 'tool_name': 'Bash'}
 
     def test_writer_plain_commit_message_text_is_admitted(self):

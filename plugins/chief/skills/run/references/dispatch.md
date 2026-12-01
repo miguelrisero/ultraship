@@ -44,9 +44,6 @@ Preserve informational result Inputs without artificial choices. Preserve existi
 Classify every prepared Input HTML explicitly with `<meta name="output-kind" content="decision">` or `<meta name="output-kind" content="result">`.
 Use `decision` for owner choices and free-text decisions. Use `result` for informational deliverables, including feedback-bearing results.
 Carry the marker in both create and update HTML; preserve the server payload schema. Missing or conflicting classification blocks publication.
-Run the installed ship plugin's `hooks/text_lint.py peer`, `decision`, or `result` on prepared text before sending where supported.
-The ship plugin's PreToolUse source hook checks outgoing `SendMessage`, `create_input`, and `update_input` prose.
-Native completion channels and sends outside loaded plugin hooks retain an instruction-only enforcement gap.
 Full-sentence meaning, option effects, accountable ownership, and UTC accuracy still require the sending driver's review.
 Future targets over 48 Sol hours are compressed peer text at 5% or less and decision Inputs with options plus recommendation at 85% or more.
 Copy this output contract with the native peer routing contract into every child, timer, and recovery brief.

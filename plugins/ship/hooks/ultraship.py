@@ -11,7 +11,6 @@ import io
 import json
 import os
 import posixpath
-import pwd
 import re
 import shlex
 import stat
@@ -5068,35 +5067,6 @@ def thread_command_config(command):
     return False
 
 
-# Readers that start no program, named exactly, so every word they receive is data.
-# `rg` stays out: its configuration file can add `--pre` outside the command text.
-DATA_READERS = {'grep', 'cat', 'head', 'tail', 'wc', 'cut', 'tr', 'uniq', 'echo'}
-# Short option clusters and file filters; this leaves out a grep that runs filters, decompressors or a pager,
-# and `-R`, which follows links below a folder.
-DATA_READER_OPTION = re.compile(r'-[A-PS-Za-y0-9]+|--|--(?:include|exclude|exclude-dir)=[^\s=]*', re.ASCII)
-
-
-def reads_data_only(command):
-    """Whether one pipeline of plain readers takes only literal words, with no file redirect or program option."""
-    text = command.removesuffix('\n')
-    # Only a whole `/dev/null` or descriptor redirect stays; quotes or expansions in any other one keep the refusal.
-    unredirected = re.sub(r'[ \t]\d?>>?/dev/null(?=[ \t|]|$)|[ \t]\d?>&\d(?=[ \t|]|$)', ' ', text)
-    if ('\n' in text or any(char.isspace() and char not in ' \t' for char in text)
-            or re.search(r'[$`"\\{}*?\[\]<>#]', outside_single_quotes(unredirected))):
-        return False
-    try:
-        tokens = list(shell_without_redirections(shell_raw_words(text, require_complete=True)))
-    except ValueError:
-        return False
-    positions = shell_command_positions(tokens)
-    return bool(positions) and all(
-        word in DATA_READERS if start in positions
-        else raw == '|' and (index + 1 == len(tokens) or tokens[index + 1][0] != '|') if raw in {';', '&', '|', '(', ')'}
-        # An assignment such as `LD_PRELOAD=` can load code into a reader.
-        else not SHELL_ASSIGNMENT.match(raw) and (not word.startswith('-') or DATA_READER_OPTION.fullmatch(word))
-        for index, (raw, word, start, _) in enumerate(tokens))
-
-
 # Names the shell reads or ties to other state, so a literal value does not describe their effect.
 SHELL_SPECIAL_NAMES = {'PATH', 'path', 'IFS', 'HOME', 'PWD', 'OLDPWD', 'CDPATH', 'cdpath', 'ENV', 'BASH_ENV',
                        'ZDOTDIR', 'FPATH', 'fpath', 'PS4', 'PROMPT_COMMAND', 'SHELLOPTS', 'BASHOPTS', '_', 'REPLY',
@@ -5241,33 +5211,32 @@ def literal_bindings_resolved(command, cwd, batch=False):
     return ''.join(kept) + command[cursor:]
 
 
-RECEIPT_FOLDERS = ('text-lint', 'account-grants')
-
-
 def custody_normalized(value):
     value = value.casefold().translate(str.maketrans('', '', "\"'\\"))
     return re.sub(r'/\.(?=/|$)', '', re.sub(r'/+', '/', value))
 
 
-def names_receipt_folder(value):
-    value = custody_normalized(value)
-    return any('ultraship/' + folder in value for folder in RECEIPT_FOLDERS)
-
-
-RECEIPT_CUSTODY = ('Only the text_lint hook reads or writes refusal receipts (custody rule). '
+RECEIPT_CUSTODY = ('This command could run, copy or change a ship hook file or a row admission record (custody rule). '
                    'Report the blocked scope to the driver.')
-STATE_FOLDER_CUSTODY = ('This Bash command names the hook state folder (`.local/state` or `XDG_STATE_HOME`) together with '
-                        '`$`, `{`, `}`, `*`, `?`, `[`, `]`, a backtick, `cd`, `pushd` or a `text` substring outside '
-                        'a longer literal grep pattern (state folder custody rule). Use the native Read and Write tools with a literal '
-                        'path, or a Bash command that names the literal path with none of these triggers.')
-ACCOUNT_CUSTODY = ('Use the exact Stop command for your session (account custody rule). '
-                   'Report the blocked scope to the driver.')
+RUNTIME_CUSTODY = ('This command holds a word whose value the hook cannot prove before the command runs, such as '
+                   '`$_`, `~+`, a changed `HOME` or a variable bound in a form the hook cannot read (custody rule). '
+                   'Write the word as a literal path. Report the blocked scope to the driver.')
+STATE_FOLDER_CUSTODY = ('This Bash command puts `$`, `{`, `*`, `?`, `[` or a backtick in a word near the hook state '
+                        'folder (`.local/state` or `XDG_STATE_HOME`), names that folder together with `cd` or `pushd`, '
+                        'or runs in a folder at or above an admission '
+                        'record folder, so it could reach the row-review or row-reanchor admission records, which only '
+                        'the driver and the main session touch (state folder custody rule). Name the literal path '
+                        'with none of these characters, or report the blocked scope to the driver.')
+RECORD_FOLDER_CUSTODY = ('This Bash command names the ship state folder that holds the row-review and row-reanchor '
+                         'admission records with no literal child folder, or changes directory to the state root. '
+                         'Only the driver and the main session do that (state folder custody rule). '
+                         'Name the literal child folder, or report the blocked scope to the driver.')
 CUSTODY_UNRESOLVED = ('The custody check could not resolve every word of this command. '
                       'Rewrite the command in literal form: absolute paths, no variables, functions or redirects. '
                       'Keep protected stores out of the command. Report the blocked scope to the driver.')
-CUSTODY_ADVISORY = ('the custody check could not resolve every word of this command, and no word names the '
-                    'text-lint or account-grants store or runs the ship hook. Keep the command away from those stores.')
-RECEIPT_CUSTODY_FAILED = ('The ship hook could not check refusal-receipt custody, so it denies this call. '
+CUSTODY_ADVISORY = ('the custody check could not resolve every word of this command, and no word names or runs '
+                    'a ship hook file. Keep the command away from the ship hook files.')
+RECEIPT_CUSTODY_FAILED = ('The ship hook could not finish its custody check, so it denies this call. '
                           'Report the blocked scope to the driver.')
 PRE_FAILED = ('The ship hook failed, so it denies every tool call. Its traceback is on stderr. '
               'Report the blocked scope to the driver.')
@@ -5323,28 +5292,6 @@ def own_account_call(data, raw):
     return False
 
 
-def account_auto_difference(data):
-    """Say what makes an `account-auto` call differ from the Stop command that `own_account_call` admits."""
-    agent_type = data.get('agent_type') or ''
-    if agent_type and not re.match(r'^(ship:)?driver(--|$)', agent_type):
-        return ('The hook admits `account-auto` from the main session or a driver. '
-                f'This caller has agent type {agent_type[:80]!r}.')
-    if not isinstance(data.get('session_id'), str) or not data.get('session_id'):
-        return 'The hook admits `account-auto` only when its input carries a session ID. This call has none.'
-    try:
-        ledger = load_ledger()
-        check = ledger.account_evidence
-        refusal = ledger.GrantIssueError
-    except Exception:
-        return 'The ship hook could not load its ledger. Check the loaded Ship installation.'
-    words = ['python3', str(ledger_script()), 'account-auto', str(owed_file(data))]
-    try:
-        check(words[1], words[2:], STATE, data['session_id'])
-    except refusal as exc:
-        return str(exc)
-    return f'The hook admits only this line for this session, alone and with no other character: `{shlex.join(words)}`.'
-
-
 def issue_account_grant(data):
     if data.get('tool_name') != 'Bash':
         return
@@ -5366,8 +5313,6 @@ CUSTODY_LITERAL_PATH = r'(?!-)[A-Za-z0-9_./-]+'
 CUSTODY_GIT_GREP = (r"git[ \t]+grep(?:[ \t]+-(?!e)[A-Za-z])*[ \t]+(?:-e[ \t]+)?"
                     r"'(?!-)[^'\x00-\x1f\x7f$`;|<>&]+'(?:[ \t]+origin/main)?[ \t]+--"
                     rf"(?:[ \t]+{CUSTODY_LITERAL_PATH})+")
-CUSTODY_LINT = re.compile(rf'[ \t]*python3[ \t]+({CUSTODY_LITERAL_PATH}/text_lint\.py)'
-                          rf'[ \t]+(?:peer|decision|result)[ \t]+<[ \t]+({CUSTODY_LITERAL_PATH})[ \t]*')
 
 
 def custody_grep_paths(command):
@@ -5432,32 +5377,12 @@ def custody_rescan(data, directory):
     except SystemExit as error:
         if error.code != 0:
             raise
-        try:
-            decision = json.loads(output.getvalue())['hookSpecificOutput']
-            reason = decision['permissionDecisionReason'].splitlines()
-        except (AttributeError, KeyError, TypeError, ValueError):
-            return None
-        if (decision.get('permissionDecision') == 'deny' and reason[:1] == [RECEIPT_CUSTODY]
-                and any(line in {'Rule: store-text.', 'Rule: store-operand.'} for line in reason[1:])):
-            return 'store'
     finally:
         WARNINGS[:] = warnings
 
 
-def account_state_root():
-    try:
-        return Path(pwd.getpwuid(os.geteuid()).pw_dir) / '.local/state'
-    except KeyError:
-        # Without a passwd entry the ledger cannot open a grant store.
-        return None
-
-
-def receipt_custody(data, read_search=False, *, exact_forms=True, verified_cd=None):
+def receipt_custody(data, *, exact_forms=True, verified_cd=None):
     tool, tin = data.get('tool_name', ''), data.get('tool_input') or {}
-    if read_search and tool not in ('Read', 'Grep', 'Glob', 'LSP') and not tool.startswith('mcp__fff__'):
-        return
-    state_root = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state')
-    receipt_store = state_root / 'ultraship' / 'text-lint'
 
     normalized = custody_normalized
 
@@ -5472,15 +5397,12 @@ def receipt_custody(data, read_search=False, *, exact_forms=True, verified_cd=No
             found |= {normalized(os.path.abspath(path)), normalized(os.path.realpath(path))}
         return found
 
-    account_state = account_state_root()
-    grant_paths = {normalized(str(account_state / 'ultraship/account-grants'))} if account_state else set()
-    receipt_paths = resolved(str(receipt_store)) | grant_paths
-    state_paths = resolved(str(state_root)) | ({normalized(str(account_state))} if account_state else set())
-
-    def receipt_text(value):
-        value = normalized(value)
-        return (any(path in value for path in receipt_paths)
-                or any('ultraship/' + folder in value for folder in RECEIPT_FOLDERS))
+    # Only the driver and the main session reach the row admission records, so the store checks guard them for helpers.
+    agent_type = data.get('agent_type') or ''
+    helper = bool(agent_type) and not re.match(r'^(ship:)?driver(--|$)', agent_type)
+    receipt_paths = grant_paths = (set().union(*(resolved(str(STATE / folder)) for folder in ROW_RECORD_FOLDERS))
+                                   if helper else set())
+    state_paths = resolved(os.environ.get('XDG_STATE_HOME') or str(Path.home() / '.local/state'))
 
     def receipt_path(value, ancestors=False, state_only=False, stores=receipt_paths):
         if not isinstance(value, str) or not value:
@@ -5491,74 +5413,21 @@ def receipt_custody(data, read_search=False, *, exact_forms=True, verified_cd=No
                                                   for root in state_paths)))
                    for candidate in resolved(value) for store in stores)
 
-    def plain_reader(command):
-        """Plain readers whose operands, read recursively or not, stay outside the stores and their ancestors."""
-        if not reads_data_only(command):
-            return False
-        # `grep -r` with no file operand searches the working directory.
-        return not receipt_path(cwd_path, ancestors=True) and not any(
-            receipt_path(word, ancestors=True) for _, word, _, _ in shell_raw_words(command) if word and not word.startswith('-'))
-
-    def strings(value):
-        if isinstance(value, str):
-            yield value
-        elif isinstance(value, dict):
-            for item in value.values():
-                yield from strings(item)
-        elif isinstance(value, list):
-            for item in value:
-                yield from strings(item)
-
-    if read_search:
-        try:
-            paths = [tin.get(field) for field in ('file_path', 'filePath', 'path', 'notebook_path')]
-            if tool == 'Glob' and isinstance(tin.get('pattern'), str):
-                paths.append(re.split(r'[*?\[{]', tin['pattern'], maxsplit=1)[0] or '.')
-            if tool in ('Grep', 'Glob') and not tin.get('path'):
-                paths.append(data.get('cwd') or os.getcwd())
-            if any(receipt_text(value) for value in strings(tin)) or any(receipt_path(path, ancestors=True) for path in paths):
-                deny(RECEIPT_CUSTODY)
-        except Exception:
-            deny(RECEIPT_CUSTODY)
-        return
-    if tool in ('Edit', 'Write', 'NotebookEdit'):
-        target = tin.get('file_path') or tin.get('notebook_path')
-        if receipt_path(target) or receipt_path(target, ancestors=True, stores=grant_paths):
-            deny(RECEIPT_CUSTODY)
     # shortcut: shell text checks cannot isolate same-user code; upgrade to isolated state access.
     if tool == 'Bash':
         raw = str(tin.get('command', ''))
         unresolved_denial = 'unresolved'
-        if exact_forms and not receipt_text(raw) and not receipt_path(cwd_path, ancestors=True):
-            grep_paths = custody_grep_paths(raw)
-            if grep_paths and not any(receipt_path(path, ancestors=True) for path in grep_paths):
-                return
-            lint = CUSTODY_LINT.fullmatch(raw)
-            if (lint and not any(receipt_path(path, ancestors=True) for path in lint.groups())
-                    and Path(cwd_path, lint[1]).resolve() == Path(__file__).resolve().with_name('text_lint.py')):
+        if exact_forms:
+            if custody_grep_paths(raw):
                 return
             binding = custody_bound_command(raw)
             if binding:
                 expanded, path, directory = binding
                 target = Path(path).resolve()
-                bound_store = receipt_path(path, ancestors=True) or receipt_path(directory, ancestors=True)
-                if bound_store:
-                    unresolved_denial = 'hard'
-                if (not bound_store and target.is_file()
-                        and target.name.casefold() not in {'text_lint.py', 'ultraship.py', 'ledger.py'}):
-                    rescan = custody_rescan({**data, 'tool_input': {**tin, 'command': expanded}}, directory)
-                    if rescan == 'clean':
+                if target.is_file() and target.name.casefold() not in {'ultraship.py', 'ledger.py'}:
+                    if custody_rescan({**data, 'tool_input': {**tin, 'command': expanded}}, directory) == 'clean':
                         return
-                    if rescan == 'store':
-                        unresolved_denial = 'hard'
         joined = raw.replace('\\\n', '')
-        account_command = normalized(joined)
-        # A leading literal search pattern is data. Keep the full command for path and executable checks.
-        search = re.match(r"[ \t]*rg[ \t]+-n[ \t]+('[A-Za-z0-9_][A-Za-z0-9_.|:-]*')"
-                          r"(?:[ \t]+(?!-)[A-Za-z0-9_./-]+)+"
-                          r"(?:[ \t]+-g[ \t]+'[A-Za-z0-9_.*-]+')*[ \t]*(?=;|\n?$)", raw)
-        search_account_command = (normalized((raw[:search.start(1)] + raw[search.end(1):]).replace('\\\n', ''))
-                                  if search else account_command)
         literal = r'''(?:'[^'\x00\r\n]*'|"[^"$`\\!\x00\r\n]*")'''
         scratch_path = (r'(?!-)(?:[A-Za-z0-9_./-]*/)?\.scratch/'
                         r'(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*')
@@ -5570,20 +5439,6 @@ def receipt_custody(data, read_search=False, *, exact_forms=True, verified_cd=No
             r'''[ \t]*printf[ \t]+'%s\\n'[ \t]+("\$\{XDG_STATE_HOME:-\$HOME/\.local/state\}")[ \t]*\n?''', raw)
         cache_listing = re.fullmatch(
             r'[ \t]*ls[ \t]+-d[ \t]+(~/.claude/plugins/cache/ultraship/ship/\*)[ \t]*\n?', raw)
-        if cache_listing:
-            # With -d, ls lists operand names without traversing their contents.
-            root = Path(cache_listing[1][:-2]).expanduser()
-            if receipt_path(str(root), ancestors=True):
-                deny(RECEIPT_CUSTODY)
-            try:
-                with os.scandir(root) as entries:
-                    for index, entry in enumerate(entries):
-                        if index >= 4096 or receipt_path(entry.path, ancestors=True):
-                            deny(RECEIPT_CUSTODY)
-            except (FileNotFoundError, NotADirectoryError):
-                pass
-            except OSError:
-                deny(RECEIPT_CUSTODY)
         def literal_data_removed():
             data_match = display or state_display
             if data_match:
@@ -5610,18 +5465,12 @@ def receipt_custody(data, read_search=False, *, exact_forms=True, verified_cd=No
 
         # Omit data without introducing a word that can resolve to a protected path.
         path_command = literal_data_removed()
-        command = normalized(path_command)
         # These two Node forms have one literal script operand. The writer guard still checks the original command.
         node_tool = re.fullmatch(
             r'[ \t]*node[ \t]+(?:--check[ \t]+(?!-)[A-Za-z0-9_./-]+\.[cm]?js'
             r'|--disable-warning=MODULE_TYPELESS_PACKAGE_JSON[ \t]+node_modules/oxlint/bin/oxlint'
             r'[ \t]+-c[ \t]+oxlint\.config\.ts[ \t]+--threads=1[ \t]+(?!-)[A-Za-z0-9_./-]+'
             rf'[ \t]+>[ \t]*{scratch_path}[ \t]+2>&1)[ \t]*\n?', raw, re.ASCII)
-        raw_words = [word.translate(str.maketrans('', '', "\"'\\"))
-                     for word in re.split(r'[\s;&|<>()]+', path_command) if word]
-        words = [re.sub(r'^\$(?:\{(HOME|XDG_STATE_HOME)\}|(HOME|XDG_STATE_HOME)(?=/|$))',
-                        lambda match: os.environ.get(match[1] or match[2], ''), word)
-                 for word in raw_words]
 
         def ledger_path(path):
             script = ledger_script().resolve()
@@ -5635,37 +5484,6 @@ def receipt_custody(data, read_search=False, *, exact_forms=True, verified_cd=No
                 and target.relative_to(root).parts[1:] == ('skills', 'ship', 'scripts', 'ledger.py')
                 for target, root in ((path, cache), (path.parent.resolve() / path.name, canonical_cache),
                                      (canonical, canonical_cache)))
-
-        def names_ledger():
-            try:
-                cwd = Path(data.get('cwd') or os.getcwd())
-                pending, seen = [joined, literal_bindings_resolved(joined, cwd_path)], set()
-                while pending:
-                    text = shell_without_heredoc_bodies(pending.pop())
-                    if text in seen:
-                        continue
-                    seen.add(text)
-                    tokens = shell_raw_words(text)
-                    if nested_work_exceeded(tokens, seen):
-                        return 'ledger' in account_command
-                    saw_ledger = False
-                    for raw_word, word, _, _ in shell_without_redirections(tokens):
-                        if raw_word in {';', '&', '|', '\n'}:
-                            saw_ledger = False
-                            continue
-                        if saw_ledger and (raw_word in {'(', '`'} or word.casefold().startswith('account')
-                                           or word.casefold() == 'correct-binding' or unresolved_shell_word(raw_word)):
-                            return True
-                        if raw_word in {'(', ')', '`'}:
-                            continue
-                        word = re.sub(r'^\$(?:\{HOME\}|HOME(?=/|$))', lambda _: str(Path.home()), word)
-                        saw_ledger = saw_ledger or ledger_path(cwd / Path(word).expanduser())
-                    pending.extend(token[1] for token in nested_shell_strings(tokens, text))
-            except ValueError:
-                return 'ledger' in account_command
-            except (OSError, RuntimeError):
-                return True
-            return False
 
         def glob_prefix(word, stores=receipt_paths, ancestors=False):
             # With ancestors, a glob that stops at a parent folder of a store also matches.
@@ -5879,12 +5697,13 @@ def receipt_custody(data, read_search=False, *, exact_forms=True, verified_cd=No
                 return (words[cursor:cursor + 1] and words[cursor] in {'ls-remote', 'rev-parse', 'status', 'diff', 'show', 'log'}
                         and not any(runs_program_or_writes(word) for word in words[cursor:]))
 
-            def reads_only(part, ending):
+            def reads_only(part, ending, copies=frozenset()):
                 # `df` and a read-only Git command write nothing, so an ancestor path operand is data there.
+                # `copies` holds the starts of `>` tokens in `N>&M`, which copies a descriptor and opens no file.
                 parts = list(shell_without_redirections(part))
                 words = [word for _, word, _, _ in parts]
                 first = next((word for word in words if not SHELL_ASSIGNMENT.match(word)), '')
-                return not any(raw_word == '>' for raw_word, _, _, _ in part) and (
+                return not any(raw_word == '>' and start not in copies for raw_word, _, start, _ in part) and (
                     first == 'df' or read_only_git(words, [raw for raw, _, _, _ in parts], ending))
 
             comment = pr_comment_body_removed(raw)
@@ -5913,8 +5732,6 @@ def receipt_custody(data, read_search=False, *, exact_forms=True, verified_cd=No
             home_source = re.sub(r'~(?=/|\s|$)|\$\{HOME\}|\$HOME\b', lambda _: str(Path.home()), masked_source)
             mentions_hook = bool(hook_name.search(normalized(masked_source)) or module_reference.search(masked_source)
                                  or hook_folder in normalized(home_source))
-            # Each `cd` or `pushd` target joins the folders a relative word can resolve against.
-            # A target the scan cannot read could be any folder, so it is refused.
             def literal_value(name, before, depth=0):
                 # A variable resolves only through one literal assignment before its use, with no other binding.
                 # An assignment from other variables resolves when each of them does.
@@ -5953,7 +5770,7 @@ def receipt_custody(data, read_search=False, *, exact_forms=True, verified_cd=No
                           r'|mapfile|readarray|getopts|for|select)[ \t][^;&|\n]*?(?<![$\w{])HOME\b(?!\})'
                           r'|-v[ \t]*[\'"]?HOME\b', custody_source) or 'HOME' in printf_names) and re.search(
                     r'~|\$\{?HOME\b', custody_source):
-                return 'hard'
+                return 'runtime'
             # The shell sets these itself, so the hook's own value says nothing about the command's value.
             shell_managed = {'_', 'PWD', 'OLDPWD', 'REPLY', 'OPTARG', 'OPTIND', 'RANDOM', 'LINENO', 'SECONDS',
                              'BASHPID', 'PPID', 'DIRSTACK', 'PIPESTATUS', 'BASH_REMATCH', 'MAPFILE', 'BASH_COMMAND'}
@@ -6048,7 +5865,8 @@ def receipt_custody(data, read_search=False, *, exact_forms=True, verified_cd=No
                 if not re.fullmatch(SAFE_GIT_ENV, name + '=' + value.strip('"\'')):
                     advisory = 'soft'
             # Each `cd` or `pushd` target joins the folders a relative word can resolve against.
-            # A target the scan cannot read could be any folder, so it is refused.
+            # A target the scan cannot read could be any folder, so the scan gives only an advisory warning;
+            # the helper state folder rule refuses a directory change in a command that names the state folder.
             base = data.get('cwd') or os.getcwd()
             top_word = r'"?\$\(git rev-parse --show-toplevel\)(/[^\s;&|()"\'$`*?\[{\\]*)?"?'
             changes = list(re.finditer(r'(?:^|[;&|(\s])(?:cd|pushd)(?:[ \t]+(?:-[PLe@]+[ \t]+)*(?:--[ \t]+)?'
@@ -6162,9 +5980,14 @@ def receipt_custody(data, read_search=False, *, exact_forms=True, verified_cd=No
                                                 for raw_word, word, start, _ in tokens))
                     data_segment, listing, recursive, opaque, reader, segment = [], [], [], [], [], []
                     git_values, file_values, slash_separators = set(), set(), set()
+                    copies = {tokens[index][2] for index in range(len(tokens) - 2)
+                              if tokens[index][0] == '>' and tokens[index + 1][0] == '&'
+                              and tokens[index][3] == tokens[index + 1][2] == tokens[index + 1][3] - 1
+                              and tokens[index + 1][3] == tokens[index + 2][2]
+                              and re.fullmatch(r'[0-9]+|-', tokens[index + 2][0])}
                     for token in [*tokens, ('\n', '\n', 0, 0)]:
                         if token[0] in {';', '&', '|', '(', ')', '`', '\n'}:
-                            data_segment += [reads_only(segment, token[0])] * len(segment) + [False]
+                            data_segment += [reads_only(segment, token[0], copies)] * len(segment) + [False]
                             first, wrapped = '', False
                             for _, word, _, _ in shell_without_redirections(segment):
                                 if SHELL_ASSIGNMENT.match(word) or word in SHELL_COMMAND_PREFIXES:
@@ -6406,8 +6229,6 @@ def receipt_custody(data, read_search=False, *, exact_forms=True, verified_cd=No
                                         or installed_hook in resolved(script)
                                         or hook_name.search(os.path.basename(normalized(script)))):
                                     return 'hard'
-                                if ledger_path(Path(script)) and not read_ledger:
-                                    deny(ACCOUNT_CUSTODY)
                                 # Python runs `__main__.py` of a folder, and a copy of the receipt hook or of the
                                 # ledger keeps its file name, so a batch script is another regular `.py` file.
                                 if batched and (not script.endswith('.py') or not regular_file(script)
@@ -6427,10 +6248,10 @@ def receipt_custody(data, read_search=False, *, exact_forms=True, verified_cd=No
                             unknown = run_time_word(raw_word)
                             # gh uploads a `-F name=@file` field, so any expansion there could name a store file.
                             if unknown == 'hard' or word_start in file_values and re.search(r'[$`]', raw_word):
-                                return 'hard'
+                                return 'runtime'
                             verdict = verdict or unknown
                         if index and tokens[index - 1][0] in {'>', '<'} and run_time_word(raw_word) == 'hard':
-                            return 'hard'
+                            return 'runtime'
                         paths = [word]
                         attached = word.partition('=')[2]
                         if attached:
@@ -6505,74 +6326,30 @@ def receipt_custody(data, read_search=False, *, exact_forms=True, verified_cd=No
             # Main denies the bare module name anywhere; an unresolved command keeps that denial.
             return 'hard' if verdict and (mentions_hook or module_word or hook_glob and writes) else verdict
 
-        # Only the fixed grep phrase is data. Keep every operand in the custody scans.
-        literal_refusal_search = re.fullmatch(
-            r'[ \t]*grep[ \t]+-rl[ \t]+("Only the text_lint hook reads or writes refusal receipts")'
-            rf'[ \t]+{CUSTODY_LITERAL_PATH}[ \t]+2>/dev/null[ \t]+\|[ \t]+head[ \t]*;'
-            rf'[ \t]+sha256sum[ \t]+{CUSTODY_LITERAL_PATH}[ \t]*\n?', raw)
-        code_source = path_command
-        if literal_refusal_search:
-            start, end = literal_refusal_search.span(1)
-            code_source = raw[:start] + '""' + raw[end:]
-        try:
-            code_text = normalized(cat_heredoc_data(code_source))
-        except Exception:
-            code_text = command
+        if helper:
+            # The ship state folder with no literal child, or a directory change to the state root, holds the records.
+            if re.search(r'(?:\.local/state\}?|xdg_state_home\S*?)/ultraship(?!/?[\w.-])'
+                         r'|\b(?:cd|pushd)\s+\S*?(?:\.local/state|xdg_state_home)\}?(?:\s|$)', normalized(path_command)):
+                deny(RECORD_FOLDER_CUSTODY)
+            # A directory change the scan cannot resolve could enter a record folder's parent.
+            text = normalized(path_command)
+            if re.search(r'\b(?:cd|pushd)\b', text) and re.search(r'\.local/state|xdg_state_home', text):
+                deny(STATE_FOLDER_CUSTODY)
 
-        def ancestor_operand():
-            # Listing or testing a parent folder of a store reads no store file; any other program may.
-            for segment in re.split(r'[;&|()\n`]+|\$\(', path_command):
-                found = [re.sub(r'^\$(?:\{(HOME|XDG_STATE_HOME)\}|(HOME|XDG_STATE_HOME)(?=/|$))',
-                                lambda match: os.environ.get(match[1] or match[2], ''),
-                                word.translate(str.maketrans('', '', "\"'\\")))
-                         for word in segment.split()]
-                found = [word for word in found if word and not SHELL_ASSIGNMENT.match(word)]
-                if (found and os.path.basename(found[0]) not in {'ls', 'stat', 'test', '['}
-                        and any(receipt_path(word, ancestors=True, state_only=True) for word in found)):
-                    return True
-            return False
+            def expands_near_records(word):
+                # The shell expands from the last literal folder before the first expansion character.
+                word = re.sub(r'^\$(?:\{(HOME|XDG_STATE_HOME)\}|(HOME|XDG_STATE_HOME)(?=/|$))',
+                              lambda match: os.environ.get(match[1] or match[2], ''), word)
+                head = re.split(r'[*?\[{$`]', word, maxsplit=1)
+                return len(head) > 1 and (re.search(r'\.local/(s(?:t|[*?\[{$]|$)|[*?\[{$]|$)', word.casefold())
+                                          or 'xdg_state' in word.casefold()) and (
+                    '/' not in head[0] or receipt_path(head[0].rpartition('/')[0] or '/', ancestors=True))
 
-        if receipt_text(path_command):
-            deny(RECEIPT_CUSTODY + '\nRule: store-text.')
-        if ('ledger.py' in search_account_command and 'account-auto' in search_account_command
-                and not own_account_call(data, raw) and not plain_reader(raw)):
-            # The first line stays the receipt message; the next line names what differs from the Stop command.
-            deny(RECEIPT_CUSTODY + '\n' + account_auto_difference(data) + '\nRule: account-auto.')
-        if (any(receipt_path(word) for word in words)
-                or ancestor_operand()
-                or any(glob_prefix(word) for word in words if any(char in word for char in '*?['))):
-            deny(RECEIPT_CUSTODY + '\nRule: store-operand.')
-        # A longer search word is inert in a single literal grep call. Keep its path under every custody check.
-        grep_word = re.fullmatch(r"[ \t]*grep[ \t]+-n[ \t]+([A-Za-z0-9]+|'[A-Za-z0-9]+')[ \t]+"
-                                 r"(?:~/)?(?!-)[A-Za-z0-9_./-]+[ \t]*\n?", raw)
-        state_words = command
-        if grep_word and grep_word[1].strip("'").casefold() != 'text':
-            state_words = normalized(raw[:grep_word.start(1)] + raw[grep_word.end(1):])
-        # An expansion, glob or directory change near the state root could reach a store.
-        if (('.local/state' in command or 'xdg_state_home' in command)
-                and (re.search(r'\b(?:cd|pushd)\b', command) or 'text' in state_words
-                     or any(char in raw for char in '*?[]{}$`'))
-                and not own_account_call(data, raw)):
-            # A command keeps the receipt message when it names a store, the text_lint hook or the ledger, names
-            # the ship state folder with no literal child folder, or changes directory to the state folder.
-            names_store = re.search(r'text[-_]lint|account-grants|ledger\.py'
-                                    r'|(?:\.local/state\}?|xdg_state_home\S*?)/ultraship(?!/?[\w.-])'
-                                    r'|\b(?:cd|pushd)\s+\S*?(?:\.local/state|xdg_state_home)\}?(?:\s|$)', command)
-            deny(RECEIPT_CUSTODY if names_store else STATE_FOLDER_CUSTODY)
-        if (any(any(char in word for char in '*?[{$`')
-                    and (re.search(r'\.local/(s(?:t|[*?\[{$]|$)|[*?\[{$]|$)', word.casefold())
-                         or 'xdg_state' in word.casefold() or 'text-lint' in word.casefold())
-                    for word in raw_words)
-                # A plain reader starts no program, and an inert note body is file text.
-                or ('text_lint' in code_text and not plain_reader(raw)
-                    and (re.search(r'text_lint(\.py)?\s+hook\b', code_text) or any(token in code_text for token in
-                         ('import', 'run_path', 'import_module', '__import__', 'spec_from_file_location', 'exec('))))
-                or receipt_path(data.get('cwd') or os.getcwd(), ancestors=True, state_only=True)):
-            deny(RECEIPT_CUSTODY)
-        if (('account' in account_command or 'correct-binding' in account_command)
-                and not own_account_call(data, raw)
-                and ('claude_code_session_id' in account_command or names_ledger())):
-            deny(ACCOUNT_CUSTODY)
+            # An expansion or glob near the state root, or a working folder at or above a record folder, could reach one.
+            if (any(expands_near_records(word.translate(str.maketrans('', '', "\"'\\")))
+                    for word in re.split(r'[\s;&|<>()]+', path_command) if word)
+                    or receipt_path(cwd_path, ancestors=True, state_only=True)):
+                deny(STATE_FOLDER_CUSTODY)
         # An unresolved PATH entry names no store; the call proceeds with an advisory warning.
         if re.search(r'(?:^|[\s;&|(])PATH=\S*\$\{?(?!(?:HOME|PATH)\b)\w', raw):
             warn('S2', CUSTODY_ADVISORY)
@@ -6891,7 +6668,8 @@ def checks(data):
         # shortcut: Bash matches state and workspace paths as text, so a path built from pieces slips past it.
         # Upgrade path: record folders that non-driver agents cannot reach.
         if tool == 'Bash':
-            folded_command = str(tin.get('command', '')).casefold()
+            # Normalized text drops quotes, so `row-rea''nchor` still names the folder.
+            folded_command = custody_normalized(str(tin.get('command', '')))
             for folder in ROW_RECORD_FOLDERS:
                 if 'ultraship/' + folder in folded_command:
                     deny('Only the driver and the main session touch ' + folder + ' admission records (custody rule). '
@@ -7040,8 +6818,9 @@ def checks(data):
                  ' Keep the task. Report the blocked step and named rule to ' + superior + '.'
                  + (' If the brief names no superior, report it here.' if superior == 'the superior named in your brief' else '')
                  + ' Continue independent work within your authority.')
-        if grant_custody_denied in ('hard', 'unresolved'):
-            reason = CUSTODY_UNRESOLVED if grant_custody_denied == 'unresolved' else RECEIPT_CUSTODY
+        if grant_custody_denied in ('hard', 'unresolved', 'runtime'):
+            reason = {'unresolved': CUSTODY_UNRESOLVED, 'runtime': RUNTIME_CUSTODY}.get(grant_custody_denied,
+                                                                                         RECEIPT_CUSTODY)
             deny(reason + '\nRule: custody-scope.')
         if grant_custody_denied:
             # An unresolved word proceeds with a warning only when no hidden program can hide behind it.
@@ -7238,7 +7017,6 @@ def checks(data):
                     reviewer_row_folders(tin, tool, globs, row_folders, blocked, deadline)
         except Exception:
             deny('Reviewers cannot proceed when search scope validation fails. Report the blocked scope to the coordinator.')
-    receipt_custody(data, read_search=True)
 
 
 ROW_EXCLUSION = '!**/tests/mutation/**'
@@ -7670,8 +7448,7 @@ def findings_commands(ledger, pending, owed, failures, data):
                                   'review', f'{agent}@{result["agent_id"]}', sha, 'findings',
                                   f'Findings for {identifier} at {datetime.fromtimestamp(int(epoch), timezone.utc).isoformat()}'])
             words = own_account_call(data, command)
-            # Custody refuses a command that names a receipt folder, so Stop never prints one.
-            if words and not names_receipt_folder(command):
+            if words:
                 ledger.grant_request(words[1], words[2:])
                 yield command
         except (ValueError, OSError, KeyError, TypeError, OverflowError, subprocess.SubprocessError):
@@ -7879,23 +7656,15 @@ def custody_read_after_error(data):
         real_cwd = canonical(cwd)
         if not real_cwd.is_dir():
             return False
-        receipt = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'ultraship/text-lint'
-        receipt_paths = [receipt]
-        account_state = account_state_root()
-        if account_state is not None:
-            receipt_paths.append(account_state / 'ultraship/account-grants')
         row_paths = [STATE / folder for folder in ROW_RECORD_FOLDERS]
         for base in {cwd, real_cwd}:
             row_paths.extend(parent / '.scratch/ultraship' / folder
                              for parent in (base, *base.parents) for folder in ROW_RECORD_FOLDERS)
-        receipts = [(path, canonical(path)) for path in receipt_paths]
         rows = [(path, canonical(path)) for path in row_paths]
 
         def public_path(path, *, ancestors):
             real = canonical(path)
             paths = (Path(os.path.abspath(path)), real)
-            if any(overlaps(value, root, ancestors) for value in paths for pair in receipts for root in pair):
-                deny(RECEIPT_CUSTODY)
             if any(overlaps(value, root, ancestors) for value in paths for pair in rows for root in pair) or any(
                     re.search(r'/ultraship/(?:' + '|'.join(ROW_RECORD_FOLDERS) + r')(?:/|$)', str(value), re.I)
                     for value in paths):
@@ -7923,11 +7692,6 @@ def guarded_pre(data):
             print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse',
                                                      'additionalContext': 'S2: ' + PRE_READ_WARNING}}))
             return
-        if isinstance(tool, str) and (tool in ('Read', 'Grep', 'Glob', 'LSP') or tool.startswith('mcp__fff__')):
-            try:
-                receipt_custody(data, read_search=True)
-            except Exception:
-                deny(RECEIPT_CUSTODY)
         deny(PRE_FAILED)
 
 

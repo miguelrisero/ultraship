@@ -173,7 +173,6 @@ Keep the refusal pending when that comparison is inconclusive or finds an action
 Follow every other route requirement.
 This rule lifts no hook, permission, tool or owner refusal, and no security, secret or production gate.
 It lifts no refusal of a push or a merge, and an explicit owner refusal still needs applicable owner authority.
-Apply a `text_lint.py` formatting warning to the next message. See the [message-format rule](../skills/ship/references/owner-decisions.md#loaded-instructions-and-refusals).
 After a hook or permission refusal, retry in another form only when the refusal reason is fixed or the new form meets the rule the refusal names.
 A script file, another interpreter, a module flag or a wrapper command is another form; it must meet that rule too.
 Keep the work pending after a hook refusal.
