@@ -454,8 +454,10 @@ class MergeCommentGateTests(unittest.TestCase):
         self.view = '{"isDraft": true, "headRefOid": "abc123"}'
         body = self.home / 'body.md'
         body.write_text('/merge fix: y\n')
-        for command in ('gh {pr,} comment 7 -R o/r -b /merge', 'gh pr {comment,} 7 -R o/r -b /merge',
-                        'gh $SUB comment 7 -R o/r -b /merge', 'gh api repos/o/r/issues/7/comments -f body=/merge',
+        for command in ('gh pr {comment,} 7 -R o/r -b /merge', 'gh api repos/o/r/issues/7/comments -f body=/merge',
+                        "bash -c 'gh pr comment 7 --repo o/r --body /merge'",
+                        "eval 'gh pr comment 7 --repo o/r --body /merge'",
+                        f'xargs -a {body} gh pr comment 7 --repo o/r --body',
                         'gh pr comment 7 --repo o/r --{body,body}=/m{x,erge}',
                         'gh api -q.f repos/o/r/issues/7/comments -f body=/merge',
                         "gh api 'repos/o/r/issues/7/comments?a=1' -f body=/merge",
@@ -477,6 +479,18 @@ class MergeCommentGateTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assert_refused(command, 'could not parse the PR number', wait=False)
         self.assertEqual(self.pre('G=gh; "$G" pr comment 7 --body /merge').get('permissionDecision'), 'deny')
+        for command in (f'gh api -H graphql repos/o/r/issues/7/comments -F body=@{body}',
+                        f'gh api repos/o/r/issues/7/c%6fmments -F body=@{body}',
+                        f'gh api repos/o/r/issues/7/x/../comments -F body=@{body}',
+                        'gh {pr,} comment 7 -R o/r -b /merge', 'gh $SUB comment 7 -R o/r -b /merge',
+                        f'gh {{api,}} repos/o/r/issues/7/comments -f body="$(cat {body})"',
+                        "gh api /graphql -f query='mutation{addComment(input:{subjectId:\"x\",body:\"/merge\"})}'",
+                        "gh api -q.b graphql -f query='mutation{addComment(input:{body:\"/merge\"})}'",
+                        'gh api REPOS/O/R/ISSUES/7/COMMENTS -f body=/merge',
+                        'gh api repos/o/r/pulls/7/merge-notes -f body=/merge',
+                        "gh api graphql -f query='mutation($b:String!){addComment(input:{body:$b})}' -f b=\"$B\""):
+            with self.subTest(command=command):
+                self.assert_refused(command, 'could not parse the PR number', wait=False)
 
     def test_api_replies_and_reads_run_no_check(self):
         reply = self.home / 'reply.md'
@@ -485,7 +499,9 @@ class MergeCommentGateTests(unittest.TestCase):
                         "gh api repos/o/r/pulls/7/comments/9/replies -f body='Fixed in abc123.'",
                         'gh api --paginate repos/o/r/pulls/7/comments', 'gh api repos/o/r/pulls/7 -f title=x',
                         'gh api repos/{owner}/{repo}/pulls/7/comments', 'gh api repos/o/r/pulls/$N/comments',
-                        "gh api graphql -f query='query{viewer{login}}'"):
+                        "gh api graphql -f query='query{viewer{login}}'",
+                        "gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id})"
+                        "{thread{isResolved}}}' -f id=\"$THREAD\""):
             with self.subTest(command=command):
                 self.calls.clear()
                 self.assertEqual(self.pre(command), {})

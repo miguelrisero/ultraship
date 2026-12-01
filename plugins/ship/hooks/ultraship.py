@@ -4440,7 +4440,7 @@ MERGE_UNPARSED = ('the hook could not parse the PR number and repository of a `/
                   'Post an ordinary reply with `--body-file <absolute path>`.')
 COMMENT_WRITERS = (['pr', 'comment'], ['issue', 'comment'], ['pr', 'review'])
 COMMENT_OPTIONS = {'--body': 'b', '--body-file': 'F', '--repo': 'R'}
-API_COMMENTS = re.compile(r'(?:issues|pulls)/(?:([^/?#]*)/)?(?:comments|reviews)(?:[/?#]|$)')
+API_COMMENTS = re.compile(r'(?i)(?:issues|pulls)/(?:([^/?#]*)/)?(?:comments|reviews)(?:[/?#]|$)')
 
 
 def unquoted(raw):
@@ -4498,7 +4498,9 @@ def merge_comment_targets(command):
     alone = not re.search(r'\$\(|`', outside_single_quotes(command)) and not any(
         set(raw) <= set(';&|()`\n') and not set(raw) & set('<>') or set(raw) <= set('<>&|') and '<' in raw
         for raw, _, _, _ in tokens)
-    targets = []
+    # A shell, `eval` or substitution string runs its own `gh` calls.
+    targets = [target for nested in nested_shell_strings(raw_words, command)
+               for target in merge_comment_targets(nested[1])]
     for index, (first, word, _, _) in enumerate(tokens):
         if os.path.basename(word) != 'gh' and not expands(first):
             continue  # A word the shell can change can be `gh`.
@@ -4523,16 +4525,18 @@ def merge_comment_targets(command):
             elif options and value.startswith('--'):
                 name, equals, argument = value.partition('=')
                 if name in COMMENT_OPTIONS:
-                    if not equals and position < len(tokens):
-                        raw, argument = tokens[position][:2]
-                        position += 1
+                    if not equals:
+                        argument = None  # `xargs` or a prompt can supply a missing value.
+                        if position < len(tokens):
+                            raw, argument = tokens[position][:2]
+                            position += 1
                     values.append((COMMENT_OPTIONS[name], raw, argument))
             elif options and value.startswith('-') and value != '-':
                 # Short options group like pflag reads them: `-cb x` sets `-c` and gives `-b` the value `x`.
                 for offset in range(1, len(value)):
                     if value[offset] in 'bFR':
-                        argument = value[offset + 1:].removeprefix('=')
-                        if not argument and position < len(tokens):
+                        argument = value[offset + 1:].removeprefix('=') or None
+                        if argument is None and position < len(tokens):
                             raw, argument = tokens[position][:2]
                             position += 1
                         values.append((value[offset], raw, argument))
@@ -4540,22 +4544,32 @@ def merge_comment_targets(command):
             else:
                 path.append(value)
                 raws.append(outside_single_quotes(raw))
-        if path[:1] == ['api']:
+        hidden_subcommand = os.path.basename(word) == 'gh' and raws and re.search(r'[{}$`*?[]', raws[0])
+        if path[:1] == ['api'] or hidden_subcommand:  # A hidden subcommand can be `api` or any other write.
             # `gh api` options are not modeled: every word of the call counts, so a hidden endpoint or field
             # fails closed.
             words = [(raw, value) for raw, value, _, _ in tokens[index + 1:position]]
-            dynamic = any(expands(raw) for raw, _ in words)
-            if 'graphql' in path[1:]:
-                if '/merge' in folded or dynamic:
-                    raise ValueError('graphql /merge')  # A mutation can post any body.
-                continue
+            # An encoded or dot-segment path can hide a comments endpoint too.
+            dynamic = any(expands(raw) or re.search(r'%|\.\.|//', value) for raw, value in words)
             endpoints = {(match[1] or '', (re.search(r'repos/([^/]+/[^/]+)/(?:issues|pulls)/', value) or [0, None])[1])
                          for _, value in words if (match := API_COMMENTS.search(value))}
+            if any(re.search(r'(?:^|/)graphql(?:[/?#]|$)', value, re.I) for _, value in words):
+                # A hidden query or a posting mutation with a variable or file field can post `/merge`.
+                hidden = any(re.search(r'[$`]', outside_single_quotes(raw).split('=')[0])
+                             or re.match(r'query=@|--input', value) for raw, value in words)
+                posts = 'mutation' in folded and re.search(r'comment|reply|body|review(?!thread)', folded)
+                if (endpoints or '/merge' in folded or hidden
+                        or posts and (dynamic or any('=@' in value for _, value in words))):
+                    raise ValueError('graphql /merge')
+                continue
             if not endpoints and not dynamic:
+                if '/merge' in folded:
+                    targets.append(('', None))  # An endpoint the gate cannot read can still post `/merge`.
                 continue
             # A second endpoint word can be a decoy, so the PR stays unknown.
             pr, repo = endpoints.pop() if len(endpoints) == 1 and not dynamic else ('', None)
-            fields = any(re.match(r'-(?:-(?:field|raw-field)|[^-]*[fF])', value) for _, value in words)
+            fields = hidden_subcommand or any(
+                re.match(r'-(?:-(?:field|raw-field)|[^-]*[fF])', value) for _, value in words)
             if dynamic and fields or any(value.startswith('--input') for _, value in words):
                 texts = ['/merge']  # A hidden field or a whole request body can be `/merge`.
             else:
@@ -4573,7 +4587,7 @@ def merge_comment_targets(command):
             visible = outside_single_quotes(raw)
             if kind == 'R':
                 repo = argument
-            elif re.search(r'[{}]', unquoted(raw)):
+            elif argument is None or re.search(r'[{}]', unquoted(raw)):
                 texts.append('/merge')  # Brace expansion can build `/merge` from an unquoted brace word.
             elif kind == 'b':
                 texts.append(argument if not re.search(r'[$`]', visible) else None if alone else '/merge')
