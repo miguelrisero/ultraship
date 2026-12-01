@@ -5222,7 +5222,8 @@ RUNTIME_CUSTODY = ('This command holds a word whose value the hook cannot prove 
                    '`$_`, `~+`, a changed `HOME` or a variable bound in a form the hook cannot read (custody rule). '
                    'Write the word as a literal path. Report the blocked scope to the driver.')
 STATE_FOLDER_CUSTODY = ('This Bash command puts `$`, `{`, `*`, `?`, `[` or a backtick in a word near the hook state '
-                        'folder (`.local/state` or `XDG_STATE_HOME`), or runs in a folder at or above an admission '
+                        'folder (`.local/state` or `XDG_STATE_HOME`), names that folder together with `cd` or `pushd`, '
+                        'or runs in a folder at or above an admission '
                         'record folder, so it could reach the row-review or row-reanchor admission records, which only '
                         'the driver and the main session touch (state folder custody rule). Name the literal path '
                         'with none of these characters, or report the blocked scope to the driver.')
@@ -5730,8 +5731,6 @@ def receipt_custody(data, *, exact_forms=True, verified_cd=None):
             home_source = re.sub(r'~(?=/|\s|$)|\$\{HOME\}|\$HOME\b', lambda _: str(Path.home()), masked_source)
             mentions_hook = bool(hook_name.search(normalized(masked_source)) or module_reference.search(masked_source)
                                  or hook_folder in normalized(home_source))
-            # Each `cd` or `pushd` target joins the folders a relative word can resolve against.
-            # A target the scan cannot read could be any folder, so it is refused.
             def literal_value(name, before, depth=0):
                 # A variable resolves only through one literal assignment before its use, with no other binding.
                 # An assignment from other variables resolves when each of them does.
@@ -5865,7 +5864,8 @@ def receipt_custody(data, *, exact_forms=True, verified_cd=None):
                 if not re.fullmatch(SAFE_GIT_ENV, name + '=' + value.strip('"\'')):
                     advisory = 'soft'
             # Each `cd` or `pushd` target joins the folders a relative word can resolve against.
-            # A target the scan cannot read could be any folder, so it is refused.
+            # A target the scan cannot read could be any folder, so the scan gives only an advisory warning;
+            # the helper state folder rule refuses a directory change in a command that names the state folder.
             base = data.get('cwd') or os.getcwd()
             top_word = r'"?\$\(git rev-parse --show-toplevel\)(/[^\s;&|()"\'$`*?\[{\\]*)?"?'
             changes = list(re.finditer(r'(?:^|[;&|(\s])(?:cd|pushd)(?:[ \t]+(?:-[PLe@]+[ \t]+)*(?:--[ \t]+)?'
@@ -6325,6 +6325,10 @@ def receipt_custody(data, *, exact_forms=True, verified_cd=None):
             if re.search(r'(?:\.local/state\}?|xdg_state_home\S*?)/ultraship(?!/?[\w.-])'
                          r'|\b(?:cd|pushd)\s+\S*?(?:\.local/state|xdg_state_home)\}?(?:\s|$)', normalized(path_command)):
                 deny(RECORD_FOLDER_CUSTODY)
+            # A directory change the scan cannot resolve could enter a record folder's parent.
+            text = normalized(path_command)
+            if re.search(r'\b(?:cd|pushd)\b', text) and re.search(r'\.local/state|xdg_state_home', text):
+                deny(STATE_FOLDER_CUSTODY)
 
             def expands_near_records(word):
                 # The shell expands from the last literal folder before the first expansion character.

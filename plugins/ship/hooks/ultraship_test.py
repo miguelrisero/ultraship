@@ -1652,6 +1652,12 @@ class ReceiptCustodyTests(unittest.TestCase):
                 ('cp /tmp/a1b2c3.json ~/.local/s[t]ate/ultra*/row-rea*/', ultraship.STATE_FOLDER_CUSTODY)):
             self.assert_helper_denied(command, reason)
 
+    def test_unread_cd_target_near_the_state_folder_denies_a_helper_agent(self):
+        self.default_state_root()
+        for command in ('cd "$(dirname ~/.local/state/ultraship/x)" && cp /tmp/a.json row-reanchor/',
+                        'cd "$(echo ~/.local/state/ultra)ship"; cp /tmp/a.json row-reanchor/'):
+            self.assert_helper_denied(command, ultraship.STATE_FOLDER_CUSTODY)
+
     def test_record_folder_parent_copy_denies_a_helper_agent_under_any_state_root(self):
         # The store operand checks cover a state root with no `.local/state` text.
         self.assert_helper_denied(f'cp -r /tmp/row-reanchor {ultraship.STATE}/', ultraship.RECEIPT_CUSTODY)
