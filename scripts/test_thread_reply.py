@@ -1366,6 +1366,7 @@ class HookTests(unittest.TestCase):
             Path(folder, 'wrapped.sh').write_text('gh api repos/o/r/git/refs \\\n  -f sha=abc\n')
             Path(folder, 'tool.dat').write_text('#' * (1 << 21) + '\n' + write)
             Path(folder, 'test_commit.py').write_text(write)
+            Path(folder, 'ignore').write_text('x = 1\n')
             # The store guard keeps its own wrapper set.
             self.assertEqual(ultraship.COMMAND_WRAPPERS, frozenset(
                 {'env', 'command', 'builtin', 'nice', 'nohup', 'time', 'timeout', 'stdbuf', 'exec'}))
@@ -1382,6 +1383,19 @@ class HookTests(unittest.TestCase):
                     ('perl -p tool.dat', 'script too large to scan'),
                     # The `<<` inside an unclosed nested `$((` is a shift, so the "body" is shell.
                     ('x=$(( (a+(b)) << 2 ))\npython3 remote_commit.py\n2', 'gh api write'),
+                    # Any arithmetic context before the `<<` fails closed: the "body" is shell.
+                    ('x=$(( $((1)) << 2 ))\npython3 remote_commit.py\n2', 'gh api write'),
+                    ('(( y = 1 << 2 ))\npython3 remote_commit.py\n2', 'gh api write'),
+                    ('x=$[ 1 << 2 ]\npython3 remote_commit.py\n2', 'gh api write'),
+                    # Even after a closed `$((`, the body is scanned as shell; its `node` line fails closed.
+                    ("total=$((a + b)); cat > .scratch/walk.py <<'EOF'\nnode = ast.parse(source)\nEOF",
+                     'script scan could not parse command'),
+                    # An option with an attached or separate value is not inline code.
+                    ('python3 -Xc tool.dat', 'script too large to scan'),
+                    ('perl -Mre tool.dat', 'script too large to scan'),
+                    ('ruby -rtime tool.dat', 'script too large to scan'),
+                    ('python3 -W ignore tool.dat', 'script too large to scan'),
+                    ('pypy3 -m remote_commit', 'gh api write'),
                     # An untracked file with a test name is still scanned.
                     ('python3 test_commit.py', 'gh api write')):
                 with self.subTest(command=command):
@@ -1423,8 +1437,8 @@ class HookTests(unittest.TestCase):
                             'python3 -m json.tool big.json',
                             # Inline code holds the script position, so the large file after it is data.
                             "python3 -c 'import sys' big.json", "perl -ne 'print' big.log",
-                            # A `<<` after a closed `$((` starts a heredoc whose body is not shell.
-                            "total=$((a + b)); cat > .scratch/walk.py <<'EOF'\nnode = ast.parse(source)\nEOF"):
+                            # A quoted `$((` is text, so the heredoc body is data.
+                            "echo '$(('; cat > .scratch/walk.py <<'EOF'\nnode = ast.parse(source)\nEOF"):
                 with self.subTest(command=command):
                     self.assertIsNone(ultraship.script_api_write(command, folder))
             # The repository's own tests hold gh api write strings as data.

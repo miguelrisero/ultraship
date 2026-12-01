@@ -4753,22 +4753,29 @@ def interpreter_script_write(argv, cwd):
     # A (None, True) entry marks inline code, a module or stdin; it holds the script position only before the
     # first file operand, so the second loop decides the position per entry in order.
     words, script_seen = [], False
-    _, long, _ = INLINE_INTERPRETERS.get(name, ('', set(), set()))
-    # Only the letters that take code; perl -p, -M and -m take none.
-    short = {'python': 'c', 'pypy': 'c', 'pypy3': 'c', 'perl': 'eE'}.get(name, INLINE_INTERPRETERS.get(name, ('',))[0])
+    short, long, _ = INLINE_INTERPRETERS.get(name, ('', set(), set()))
+    # Python and PyPy: python_program skips option values such as `-W ignore` and `-Xc`, and gives the argv
+    # index of the -c code, the -m module or the script.
+    kind, _, at, attached = python_program(argv[1:]) if name in ('python', 'pypy') else ('', '', -2, 0)
+    at += 1
+    # Only a flag cluster that ends in a code letter is inline code; an attached value such as `-Mre` is not.
+    inline = None if kind else {'perl': r'-[alnpsStTuUwWX]*[eE]', 'ruby': r'-[acdlnpsSUvwy]*e', 'node': r'-[ep]',
+                                'nodejs': r'-[ep]'}.get(name, short and f'-[a-zA-Z]*[{short}]')
     for index, word in enumerate(argv[1:], 1):
         following = argv[index + 1] if index + 1 < len(argv) else ''
-        module = name == 'python' and re.fullmatch(r'-[bBdEhiIOPqsSuvx]*m(.*)', word)
-        if word == '-' or word.split('=')[0] in long or short and re.fullmatch(f'-[a-zA-Z]*[{short}]', word):
+        if word == '-' or kind == 'c' and index == at or word.split('=')[0] in long or inline and re.fullmatch(
+                inline, word):
             words.append((None, True))
         if shell and re.fullmatch(r'-[a-zA-Z]*c[a-zA-Z]*', word) and following:
             words.append((None, True))
             reason = script_api_write(following, cwd)
             if reason:
                 return reason
-        elif module and (module[1] or following):
-            stem = (module[1] or following).replace('.', '/')
+        elif kind == 'm' and index == at:
+            stem = word[attached:].replace('.', '/')
             words += [(None, True), (stem + '.py', True), (stem + '/__main__.py', True)]
+        elif kind == 'script' and index == at:
+            words.append((word, True))
         elif not word.startswith('-'):
             # Every operand that is a file is read, so an option value such as `-W ignore` cannot hide the script.
             words += [(word, None)] + ([(word + suffix, None) for suffix in ('.js', '.mjs', '.cjs')]
@@ -4815,13 +4822,13 @@ def script_api_write(command, cwd):
     if unclosed and runs_interpreter(command):
         return 'script scan could not parse command'
     # A body is code only when its pipeline has an interpreter, as in `bash <<EOF` or `cat <<EOF | bash`.
-    # After a `$((` the `<<` may be a shift, so the "body" is shell text.
+    # After an arithmetic context the `<<` may be a shift, so the "body" is shell text.
     for header, offset, body in bodies:
         masked = literal_quotes_removed(header)
         fed = runs_interpreter(re.split(r';|&|\|\|', masked[:offset])[-1] + re.split(r';|&|\|\|', masked[offset:])[0])
-        # The `<<` is a shift while parentheses opened at the last `$((` stay unclosed.
-        start = header.rfind('$((', 0, offset)
-        shell_fed = start >= 0 and header[start:offset].count('(') > header[start:offset].count(')') or any(os.path.basename(argv[0]) in SHELL_INTERPRETERS for argv in fed)
+        # Fail closed: any unquoted `((` or `$[` before the `<<` makes the body shell text.
+        shell_fed = re.search(r'\(\(|\$\[', masked[:offset]) or any(
+            os.path.basename(argv[0]) in SHELL_INTERPRETERS for argv in fed)
         reason = shell_fed and script_api_write(body, cwd) or fed and script_text_write(body)
         if reason:
             return f'{reason} in heredoc'
@@ -4857,7 +4864,7 @@ def script_api_write(command, cwd):
     return None
 
 
-# shortcut: these shapes escape the scan: a script run without an interpreter word, through a variable or glob path, or behind a wrapper with option values such as `timeout -s KILL 5` or `sudo`; a relative path after an earlier `cd`; a file the same command writes first, or that a scanned script imports or runs; gh aliases and extensions; a write option outside the `gh api` line, its continuation lines and its bracketed list, such as an argument array or a GraphQL mutation defined apart from the call; opaque non-gh URLs; inline code such as python3 -c or node -e; a file operand, or the file of a -m module, named test_*.py or *_test.py that git tracks in its own repository, which is never read, so a test file committed with a write still runs; a heredoc whose pipeline continues on a later line; quotes or comments that the hook lexes differently from bash; gh built from escapes or expansions; and a write after the first SCRIPT_SCAN_BYTES of a large data operand without a script suffix or shebang. Upgrade to a GitHub token the driver cannot use for review-thread writes.
+# shortcut: these shapes escape the scan: a script run without an interpreter word, through a variable or glob path, or behind a wrapper with option values such as `timeout -s KILL 5` or `sudo`; a relative path after an earlier `cd`; a file the same command writes first, or that a scanned script imports or runs; gh aliases and extensions; a write option outside the `gh api` line, its continuation lines and its bracketed list, such as an argument array or a GraphQL mutation defined apart from the call; opaque non-gh URLs; inline code such as python3 -c or node -e; for an interpreter other than Python and PyPy, a separate option value that names a file, such as `ruby -r ./x.rb`, which takes the script position ahead of a large script; a file operand, or the file of a -m module, named test_*.py or *_test.py that git tracks in its own repository, which is never read, so a test file committed with a write still runs; a heredoc whose pipeline continues on a later line; quotes or comments that the hook lexes differently from bash; gh built from escapes or expansions; and a write after the first SCRIPT_SCAN_BYTES of a large data operand without a script suffix or shebang. Record any further unscanned shape in this comment; the full fix is the GitHub token upgrade. Upgrade to a GitHub token the driver cannot use for review-thread writes.
 def review_thread_denial(command, data_mode=False, *, outer=True):
     if read_only_shell(command) or literal_search_shell(command):
         return None
