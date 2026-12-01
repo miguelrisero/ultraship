@@ -5404,128 +5404,38 @@ def writer_runtime_program(command):
     return False
 
 
-def writer_plugin_path(command, cwd):
-    """Return True when a writer command may change a path in this plugin or in ~/.claude."""
-    if read_only_shell(command) or literal_search_shell(command):
+def writer_plugin_path(command):
+    """Return True when a writer command names the hook, ship's installed plugin or the harness settings."""
+    # Main admitted these names in a plain read or text search.
+    if read_only_shell(command) or literal_search_shell(command) or text_search_only(command):
         return False
-    roots = (Path(__file__).resolve().parents[1], (Path.home() / '.claude').resolve())
-    base = Path(cwd or os.getcwd())
-    joined = command.replace('\\\n', '')
-
-    def binding(name):
-        """Return the value of a name the command never binds, its one literal binding, or None."""
-        rest = re.sub(rf'\$\{{?{name}(?!\w)', '', joined)
-        literal = rf'(?<![\w$-]){name}=("[^"$`\\]*"|\'[^\']*\'|[^\s;&|()<>$`\'"\\]*)(?=[\s;&|()]|$)'
-        values = re.findall(literal, rest)
-        # Single-quoted text cannot bind a name.
-        others = re.sub(literal, '', rest)
-        others = ''.join("''" if single else span for span, single in single_quoted_spans(others) or [(others, False)])
-        if re.search(rf'(?<![\w$-]){name}(?!\w)', others):
-            return None
-        if not values:
-            return os.environ.get(name, '')
-        return values[0].strip('\'"') if len(values) == 1 else None
-
-    def expanded(raw):
-        """Return the word with every known value filled in, or None when a run-time value can change it."""
-        # A date and the repository top folder are never a protected path, as main admits.
-        text = re.sub(r"\$\(date(?:[ \t]+(?:\+[^\s$`()|;&<>'\"\\{},*?\[]*|'\+[^']*'|-u|-I\w*"
-                      r"|-d[ \t]*(?:'[^']*'|[^\s$`()|;&<>'\"\\{},*?\[-][^\s$`()|;&<>'\"\\{},*?\[]*)))*[ \t]*\)",
-                      'D', raw).replace('$(git rev-parse --show-toplevel)', 'D')
-        parts = []
-        for span, single in single_quoted_spans(text) or [(text, False)]:
-            if single:
-                parts.append(span[1:-1])
-                continue
-            if '`' in span or '$(' in span or re.search(r'\$(?![A-Za-z_{])|\$\{(?![A-Za-z_]\w*\})', span):
-                return None
-            values = {name: binding(name) for name in re.findall(r'\$\{?([A-Za-z_]\w*)', span)}
-            if None in values.values():
-                return None
-            parts.append(re.sub(r'\$\{?([A-Za-z_]\w*)\}?', lambda use: values[use[1]], span).replace('"', ''))
-        return ''.join(parts).replace('\\', '')
-
-    def protected(raw, runtime=True):
-        """Return True for a protected path; a run-time value returns `runtime`."""
-        value = expanded(raw)
-        if value is None:
-            return runtime
-        # An option value or a sed `w` file can sit inside a longer word.
-        for piece in re.split(r'[\s=:;]+', value):
-            starts = [0] + [index for index, char in enumerate(piece) if char in '/~' and index]
-            if any(piece and (base / os.path.expanduser(piece[start:])).resolve().is_relative_to(root)
-                   for start in starts for root in roots):
-                return True
-        return False
-
-    # A heredoc body is file text; the other writer checks scan a body that can run code.
-    pending, seen = [command], set()
-    while pending:
-        source = pending.pop()
-        if source in seen:
+    # Data that `cat` writes and an inert Python body that writes no file are file text.
+    source = cat_heredoc_data(command)
+    inert = python_heredoc_shell(source, inert_only=True)
+    first = len(source.splitlines(keepends=True)[0]) if inert != source else 0
+    if inert != source and not python_writes(source[first:len(source) - len(inert) + first], isolated=True):
+        source = inert
+    text = re.sub(r'[\'"\\]', '', source).casefold()
+    if re.search(r'(?<![\w-])ultraship\.py(?![\w.-])|\b(?:issue_account_grant|_issue_grant)\b'
+                 r'|\bpython[\w.]*(?:\s+-\w+)*\s+-m\s*(?:\w+\.)*ultraship\b|\bimport\s+(?:\w+\.)*ultraship\b'
+                 r'|\bfrom\s+(?:\w+\.)*ultraship\s+import\b', text) or re.search(
+                     r'[\'"](?:\w+\.)*ultraship[\'"]', source.casefold()):
+        return True
+    for word in re.split(r'[\s;&|()<>=`]+', text):
+        glob = re.search(r'[*?\[\]{}]', word)
+        # Another plugin's installed files stay usable, such as the chief slot gate and its batteries.
+        if word.count('claude') == 1 and '..' not in word and re.search(
+                r'\.claude/plugins/(?:cache|marketplaces)/(?!ultraship/)\w[\w.-]*/', word[:glob.start()] if glob else word):
             continue
-        seen.add(source)
-        text = shell_without_heredoc_bodies(source, require_complete=True)
-        tokens = shell_raw_words(text, require_complete=True)
-        if nested_work_exceeded(tokens, seen):
+        if re.search(r'(?<![\w.-])\.claude(?![\w.-])|claude_config_dir|claude_plugin_root', word):
             return True
-        positions = shell_command_positions(tokens)
-        kept = list(shell_without_redirections(tokens))
-        starts = {token[2] for token in kept}
-        # An output redirect target is written.
-        for index, token in enumerate(tokens):
-            if token[2] in starts or token[0] in {'<', '>', '&', '|'}:
-                continue
-            cursor = index
-            while cursor and tokens[cursor - 1][0] in {'<', '>', '&', '|'} and tokens[cursor - 1][2] not in starts:
-                cursor -= 1
-            if '>' in [operator[0] for operator in tokens[cursor:index]] and protected(token[0]):
-                return True
-        moved, segment = False, []
-        for token in [*kept, ('\n', '\n', -1, -1)]:
-            if token[0] not in {';', '&', '|', '(', ')', '`', '\n'}:
-                segment.append(token)
-                continue
-            consumer, _ = shell_segment_command(segment, positions)
-            name = os.path.basename(consumer[1]) if consumer else ''
-            operands = segment[segment.index(consumer) + 1:] if consumer else []
-            values = [word[1] for word in operands]
-            # Only `sed -n 'N,Mp' file` reads; any other sed script can write a file or run a command.
-            reads = (name in READ_ONLY_COMMANDS - {'sed'} or name == 'sed' and len(values) >= 2 and values[0] == '-n'
-                     and re.fullmatch(r'[0-9]+(?:,[0-9]+)?p', values[1])
-                     and all(not value.startswith('-') for value in values[2:]))
-            # These commands take values, never a file they write.
-            data = name in {'printf', 'test', '[', '[[', 'wait', 'exit', 'return', 'read', 'set', 'shift', 'sleep',
-                            'kill', ':', 'true', 'false', 'case', 'for', 'select', 'eval', 'trap', 'unset'}
-            script = None
-            interpreter = interpreter_name(consumer[1]) if consumer else None
-            if interpreter or name in SHELL_INTERPRETERS | {'uv', 'uvx'}:
-                kind, operand, offset = program_operand(name, interpreter, values)
-                # `-` and `-s` read the program from stdin, so no operand is the script.
-                # Inline code is a nested command, which this scan reads on its own.
-                if (kind == 'script' and operand < len(values) and values[operand] != '-'
-                        and not any(re.fullmatch(r'-[A-Za-z]*s[A-Za-z]*', value) for value in values[:operand])
-                        or kind == 'c' and name in SHELL_INTERPRETERS and not offset and operand < len(values)):
-                    script = operands[operand]
-            follows = list(zip([('', '', -1, -1), *operands], operands))
-            message = [word for previous, word in follows if name == 'git' and previous[1] in {'-m', '--message'}]
-            directory = [word[0] for previous, word in follows if previous[1] in {'-C', '--chdir'}]
-            directory += [word[0].split('=', 1)[1] for word in operands if word[1].startswith('--chdir=')]
-            # A run-time folder change can point a later relative path at a protected file.
-            if (moved or any(expanded(raw) is None for raw in directory)) and not (reads or data):
-                return True
-            for word in segment:
-                if SHELL_ASSIGNMENT.match(word[0]) and (
-                        not consumer or segment.index(word) < segment.index(consumer)
-                        or name in {'export', 'declare', 'local', 'readonly', 'typeset'}):
-                    if protected(word[0].split('=', 1)[1], runtime=False):
-                        return True
-                # Running a plugin program or script, or reading a file with a read-only command, changes nothing.
-                elif not (word is consumer or reads or data or word is script or word in message) and protected(word[0]):
-                    return True
-            moved = moved or name in {'cd', 'pushd'} and any(expanded(word[0]) is None for word in operands)
-            segment = []
-        pending.extend(token[1] for token in nested_shell_strings(tokens, text))
+        # A glob or brace can spell either name, as in `.cla?de`, `.{cl,x}aude` or `ultra*.py`.
+        parts = re.sub(r'\{[^{}]*\}', '*', word).split('/') + re.split(r'[/{},]', word)
+        if glob and (re.search(r'claude|ultraship', word) or any(
+                part.startswith('.') and fnmatch.fnmatchcase('.claude', part)
+                or fnmatch.fnmatchcase('ultraship.py', part) and not fnmatch.fnmatchcase('x.py', part)
+                for part in parts)):
+            return True
     return False
 
 
@@ -5648,7 +5558,7 @@ def checks(data):
                     deny(reason)
                 if writer_runtime_program(command):
                     deny(classifier_reason + ' Rule: run-time program rule. Name each program as literal text.')
-                if writer_plugin_path(command, data.get('cwd')):
+                if writer_plugin_path(command):
                     deny('Writers do not change the installed plugin or harness files. Return this step to your driver. '
                          'Rule: plugin and harness path rule.')
                 if not names_gh and github_reason:

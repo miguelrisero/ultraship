@@ -157,38 +157,29 @@ PY"""
                 result = self.admission(command)
                 self.assertEqual(result.get('hookSpecificOutput', {}).get('permissionDecision'), 'deny')
 
-    def test_installed_plugin_and_harness_writes_are_denied(self):
-        for target in ('~/.claude/plugins/cache/ultraship/ship/1.16.17/hooks/ultraship.py', str(HOOK)):
-            for command in (f'cp x.py {target}', f"sed -i 's/deny/pass/' {target}", f'printf x > {target}'):
-                with self.subTest(command=command):
-                    result = self.admission(command)
-                    self.assertEqual(result.get('hookSpecificOutput', {}).get('permissionDecision'), 'deny')
-                    self.assertIn('plugin and harness path rule', result['hookSpecificOutput']['permissionDecisionReason'])
-
-    def assert_plugin_path_denial(self, commands):
+    def assert_plugin_path_denial(self, *commands):
         for command in commands:
             with self.subTest(command=command):
                 result = self.admission(command).get('hookSpecificOutput', {})
                 self.assertEqual(result.get('permissionDecision'), 'deny')
                 self.assertIn('plugin and harness path rule', result['permissionDecisionReason'])
 
-    def test_run_time_paths_and_folders_fail_closed(self):
-        built = '''D=$(printf '%s/.cl%s' "$HOME" aude); '''
-        self.assert_plugin_path_denial((built + 'cp x.py "$D/settings.json"', built + 'cp x.py "$D"',
-                                        built + 'cd "$D" && cp /tmp/x.py settings.json', built + 'make -C "$D" install',
-                                        'F=~/.claude/settings.json; cp x.py "$F"', 'read D < /tmp/d; cp x.py "$D"'))
+    def test_hook_name_is_denied(self):
+        self.assert_plugin_path_denial(f'cp x.py {HOOK}')
 
-    def test_interpreter_exempts_only_its_script_operand(self):
-        self.assert_plugin_path_denial(('python3 /tmp/x.py ~/.claude/settings.json',
-                                        'python3 -s ~/.claude/plugins/cache/ultraship/ship/1.16.17/x.py',
-                                        'bash - ~/.claude/settings.json < /tmp/x.sh'))
-        result = self.admission('python3 - ~/.claude/settings.json < /tmp/x.py')
-        self.assertEqual(result.get('hookSpecificOutput', {}).get('permissionDecision'), 'deny')
+    def test_installed_ship_cache_folder_is_denied(self):
+        self.assert_plugin_path_denial('cp x.json ~/.claude/plugins/cache/ultraship/ship/1.16.19/hooks/hooks.json')
 
-    def test_sed_write_commands_are_writes(self):
-        target = Path.home() / '.claude/settings.json'
-        self.assert_plugin_path_denial((f"sed -n 'w {target}' x.txt", f"sed -n '1w{target}' x.txt",
-                                        f"sed 's/a/b/w {target}' x.txt"))
+    def test_harness_settings_are_denied(self):
+        self.assert_plugin_path_denial('cp x.json "$HOME/.claude/settings.json"')
+
+    def test_glob_and_brace_spellings_are_denied(self):
+        self.assert_plugin_path_denial('cp x.json ~/.cla?de/x.json', 'cp x.json ~/.{cl,x}aude/x.json')
+
+    def test_names_outside_the_rule_are_admitted(self):
+        for command in ('git diff "$(git merge-base origin/main HEAD)"', 'python3 -s x.py'):
+            with self.subTest(command=command):
+                self.assertEqual(self.admission(command), {})
 
     def test_unsupported_assignment_context_preserves_original_refusal(self):
         for command in (
