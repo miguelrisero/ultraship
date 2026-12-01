@@ -78,7 +78,7 @@ Keep authorized lifecycle commands separate from peer reports. Preserve actual p
 - Supply `content.title`, `content.html`, and `content.contract` with `choices` as IDs and labels, `allow_text`, and `allow_no_answer_yet=true`.
 - Put context first in the HTML: background, what each option changes, a recommendation, and the consequence of no answer.
 - Record the driver, `external_key`, `input_id`, current version, event cursor, blocked scope, and next action on the run board.
-- Create a board in run-owned scratch storage when ship has none. Record its path in the ledger run note.
+- Create a board in run-owned scratch storage when ship has none.
 - Retain the same key across retries and restarts. Persist each write's `request_id` before sending it. Reuse it for retries.
 - Send `expected_sequence:0` on creation and the current receipt's `sequence` on later writes. Save the receipt's `owner_url` on the board.
 - Publish changed options or context with `update_input`, which creates a new version. Set `request_answer:true` when requesting a decision. Reconcile sequence conflicts before retrying.

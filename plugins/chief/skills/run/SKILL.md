@@ -125,7 +125,7 @@ Each driver brief has:
 - The board path and the chief run ID.
 - The granted commit, push, PR, merge, and production permissions.
 - The instruction to run `ship:ship light` inline, with this contract as its task.
-- The report fields: agent ID, head SHA, PR URL, ledger gaps, CI and review state, next action.
+- The report fields: agent ID, head SHA, PR URL, CI and review state, next action.
 
 The driver dispatches `ship:writer--sol` for code and keeps every fix inside its lane.
 

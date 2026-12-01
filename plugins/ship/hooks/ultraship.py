@@ -1,12 +1,9 @@
 #!/usr/bin/env python3
-"""Ultraship hooks. Usage: ultraship.py pre|subagent-stop|stop|compact < hook-input.json"""
+"""Ultraship hooks. Usage: ultraship.py pre < hook-input.json"""
 import ast
 import calendar
 import errno
-import fcntl
 import fnmatch
-import hashlib
-import importlib.util
 import io
 import json
 import os
@@ -20,10 +17,8 @@ import time
 import traceback
 import unicodedata
 import urllib.parse
-import uuid
-from collections import Counter, deque
+from collections import deque
 from contextlib import redirect_stdout
-from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 STATE = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'ultraship'
@@ -3737,17 +3732,6 @@ def warn(rule, text):
         WARNINGS.append(f'{rule}: {text}')
 
 
-def ledger_script():
-    return Path(__file__).resolve().parents[1] / 'skills/ship/scripts/ledger.py'
-
-
-def load_ledger():
-    spec = importlib.util.spec_from_file_location('ledger', ledger_script())
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
 # ponytail: this text guard misses credential-backed writes via env clearing, direct ssh, token HTTP, existing gh aliases and extensions, Bash writes to gh configuration, command words built from variables or bracket globs, bare repository configuration via `-C`, writer-created file names, and files written then run; upgrade to an isolated read-only credential.
 COMMIT_MESSAGE = re.compile(r"""((?:^|\s)(?:-[A-Za-z]*m|--message)(?:\s+|=))(?:'[^']*'|"[^$`\\"]*")+(?=\s|$)""")
 
@@ -5246,69 +5230,6 @@ PRE_INPUT_INVALID = ('The ship hook could not read its input as a JSON object, s
                      'Report the blocked scope to the driver.')
 
 
-def own_account_call(data, raw):
-    agent_type = data.get('agent_type') or ''
-    session = data.get('session_id')
-    if (agent_type and not re.match(r'^(ship:)?driver(--|$)', agent_type)
-            or not isinstance(session, str) or not session):
-        return False
-    word = r'''(?:[A-Za-z0-9_./:@+,%-]|'[^'\r\n]*'|"[^"$`\\!\r\n]*"|\\')+'''
-    if not re.fullmatch(word + r'(?:[ \t]+' + word + r')*', raw):
-        return False
-    words = shlex.split(raw)
-    if len(words) < 4 or words[:2] != ['python3', str(ledger_script())]:
-        return False
-    pending = str(owed_file(data))
-    if words[2] == 'account-auto':
-        return words if words[3:] in ([pending], ['--fail-unparsed', pending]) else False
-    if words[2] == 'correct-binding':
-        if (len(words) == 7 and words[3] == pending
-                and re.fullmatch(r'(?:[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}|legacy:[0-9a-f]{64})', words[4])
-                and re.fullmatch(r'[1-9][0-9]*', words[5]) and words[6].strip()):
-            return words
-        return False
-    if words[2] == 'account-void':
-        if (len(words) == 5 and words[3] == pending
-                and re.fullmatch(r'[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}', words[4])):
-            return words
-        return False
-    if words[2] == 'account-patch':
-        # ledger.py hashes the patch and reads the subject and verdict itself; only the file path is caller data.
-        if (len(words) == 6 and words[3] == pending
-                and re.fullmatch(r'[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}', words[4])
-                and words[5].startswith('/') and os.path.realpath(words[5]) == words[5]
-                and link_free_path(words[5])):
-            return words
-        return False
-    if len(words) != 10 or words[2] != 'account' or words[3] != pending:
-        return False
-    result, step, agent, sha, verdict, evidence = words[4:]
-    if (re.fullmatch(r'[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}', result)
-            and re.fullmatch(r'[a-z][a-z-]*', step)
-            and re.fullmatch(r'[\w:.-]+(@[\w-]+)?', agent)
-            and re.fullmatch(r'[0-9a-f]{7,40}', sha)
-            and re.fullmatch(r'[\w-]+', verdict) and verdict != 'owed' and evidence.strip()):
-        return words
-    return False
-
-
-def issue_account_grant(data):
-    if data.get('tool_name') != 'Bash':
-        return
-    words = own_account_call(data, (data.get('tool_input') or {}).get('command', ''))
-    if words:
-        try:
-            ledger = load_ledger()
-            issue = ledger._issue_grant
-            refusal = ledger.GrantIssueError
-        except Exception:
-            deny('The ship hook could not load its ledger. Check the loaded Ship installation.')
-        try:
-            issue(words[1], words[2:], STATE, data['session_id'])
-        except refusal as exc:
-            deny(str(exc))
-
-
 CUSTODY_LITERAL_PATH = r'(?!-)[A-Za-z0-9_./-]+'
 CUSTODY_GIT_GREP = (r"git[ \t]+grep(?:[ \t]+-(?!e)[A-Za-z])*[ \t]+(?:-e[ \t]+)?"
                     r"'(?!-)[^'\x00-\x1f\x7f$`;|<>&]+'(?:[ \t]+origin/main)?[ \t]+--"
@@ -5424,7 +5345,7 @@ def receipt_custody(data, *, exact_forms=True, verified_cd=None):
             if binding:
                 expanded, path, directory = binding
                 target = Path(path).resolve()
-                if target.is_file() and target.name.casefold() not in {'ultraship.py', 'ledger.py'}:
+                if target.is_file() and target.name.casefold() not in {'ultraship.py'}:
                     if custody_rescan({**data, 'tool_input': {**tin, 'command': expanded}}, directory) == 'clean':
                         return
         joined = raw.replace('\\\n', '')
@@ -5471,19 +5392,6 @@ def receipt_custody(data, *, exact_forms=True, verified_cd=None):
             r'|--disable-warning=MODULE_TYPELESS_PACKAGE_JSON[ \t]+node_modules/oxlint/bin/oxlint'
             r'[ \t]+-c[ \t]+oxlint\.config\.ts[ \t]+--threads=1[ \t]+(?!-)[A-Za-z0-9_./-]+'
             rf'[ \t]+>[ \t]*{scratch_path}[ \t]+2>&1)[ \t]*\n?', raw, re.ASCII)
-
-        def ledger_path(path):
-            script = ledger_script().resolve()
-            config = Path(os.environ.get('CLAUDE_CONFIG_DIR') or Path.home() / '.claude')
-            cache = (config / 'plugins/cache/ultraship/ship').absolute()
-            canonical_cache = cache.resolve()
-            path = path.absolute()
-            canonical = path.resolve()
-            return canonical == script or any(
-                target.is_relative_to(root)
-                and target.relative_to(root).parts[1:] == ('skills', 'ship', 'scripts', 'ledger.py')
-                for target, root in ((path, cache), (path.parent.resolve() / path.name, canonical_cache),
-                                     (canonical, canonical_cache)))
 
         def glob_prefix(word, stores=receipt_paths, ancestors=False):
             # With ancestors, a glob that stops at a parent folder of a store also matches.
@@ -5555,7 +5463,7 @@ def receipt_custody(data, *, exact_forms=True, verified_cd=None):
             installed_hook = normalized(str(hook))
             hook_folder = normalized(str(hook.parent))
             home_prefix = normalized(str(Path.home())).rstrip('/') + '/'
-            hook_name = re.compile(r'(?<![\w-])ultraship\.py(?![\w.-])|\b(?:issue_account_grant|_issue_grant)\b')
+            hook_name = re.compile(r'(?<![\w-])ultraship\.py(?![\w.-])')
             module_name = r'(?:\w+\.)*ultraship'
             module_reference = re.compile(rf"\b(?:import|from)\s+(?:\(\s*)?{module_name}\b|['\"]{module_name}['\"]")
             read_only = {'ls', 'cat', 'head', 'tail', 'grep', 'egrep', 'fgrep', 'rg', 'find', 'du', 'df',
@@ -6096,28 +6004,24 @@ def receipt_custody(data, *, exact_forms=True, verified_cd=None):
                             segment = []
                         else:
                             segment.append(token)
-                    account_words = own_account_call(data, raw) if source == raw else False
                     # A program word the scan cannot read, or one with a glob, could name the hook or gh.
-                    if not account_words and any((unresolved_program(raw_word, word)
-                                                  or re.search(r'[*?]|[^\[]\[', word))
-                                                 for raw_word, word, start, _ in executable if start in positions):
+                    if any((unresolved_program(raw_word, word) or re.search(r'[*?]|[^\[]\[', word))
+                           for raw_word, word, start, _ in executable if start in positions):
                         return 'hard'
                     if any(start in positions and (hook_name.search(os.path.basename(normalized(word)))
                                                    or installed_hook in resolved(word))
                            for _, word, start, _ in executable):
                         return 'hard'
-                    evidence_index = len(tokens) - 1 if account_words and account_words[2] != 'account-auto' else -1
-                    name_source = source[:tokens[evidence_index][2]] if evidence_index >= 0 else source
                     plain_source = source == text and (plain_hook_source_command(source, tokens)
                                                        or source == custody_source and literal_read)
                     if not plain_source:
                         # An inert quoted-delimiter script cannot run a process or import a module; its names are file text.
-                        name_text = python_heredoc_shell(cat_heredoc_data(name_source), inert_only=True)
+                        name_text = python_heredoc_shell(cat_heredoc_data(source), inert_only=True)
                         # Only a pure literal text search keeps a hook name as data.
                         if ((hook_name.search(normalized(name_text)) or module_reference.search(name_text))
                                 and not literal_search_shell(source) and not text_search_only(source)):
                             return 'hard'
-                        names = executable if evidence_index < 0 else executable[:evidence_index]
+                        names = executable
                         for index, (name_raw, name, _, _) in enumerate(names):
                             interpreter = interpreter_name(name)
                             base = os.path.basename(name)
@@ -6162,27 +6066,10 @@ def receipt_custody(data, *, exact_forms=True, verified_cd=None):
                                 return 'hard'
                             if kind == 'c' and base in SHELL_INTERPRETERS and re.fullmatch("'[^']*'", arg_raw):
                                 continue
-                            if account_words:
-                                continue
                             # An expansion in a directory can change the script just as an expanded filename can.
                             if kind == 'script' and interpreter == 'python' and unresolved_shell_word(arg_raw):
-                                ledger_reads = {'path', 'status', 'gaps'}
-                                sub = arguments[operand + 1:operand + 2]
-                                read_ledger = bool(sub and sub[0][0] in ledger_reads)
-                                harness_ledger = '"${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/ledger.py"'
                                 batched = False
-                                if arg_raw == harness_ledger:
-                                    root = os.environ.get('CLAUDE_PLUGIN_ROOT', '')
-                                    if (not read_ledger or not re.fullmatch(
-                                            r'[ \t]*python3[ \t]+' + re.escape(harness_ledger)
-                                            + r'[ \t]+(?:path|status|gaps)[ \t]*\n?', raw)
-                                            or not os.path.isabs(root)
-                                            or Path(root).resolve() != hook.parent.parent):
-                                        return 'hard'
-                                    script = str(Path(root) / 'skills/ship/scripts/ledger.py')
-                                    if not ledger_path(Path(script)):
-                                        return 'hard'
-                                elif arg_raw == '"${CLAUDE_SKILL_DIR}/scripts/thread_reply.py"':
+                                if arg_raw == '"${CLAUDE_SKILL_DIR}/scripts/thread_reply.py"':
                                     skill = Path(os.environ.get('CLAUDE_SKILL_DIR', ''))
                                     expected = hook.parent.parent / 'skills/babysit'
                                     if not skill.is_absolute() or skill.resolve() != expected:
@@ -6229,10 +6116,10 @@ def receipt_custody(data, *, exact_forms=True, verified_cd=None):
                                         or installed_hook in resolved(script)
                                         or hook_name.search(os.path.basename(normalized(script)))):
                                     return 'hard'
-                                # Python runs `__main__.py` of a folder, and a copy of the receipt hook or of the
-                                # ledger keeps its file name, so a batch script is another regular `.py` file.
+                                # Python runs `__main__.py` of a folder, and a copy of the receipt hook keeps its
+                                # file name, so a batch script is another regular `.py` file.
                                 if batched and (not script.endswith('.py') or not regular_file(script)
-                                                or os.path.basename(script).casefold() in {'text_lint.py', 'ledger.py'}):
+                                                or os.path.basename(script).casefold() in {'text_lint.py'}):
                                     return 'hard'
                             elif unresolved_program(arg_raw, arg, code=kind == 'c'):
                                 return 'hard'
@@ -6284,7 +6171,7 @@ def receipt_custody(data, *, exact_forms=True, verified_cd=None):
                                 return 'hard'
                             hook_glob = hook_glob or globbed and glob_prefix(path, stores={hook_folder})
                             if ((globbed and glob_prefix(path, stores={hook_folder}))
-                                    or (index != evidence_index and (
+                                    or ((
                                         # The module name matters only where an interpreter could import it.
                                         (not plain_source and re.fullmatch(rf'(?:-m)?{module_name}', path)
                                          and any(interpreter_name(command) or command in SHELL_INTERPRETERS | {'uv', 'uvx'}
@@ -7076,539 +6963,6 @@ def reviewer_row_folders(tin, tool, globs, row_folders, blocked, deadline):
                     deny(blocked)
 
 
-def owed_file(data):
-    return STATE / 'owed' / (re.sub(r'[^\w.-]', '_', data.get('session_id') or 'unknown') + '.tsv')
-
-
-def run_identity(index, row):
-    return [index, hashlib.sha256(json.dumps(row).encode()).hexdigest()]
-
-
-def subagent_stop(data):
-    if LEDGER_ROLES.match(data.get('agent_type') or ''):
-        path = owed_file(data)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        cwd = data.get('cwd') or os.getcwd()
-        result = {'id': str(uuid.uuid4()), 'v': 2, 'stopped_at_ns': time.time_ns()}
-        for key in ('agent_id', 'agent_transcript_path'):
-            value = data.get(key)
-            if isinstance(value, str) and value.strip():
-                result[key] = value
-        try:
-            ledger = load_ledger()
-            home = ledger.ledger_path(cwd).resolve()
-            history = ledger.rows(home)
-            # Read the ledger once, so the open-run check and the run identity share one snapshot.
-            marks = [i for i, row in enumerate(history) if row[1] in ('run-start', 'run-end')]
-            if not marks or history[marks[-1]][1] != 'run-start':
-                return
-            result.update(ledger=str(home), run=run_identity(marks[-1], history[marks[-1]]))
-        except Exception:
-            # Always retain the notification, including when ledger access fails.
-            pass
-        with path.open('a') as fh:
-            fcntl.flock(fh, fcntl.LOCK_EX)
-            epoch = result['stopped_at_ns'] // 1_000_000_000
-            fh.write(f"{epoch}\t{data['agent_type']}\t{cwd}\t{json.dumps(result)}\n")
-
-
-def owed_result(owed, session, occurrences):
-    if len(owed) == 4:
-        return json.loads(owed[3])
-    line = '\t'.join(owed)
-    ordinal = occurrences.get(line, 0)
-    occurrences[line] = ordinal + 1
-    return {'id': 'legacy:' + hashlib.sha256(json.dumps([session, line, ordinal]).encode()).hexdigest()}
-
-
-class ReceiptIntegrityError(ValueError):
-    pass
-
-
-def account(ledger, notifications, receipts, session):
-    histories, occurrences = {}, {}
-    used = {json.dumps(value) for value in receipts.values()}
-    failures = []
-    for owed in notifications:
-        result = {}
-        try:
-            result = owed_result(owed, session, occurrences)
-            account_one(ledger, owed, result, receipts, session, histories, used)
-        except ReceiptIntegrityError:
-            raise
-        except Exception as exc:
-            failures.append((owed, result, exc))
-    return failures
-
-
-NON_GIT_LEDGER_FILES = 64
-NON_GIT_DIR_ENTRIES = 128
-NON_GIT_LEDGER_BYTES = 1024 * 1024
-
-
-def non_git_ledger_files(workspace):
-    def entries(directory):
-        with os.scandir(directory) as scan:
-            for index, entry in enumerate(scan):
-                if index >= NON_GIT_DIR_ENTRIES:
-                    raise ValueError(f'Too many entries in workspace directory: {directory}')
-                yield Path(entry.path)
-
-    def directory(path, *, linked_git=False):
-        try:
-            mode = path.lstat().st_mode
-        except FileNotFoundError:
-            return False
-        if linked_git and stat.S_ISREG(mode):
-            return False
-        if not stat.S_ISDIR(mode):
-            raise ValueError(f'Workspace ledger needs a real directory: {path}')
-        return True
-
-    def homes():
-        scratch = workspace / '.scratch'
-        root = scratch / 'ship-ledgers'
-        if directory(scratch) and directory(root):
-            for child in entries(root):
-                if re.fullmatch('[0-9a-f]{64}', child.name):
-                    if not stat.S_ISDIR(child.lstat().st_mode):
-                        raise ValueError(f'Workspace ledger needs a real directory: {child}')
-                    yield child
-        for child in entries(workspace):
-            mode = child.lstat().st_mode
-            if stat.S_ISLNK(mode):
-                raise ValueError(f'Workspace ledger needs a real directory: {child}')
-            if stat.S_ISDIR(mode):
-                git = child / '.git'
-                ship = git / 'ship'
-                home = ship / 'ledger'
-                if directory(git, linked_git=True) and directory(ship) and directory(home):
-                    yield home
-
-    count = 0
-    for home in homes():
-        for path in entries(home):
-            if path.name.endswith('.tsv'):
-                count += 1
-                if count > NON_GIT_LEDGER_FILES:
-                    raise ValueError('Too many workspace ledger files')
-                if not stat.S_ISREG(path.lstat().st_mode):
-                    raise ValueError(f'Workspace ledger needs a regular file: {path}')
-                yield path
-
-
-def non_git_rows(path, ledger, result_id):
-    def identity(value):
-        return (isinstance(value, list) and len(value) == 2
-                and type(value[0]) is int and isinstance(value[1], str))
-
-    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as source:
-        info = os.fstat(source.fileno())
-        if not stat.S_ISREG(info.st_mode):
-            raise ValueError(f'Workspace ledger needs a regular file: {path}')
-        if info.st_nlink != 1:
-            raise ValueError(f'Workspace ledger needs exactly one hard link: {path}')
-        if info.st_size > NON_GIT_LEDGER_BYTES:
-            raise ValueError(f'Workspace ledger exceeds its byte limit: {path}')
-        data = source.read(NON_GIT_LEDGER_BYTES + 1)
-    if len(data) > NON_GIT_LEDGER_BYTES:
-        raise ValueError(f'Workspace ledger exceeds its byte limit: {path}')
-    history = [line.split('\t') for line in data.decode('utf-8').splitlines() if line]
-    explicit = False
-    for row in history:
-        if (len(row) != 6 or not row[0].isascii() or not row[0].isdigit() or not row[1] or not row[4]
-                or (row[1] == 'run-start' and row[2] not in ledger.REQUIRED)):
-            raise ValueError(f'Malformed workspace ledger: {path}')
-        int(row[0])
-        if row[1] in ('account-result', 'correct-binding'):
-            marker = json.loads(row[5])
-            accounting = row[1] == 'account-result'
-            strings = ('result', 'step', 'evidence') if accounting else ('result', 'agent', 'reason')
-            identities = ('run',) if accounting else ('from', 'to')
-            if (not isinstance(marker, dict) or not all(isinstance(marker.get(field), str) for field in strings)
-                    or not all(identity(marker.get(field)) for field in identities)
-                    or (not accounting and ('swap' not in marker
-                                            or not isinstance(marker['swap'], (str, type(None)))))):
-                raise ValueError(f'Malformed workspace ledger marker: {path}')
-            explicit |= marker['result'] == result_id
-    return history, explicit
-
-
-def non_git_ledger_home(ledger, cwd, epoch, owner, result_id, git_error):
-    workspace = Path(cwd)
-    try:
-        canonical = workspace.is_absolute() and str(workspace) == cwd and workspace.resolve(strict=True) == workspace
-        if canonical:
-            try:
-                (workspace / '.git').lstat()
-            except FileNotFoundError:
-                pass
-            else:
-                canonical = False
-    except (OSError, RuntimeError, ValueError):
-        canonical = False
-    if not canonical:
-        raise git_error
-
-    # shortcut: lookup requires quiescent writers and has no I/O deadline; add a deadline for stalled filesystems.
-    count = 0
-    for path in non_git_ledger_files(workspace):
-        rows, has_marker = non_git_rows(path, ledger, result_id)
-        for i, row in enumerate(rows):
-            if row[1] not in ledger.MARKS and ledger.agent_key(row[2]) == owner:
-                count += 1
-                home, history, index, explicit = path, rows, i, has_marker
-    if count != 1:
-        raise ValueError(f'Found {count} workspace ledger rows for {owner[0]}@{owner[1]}; expected exactly one')
-    if explicit:
-        raise ValueError('Workspace ledger has an explicit marker for this pending result')
-    start = next((i for i in range(index - 1, -1, -1) if history[i][1] == 'run-start'), -1)
-    following = next((i for i in range(index + 1, len(history)) if history[i][1] == 'run-start'), len(history))
-    end = next((i for i in range(start + 1, following) if history[i][1] == 'run-end'), following)
-    when = int(epoch)
-    if (start < 0 or index >= end or when < int(history[start][0])
-            or (following < len(history) and when >= int(history[following][0]))
-            or (end < following and when > int(history[end][0]))):
-        raise ValueError('Notification or matched row falls outside the bound ship run')
-    return home, history, run_identity(start, history[start])
-
-
-def account_one(ledger, owed, result, receipts, session, histories, used):
-    epoch, agent, cwd = owed[:3]
-    result_id = json.dumps([session, cwd, result['id']])
-    if 'ledger' in result and result['run'] is None and result.get('v') != 2:
-        return
-    # Recorded results keep their ledger across branch changes.
-    try:
-        home = Path(result['ledger']) if 'ledger' in result else ledger.ledger_path(cwd).resolve()
-    except subprocess.CalledProcessError as exc:
-        ident = result.get('agent_id')
-        if (result.get('v') != 2 or not isinstance(ident, str) or not ident.strip()
-                or 'ledger' in result or 'run' in result or 'SHIP_LEDGER_DIR' in os.environ
-                or exc.cmd != ['git', '-C', cwd, 'rev-parse', '--abbrev-ref', 'HEAD']
-                or exc.returncode != 128 or not exc.stderr.startswith('fatal: not a git repository (or any ')):
-            raise
-        try:
-            home, history, run = non_git_ledger_home(ledger, cwd, epoch, (agent, ident), result_id, exc)
-        except (OSError, RuntimeError, RecursionError) as error:
-            raise ValueError(f'Workspace ledger lookup failed: {error}') from error
-        bound = {**result, 'ledger': str(home), 'run': run}
-        try:
-            return account_one(ledger, owed, bound, receipts, session, {home: history}, used)
-        except ReceiptIntegrityError as error:
-            # Main's non-git lookup failure leaves other receipts eligible for publication.
-            raise ValueError(str(error)) from error
-    if result.get('v') == 2 and 'run' in result and result['run'] is None:
-        raise ValueError('Pending result has a null run binding')
-    if not home.is_absolute() or home.resolve() != home:
-        raise ValueError('Recorded ledger must be an absolute path without symlinks')
-    if home not in histories:
-        histories[home] = ledger.rows(home)
-    history = histories[home]
-    starts = [i for i, row in enumerate(history) if row[1] == 'run-start']
-    if 'ledger' in result:
-        candidates = [i for i in starts if run_identity(i, history[i]) == result['run']]
-    else:
-        # Legacy notifications have no run identity: accept only one time-containing run.
-        candidates = []
-        for pos, start in enumerate(starts):
-            end = starts[pos + 1] if pos + 1 < len(starts) else len(history)
-            closed = next((r for r in history[start + 1:end] if r[1] == 'run-end'), None)
-            if int(history[start][0]) <= int(epoch) and (closed is None or int(epoch) <= int(closed[0])):
-                candidates.append(start)
-    if len(candidates) != 1:
-        raise ValueError(f'No unambiguous ship run in {cwd} for pending result {result["id"]}; restore the intended run')
-    start = candidates[0]
-    run = run_identity(start, history[start])
-    end = next((i for i in starts if i > start), len(history))
-    end = next((i for i in range(start + 1, end) if history[i][1] == 'run-end'), end)
-    if result_id in receipts:
-        saved = receipts[result_id]
-        if (not isinstance(saved, list) or len(saved) != 3
-                or not isinstance(saved[2], list) or not saved[2] or type(saved[2][0]) is not int):
-            raise ReceiptIntegrityError('Accounting receipt has an invalid shape')
-        if saved[0] != str(home) or saved[1] != run:
-            raise ReceiptIntegrityError('Accounting receipt names a different ledger or run')
-        index = saved[2][0]
-        if not 0 <= index < len(history) or saved[2] != run_identity(index, history[index]):
-            raise ReceiptIntegrityError('Accounting receipt row is missing or differs; restore the ledger evidence')
-        if not start < index < end and not ledger.accounting_row(history[index], result_id, run):
-            raise ReceiptIntegrityError('Accounting receipt row belongs to another run')
-        return
-    # Reserve an exact-result record before consuming an interchangeable ordinary review row.
-    candidates = sorted(range(start + 1, len(history)), key=lambda i:
-                        not ledger.accounting_row(history[i], result_id, run))
-    for i in candidates:
-        row = history[i]
-        explicit = ledger.accounting_row(row, result_id, run)
-        regular = i < end and row[1] not in ledger.MARKS
-        kind, ident = ledger.agent_key(row[2])
-        # A row binds only to the result whose agent ID it names. Records written before
-        # ID binding (no 'v') also accept a row without an ID, so in-flight runs still clear.
-        owner = (kind, ident) == (agent, result.get('agent_id')) or (
-            result.get('v') != 2 and kind == agent and ident is None)
-        if ((explicit and kind == agent) or (regular and owner)) and row[4] != 'owed' and int(row[0]) >= int(epoch) - 5:
-            identity = [str(home), run, run_identity(i, row)]
-            token = json.dumps(identity)
-            if token not in used:
-                receipts[result_id] = identity
-                used.add(token)
-                return
-    named = agent + (f'@{result["agent_id"]}' if result.get('agent_id') else '')
-    raise MissingReviewRow(f'Review results have no unused ledger row for agent {named}; pending result {result["id"]}',
-                           history[start][0])
-
-
-class MissingReviewRow(ValueError):
-    def __init__(self, message, start_epoch):
-        super().__init__(message)
-        self.start_epoch = start_epoch
-
-
-def findings_commands(ledger, pending, owed, failures, data):
-    # Emit guidance only. Stop never grants or executes these commands.
-    root = pending.parent.parent
-    with ledger.evidence_root(root.parent.resolve(strict=True) / root.name) as evidence_fd:
-        owed_fd = os.open('owed', ledger.DIRECTORY_FLAGS, dir_fd=evidence_fd)
-        try:
-            ledger.owed_status(owed_fd, pending.name)
-        finally:
-            os.close(owed_fd)
-    occurrences, transcripts = Counter(), Counter()
-    transcript_ids = {}
-    deadline = time.monotonic() + 5
-    for row in owed:
-        if time.monotonic() >= deadline:
-            return
-        if len(row) != 4:
-            # A split row can hide a sibling that shares the candidate's transcript.
-            return
-        try:
-            notice = json.loads(row[3])
-            identifier = notice.get('id')
-            source = notice.get('agent_transcript_path')
-            if source:
-                # A noncanonical sibling can still refer to the candidate's transcript.
-                source_path = Path(source)
-                if (not source_path.is_absolute() or source_path.parent.name != 'subagents'
-                        or source_path.parent.parent.name != pending.stem):
-                    return
-                info = source_path.stat()
-                if not stat.S_ISREG(info.st_mode):
-                    return
-                identity = (info.st_dev, info.st_ino)
-                transcript_ids[source] = identity
-                transcripts[identity] += 1
-        except (ValueError, AttributeError, RecursionError, TypeError, OSError):
-            return
-        if isinstance(identifier, str):
-            occurrences[identifier] += 1
-    budgets = {}
-    git_env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
-    git_env.update(GIT_ALLOW_PROTOCOL='', GIT_NO_LAZY_FETCH='1')
-    for row, result, error in failures[:20]:
-        if time.monotonic() >= deadline:
-            break
-        if not isinstance(error, MissingReviewRow):
-            continue
-        try:
-            epoch, agent, cwd = row[:3]
-            identifier = result['id']
-            if (occurrences[identifier] != 1 or not result.get('ledger') or not result.get('run')
-                    or ledger.notification_precedes_run(epoch, error.start_epoch)):
-                continue
-            transcript = ledger.recorded_transcript(pending, result)
-            identity = transcript_ids.get(str(transcript))
-            if transcripts[identity] != 1:
-                continue
-            text = '\n'.join(ledger.final_turn_text(transcript, int(epoch), budgets, expected_identity=identity,
-                                                    sole_turn=True).splitlines())
-            if re.search(r'```|~~~|\b(?:patch|diff|uncommitted|unstaged|staged|working tree)\b|[0-9a-f]{64}',
-                         text, re.I):
-                continue
-            subjects = re.findall(r'^[\s>*#_\-]*Reviewed commit[*_]*\s*:(.*)$', text, re.M | re.I)
-            verdicts = [match[1] for line in text.splitlines() if (match := ledger.VERDICT_LABEL.match(line))]
-            if len(subjects) != 1 or [value.strip().lower() for value in verdicts] != ['findings']:
-                continue
-            subject = re.search(r'^Reviewed commit:[ \t]+([0-9a-f]{40})[ \t]*$', text, re.M | re.I)
-            if subject is None:
-                continue
-            sha = subject[1].lower()
-            if set(match.lower() for match in re.findall(r'(?<![0-9a-f])[0-9a-f]{40}(?![0-9a-f])', text, re.I)) != {sha}:
-                continue
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                break
-            check = subprocess.run(['git', '--no-replace-objects', '-C', cwd, 'rev-parse', '--verify',
-                                    '--end-of-options', f'{sha}^{{commit}}'],
-                                   env=git_env, stdin=subprocess.DEVNULL, capture_output=True, timeout=remaining)
-            if check.returncode or check.stdout != (sha + '\n').encode('ascii'):
-                continue
-            command = shlex.join(['python3', str(ledger_script()), 'account', str(pending), identifier,
-                                  'review', f'{agent}@{result["agent_id"]}', sha, 'findings',
-                                  f'Findings for {identifier} at {datetime.fromtimestamp(int(epoch), timezone.utc).isoformat()}'])
-            words = own_account_call(data, command)
-            if words:
-                ledger.grant_request(words[1], words[2:])
-                yield command
-        except (ValueError, OSError, KeyError, TypeError, OverflowError, subprocess.SubprocessError):
-            continue
-
-
-def pending_summary(failures, session):
-    lines = []
-    occurrences = {}
-    for owed, result in failures[:20]:
-        if result is None:
-            try:
-                result = owed_result(owed, session, occurrences)
-            except ValueError:
-                result = {}
-        if not isinstance(result, dict):
-            result = {}
-        epoch, agent = (owed + ['unknown', 'unknown'])[:2]
-        identifier = result.get('id') or 'unknown'
-        if result.get('agent_id'):
-            agent += f'@{result["agent_id"]}'
-        try:
-            when = datetime.fromtimestamp(int(epoch), timezone.utc).isoformat()
-        except (ValueError, OverflowError, OSError):
-            when = 'unknown time'
-        lines.append(f'{identifier} {agent} {when}')
-    if len(failures) > 20:
-        lines.append(f'{len(failures) - 20} more results ({len(failures)} total pending)')
-    return '\n'.join(lines)
-
-
-def stop(data):
-    path = owed_file(data)
-    if data.get('stop_hook_active'):
-        return
-    listing = ''
-    commands = ''
-    pending_failures = []
-    try:
-        reminder = path.with_suffix('.stop-state')
-        try:
-            pending = path.open('r+')
-        except FileNotFoundError:
-            reminder.unlink(missing_ok=True)
-            return
-        with pending:
-            fcntl.flock(pending, fcntl.LOCK_EX)
-            owed = [line.split('\t') for line in pending.read().splitlines() if line]
-            if not owed:
-                reminder.unlink(missing_ok=True)
-                return
-            failures = [(row, None) for row in owed]
-            try:
-                ledger = load_ledger()
-                receipt_path = STATE / 'accounted.json'
-                # ponytail: one hook-state receipt lock serializes Stops; shard by ledger
-                # if concurrent Stop throughput matters. This never locks a legacy home.
-                with (STATE / 'accounted.lock').open('a') as lock:
-                    fcntl.flock(lock, fcntl.LOCK_EX)
-                    receipts = ledger.load_receipts(receipt_path)
-                    before = receipts.copy()
-                    pending_failures = account(ledger, owed, receipts, str(path))
-                    if not pending_failures or receipts != before:
-                        ledger.publish(receipt_path, receipts)
-                    if pending_failures:
-                        failures = [(row, result) for row, result, _ in pending_failures]
-                        raise pending_failures[0][2]
-            except Exception as accounting_error:
-                listing = '\n' + pending_summary(failures, str(path)) + '\n'
-                if pending_failures:
-                    # Scan while the pending lock still excludes a concurrent notice for the same transcript.
-                    try:
-                        commands = '\n'.join(findings_commands(ledger, path, owed, pending_failures, data))
-                    except Exception:
-                        # Optional guidance cannot suppress the Stop decision.
-                        commands = ''
-                rows = [row for row, _ in failures]
-                try:
-                    canonical = [row[:3] + [json.loads(row[3])] if len(row) == 4 else row for row in rows]
-                except ValueError:
-                    canonical = rows
-                fingerprint = hashlib.sha256(json.dumps(sorted(
-                    json.dumps(row, sort_keys=True) for row in canonical)).encode()).hexdigest()
-                try:
-                    try:
-                        previous = reminder.read_text()
-                    except FileNotFoundError:
-                        previous = None
-                    if previous == fingerprint:
-                        return
-                    reminder.write_text(fingerprint)
-                except OSError as reminder_error:
-                    raise ValueError(f'{accounting_error}; Stop reminder unavailable: {reminder_error}') from accounting_error
-                raise
-            # Clear only after every result has a successful accounting row.
-            # Keep this inode so concurrent SubagentStop writers share the lock.
-            reminder.unlink(missing_ok=True)
-            pending.seek(0)
-            pending.truncate()
-    except Exception as exc:
-        guidance = f'Run each verified findings command separately:\n{commands}\n' if commands else ''
-        unbound = sum(1 for _, result, _ in pending_failures if isinstance(result, dict)
-                      and result.get('v') == 2 and ('ledger' not in result or result.get('run') is None))
-        if unbound:
-            subject = '1 pending result lacks its' if unbound == 1 else f'{unbound} pending results lack their'
-            guidance += (f'{subject} original ledger or run binding. '
-                         'Restore the original bindings through an approved recovery route. '
-                         'These results give zero review credit. '
-                         'End this turn with a blocker report. Keep run completion on hold. ')
-        reason = f'Pending review evidence retained at {path}: {exc}. {listing}{guidance}'
-        if unbound and unbound == len(pending_failures):
-            print(json.dumps({'decision': 'block', 'reason': reason}))
-            return
-        record_scope = ('Record only results with their original ledger and run binding' if unbound
-                        else 'Record each result')
-        print(json.dumps({'decision': 'block', 'reason': reason +
-              'Resolve ledger access (set SHIP_LEDGER_DIR to an absolute permitted directory if needed). '
-              f'{record_scope} with `ledger.py append <step> <agent> <sha> <verdict> [note]` in its open run. '
-              'Use the exact agent identity, including @agent_id when present. '
-              'For a recorded result in a closed or earlier-branch run, use '
-              f'`python3 {shlex.quote(str(ledger_script()))} '
-              f"account {shlex.quote(str(path))} <result-id> <step> <agent> <sha> <verdict> '<evidence>'`; "
-              'this appends bookkeeping without reopening the run. '
-              'Run this command alone on one line with the evidence in single quotes. Never invent review evidence. '
-              'Use only the reviewed commit. A base SHA or patch digest gives zero review credit. '
-              'For a result on a frozen, uncommitted patch, use '
-              f'`python3 {shlex.quote(str(ledger_script()))} account-patch {shlex.quote(str(path))} '
-              '<result-id> <absolute-patch-file>`. '
-              'For a stopped agent with only a readiness prompt, one ready reply, zero tool calls and no review labels, use '
-              f'`python3 {shlex.quote(str(ledger_script()))} account-void {shlex.quote(str(path))} <result-id>`. '
-              'A void row gives zero review or completion credit. '
-              'Keep other results without a verified reviewed commit pending. '
-              'Link a later review on the run board. Keep the original subject and verdict. '
-              'The link gives zero accounting or review credit.'}))
-
-
-def compact(data):
-    lines = ['Context was compacted. Re-establish state from disk before you continue: run git status and '
-             'git diff --stat, re-read the active plan and run board, and never guess dropped state.']
-    try:
-        ledger = load_ledger()
-        cwd = data.get('cwd') or '.'
-        path = ledger.ledger_path(cwd)
-        run = ledger.open_run(path)
-        pending = owed_file(data)
-        if pending.exists() and pending.stat().st_size:
-            lines.append(f'Pending review evidence remains at {pending}. '
-                         'Account each result with ledger.py before declaring the run complete.')
-        if run:
-            missing, notice = ledger.gaps(run, ledger.git(cwd, 'rev-parse', 'HEAD'), cwd)
-            if notice:
-                lines.append(notice)
-            lines.append(f'Open ship run: {run[0][5]} (mode {run[0][2]}). Ledger: {path}. '
-                         f'Gaps: {" ".join(missing) or "none"}. The run note names the board path.')
-    except Exception as exc:
-        lines.append(f'Ledger resolution failed: {exc}. Pending review evidence remains at {owed_file(data)}. '
-                     'Restore ledger access or set SHIP_LEDGER_DIR to an absolute permitted directory before continuing.')
-    print('\n'.join(lines))
-
-
 def custody_read_after_error(data):
     """Prove a Bash read without calling the normal custody parser."""
     def canonical(path):
@@ -7681,8 +7035,6 @@ def guarded_pre(data):
     """Keep unexpected errors closed unless a Bash read passes classification and custody."""
     try:
         output = pre_output(data)
-        issue_account_grant(data)
-        # Print once, after every step that can still refuse.
         if output:
             print(json.dumps({'hookSpecificOutput': output}))
     except Exception:
@@ -7696,16 +7048,13 @@ def guarded_pre(data):
 
 
 if __name__ == '__main__':
-    mode = sys.argv[1] if len(sys.argv) > 1 else ''
-    handler = {'pre': guarded_pre, 'subagent-stop': subagent_stop, 'stop': stop, 'compact': compact}.get(mode)
+    handler = {'pre': guarded_pre}.get(sys.argv[1] if len(sys.argv) > 1 else '')
     if not handler:
         sys.exit(__doc__)
     try:
         payload = json.load(sys.stdin)
     except ValueError:
-        if mode == 'pre':
-            deny(PRE_INPUT_INVALID)
-        payload = {}
-    if mode == 'pre' and not isinstance(payload, dict):
+        deny(PRE_INPUT_INVALID)
+    if not isinstance(payload, dict):
         deny(PRE_INPUT_INVALID)
     handler(payload)

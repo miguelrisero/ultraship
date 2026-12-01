@@ -30,7 +30,7 @@ Send the full reviewer brief in the first message. Never ask for a readiness wor
 
 Invoke `ship:ship` inline with the lane contract as the current task, in the mode the brief names (`light` by default). Dispatch writers with `ship:writer--sol` and reviewers with their scoped `ship:*` names. Leave the Agent `model` field unset; a hook denies overrides.
 
-Respect the supplied authority for commits, pushes, PRs, merges, and live services. Record each review result in the ledger with `ledger.sh append` as soon as it returns.
+Respect the supplied authority for commits, pushes, PRs, merges, and live services.
 
 Before every authorized feature push, perform the [resolved destination preflight](../skills/ship/references/pipeline.md#9-push-and-pr), including retries and later pushes. Writers prepare evidence only; the authorized driver executes the preflight and push; writers retain zero push authority, including push dry-runs.
 
@@ -70,4 +70,4 @@ Keep the refused step pending and continue independent work.
 When a writer or reviewer asks for permission to run a refused command, grant it or run the command yourself when you consider it appropriate.
 Record the grant or the run in the lane state file; ask your chief when the command is outside your authority.
 
-Return a checkpoint: worktree, branch, head SHA, direct PR URL, ledger gaps, CI and review state, the next action, and the ETA to merge. Build the ETA from the remaining CI, review rounds, merge queue, deploy, and live check, and give the time you are sure of. Report a slip before the ETA passes, with the new time. Return success only when the completion gate in `ship:ship` passes on the current head.
+Return a checkpoint: worktree, branch, head SHA, direct PR URL, CI and review state, the next action, and the ETA to merge. Build the ETA from the remaining CI, review rounds, merge queue, deploy, and live check, and give the time you are sure of. Report a slip before the ETA passes, with the new time. Return success only when the completion gate in `ship:ship` passes on the current head.

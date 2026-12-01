@@ -1,6 +1,6 @@
 ---
 name: ship
-description: Ship a scoped engineering task through planned slices, frozen-SHA reviews, one fix batch, a CI-green pull request, and a ledger-backed completion gate. Invoke for an explicit /ship:ship request or a chief lane contract. Modes full (default), light, goal, help.
+description: Ship a scoped engineering task through planned slices, frozen-SHA reviews, one fix batch, a CI-green pull request, and an exact-head completion gate. Invoke for an explicit /ship:ship request or a chief lane contract. Modes full (default), light, goal, help.
 argument-hint: "[full|light|goal] <task> | help"
 ---
 
@@ -64,7 +64,7 @@ Apply [scoped owner event verification](references/owner-decisions.md#scoped-own
 Preserve every other Input ban, reviewer MCP denial, and independent hook and tool restriction.
 
 - Read [roster](references/roster.md) before the first dispatch. Use each scoped `ship:*` agent and leave the Agent `model` field unset. A hook denies overrides.
-- On an unavailable agent, dispatch the next agent in its fallback chain and record the substitution in the ledger note.
+- On an unavailable agent, dispatch the next agent in its fallback chain and record the substitution on the run board.
 - If all admitted writer or planner seats are unavailable, retain the task as pending and report the missing seat.
 - Code goes to `ship:writer--sol`, one slice at a time, in the assigned worktree. Continue an existing writer with SendMessage for fixes on its slice.
 - Writers never push, run `/merge` or `gh pr merge`, deploy, publish, or release; commit grants permit local base-branch merges into their own lane branch.
@@ -92,116 +92,16 @@ The admitted battery STATIC part runs mutation checks, anchor checks, and select
 Preserve the host GO requirement and D1160 boundary.
 D6575, 2026-10-29: CoC coordination direction, separate from actual owner receipts.
 
-## Ledger
-
-Every run keeps a ledger with `${CLAUDE_SKILL_DIR}/scripts/ledger.py`:
-
-```bash
-python3 "${CLAUDE_SKILL_DIR}/scripts/ledger.py" run-start <full|light> <run-id> [board-path]
-python3 "${CLAUDE_SKILL_DIR}/scripts/ledger.py" append <step> <agent>@<agent-id> <sha> <verdict> [note]
-python3 "${CLAUDE_SKILL_DIR}/scripts/ledger.py" gaps
-python3 "${CLAUDE_SKILL_DIR}/scripts/ledger.py" run-anchor  # after a rewrite drops the current run base
-python3 "${CLAUDE_SKILL_DIR}/scripts/ledger.py" run-end
-```
-
-Append a row as soon as each review, panel, or CI round returns. Use the step names in [pipeline](references/pipeline.md). For a reviewer, triage, or verifier result, write the agent as `<agent-type>@<agent-id>`, with the agent ID from that agent's launch result or task notification.
-
-Each required review step needs a non-`owed` row with a declared Ship reviewer seat and the reviewed commit SHA. The [six history steps](references/pipeline.md#ledger-review-evidence) require a reviewed commit between the run base and HEAD, inclusive. In full mode, `closing` requires the exact HEAD commit. `run-end` refuses while any required step has a gap.
-
-`append` trusts the supplied agent name; the role check detects label errors only. Stop binds each result only to a row with its own agent ID, so close results never take each other's rows. A pending record from an older hook also accepts a row without an ID. Stop retains pending reviewer evidence until each result has a successful accounting row in its bound run, including a successfully closed run. Persistent hook-state receipts consume each row once across Stop cycles. Keep hook-state receipts with the pending evidence.
-
-Each pending result keeps its recorded ledger path and run identity across branch changes. For a completed result whose original run is closed, record its actual review outcome with:
-
-```bash
-python3 "${CLAUDE_SKILL_DIR}/scripts/ledger.py" account <pending.tsv> <result-id> <step> <agent> <sha> <verdict> <evidence>
-```
-
-Copy both paths from the Stop diagnostic; run the command alone on one line with evidence in single quotes.
-
-Use the pending file and result ID from the Stop diagnostic. Supply the actual agent, reviewed SHA, verdict and evidence from the completed result. The command appends an `account-result` record to the recorded ledger. It preserves all existing rows and the run's closure, and exact retries append nothing. This bookkeeping covers only the named result; it grants no pipeline step, review or completion evidence of its own. Never reopen a closed run or invent review rows to clear Stop.
-
-Use a complete result-specific command from Stop when it supplies one. Stop prints it only for findings tied to an explicit reviewed commit and the original ledger and run.
-
-A base commit does not identify a reviewed patch. For a result on a frozen, uncommitted patch, run:
-
-```bash
-python3 "${CLAUDE_SKILL_DIR}/scripts/ledger.py" account-patch <pending.tsv> <result-id> <absolute-patch-file>
-```
-
-The command reads the subject and verdict from the reviewer's transcript and hashes the patch file itself. The transcript must hold one prompt and no later turn. The review turn must end with a blank line and an unindented two-line record: `Patch SHA-256: <digest>` (or `Reviewed patch SHA-256:`) and `Verdict: pass` or `Verdict: findings`. Emphasis and backticks around the label and digest are allowed. The record cannot be the first line of the turn. The turn must name no other SHA-256 digest and no other line with a `Verdict:` or `Overall:` label, in any container. A blank line holds only spaces or tabs. A `Reviewed commit:` label with a full or abbreviated commit SHA anywhere in a line, any code fence (three backticks or tildes), or an HTML comment, `<pre>`, `<script>`, `<style>` or `<textarea>` block leaves the result pending. The digest must equal the file's digest. The patch path must be absolute and canonical, and no path component may be a symlink. The file must be a regular file of at most 64 MiB. The command records `patch:<digest>` as the subject; a base commit gets no row. The result also needs its recorded agent, ledger and run.
-Use `account-void <pending.tsv> <result-id>` for a stopped agent whose transcript has only the readiness prompt and one `ready` reply. The prompt is ``Return the single word `ready` `` with an optional `and nothing else` and final period. The command checks the session, the agent ID, and the absence of tool calls and review labels. A void row gives zero review or completion credit.
-
-Record a later independent review separately on the run board. Link the pending result ID, original subject and verdict, and later reviewed commit and result. The link grants zero accounting, review, or publication credit.
-
-When Stop reports a missing original ledger or run binding, end the turn with a blocker report. Keep run completion on hold. Restore the original binding through an approved recovery route before crediting that result.
-
-Use `account-auto` only after verifying the commit and verdict for every result in the pending file:
-
-```bash
-python3 "${CLAUDE_SKILL_DIR}/scripts/ledger.py" account-auto "<pending.tsv>"
-```
-
-The ship hook issues a single-use grant for the exact accounting command and the caller's session. The grant expires after 15 minutes. An identical call while the grant is live reuses it and keeps its issue time. Run a fresh tool call if the grant expires or the command fails. Use the literal script and pending paths from the Stop diagnostic in every accounting command.
-
-Run the command alone on one line. Start exactly one line in the review result with `Verdict:` or `OVERALL:`. The label permits leading whitespace and Markdown markers, as in `**OVERALL:** PASS`. The command matches labels and whole verdict words without regard to case.
-
-The command reads the transcript at an absolute path without symlinks, ending in `<session>/subagents/agent-<agent-id>.jsonl`. The recorded path must match its normalized and resolved forms. A path with `.` or `..` segments or repeated slashes leaves the result pending. The session matches the pending file's stem. The agent ID matches the recorded result.
-
-The review turn must contain exactly one distinct 40-digit hexadecimal commit SHA. The command counts SHAs between Markdown underscores or backticks. A SHA has no adjacent hexadecimal digits. The ledger binds each parsed turn to one result. A second notice for the same turn stays pending.
-
-The command strips Markdown markers and whitespace from the value on the label line. The first word must be a verdict word. The command recognizes `pass` as positive and `fail`, `failed`, `fails`, `failing`, `failure`, and `findings` as negative. A `pass` value permits only one verdict word and excludes negations: `not`, `no`, `never`, `without`, and words ending in `n't`. The command records `findings` for a negative value that contains `findings`, or `fail` for other negative values.
-
-For `Verdict: blocked`, give one `Reason: <reason>` line and the commit named in the brief. The command records a blocked accounting row with the reason and commit in its evidence. The row gives zero review, pipeline, or completion credit. Account for a continued turn under its own result ID while the run stays open.
-
-The command requires exactly one `run-start` row that matches the recorded run before it accepts a receipt or an `account-result` row. The receipt must name the same ledger and run. The receipt row must follow the recorded `run-start`. The first `run-end` or next `run-start`, if present, ends the range. The result's own `account-result` row can also satisfy the receipt outside that range. The plain `account-auto <pending.tsv>` form leaves the result pending if any required evidence is missing or differs. The plain form also leaves it pending if the verdict label repeats or the verdict value mixes positive and negative words.
-
-Use `--fail-unparsed` to account for legacy results with a bound transcript and one of three parse failures:
-
-```bash
-python3 "${CLAUDE_SKILL_DIR}/scripts/ledger.py" account-auto --fail-unparsed "<pending.tsv>"
-```
-
-- `expected one commit`
-- `expected one verdict`
-- `transcript parse error`
-
-For these failures, the command records `fail` with SHA `0000000000000000000000000000000000000000`. The row names the transcript path, the epoch and the reason. It grants no pipeline step, review or completion evidence. All binding and accounting checks still apply. Other failures stay pending. Results with a clear commit and verdict keep their normal outcomes.
-
-Run Stop to publish the receipts. `account-auto` reports new ledger records, existing records that await Stop, and records with a Stop receipt separately.
-
-For a retained v2 result that lacks the ledger or run field and has no Stop receipt, `account-auto` prints an `orphaned` diagnostic. It includes the result ID, agent, recorded transcript path, reason, and an empty SHA. The command leaves the result pending and gives it zero review credit. Stop still applies its existing matching rules. A fresh review with a new agent ID covers its own result only.
-
-When an accounted result is bound to another result's row, move its credit with:
-
-```bash
-python3 "${CLAUDE_SKILL_DIR}/scripts/ledger.py" correct-binding "<pending.tsv>" <result-id> <ledger-line> '<reason>'
-```
-
-The line is the 1-based line of the correct review row in the bound ledger file, in the same run and with the same agent column. The command refuses a ledger with blank lines or other line breaks. The command appends a `correct-binding` audit row first and never rewrites earlier rows. It then moves the receipt; when another result holds the target row, the two results swap rows. A retry after a crash appends no second audit row, and an exact retry after success changes nothing.
-
-`correct-binding` also accepts the result's own `account-result` row. Run Stop to publish the result's receipt before using `correct-binding`.
-
-A linked checkout with an external common Git directory uses an existing workspace `.scratch/ship-ledgers` with checkout and branch isolation. The resolver uses the managed workspace root for a nested checkout and preserves a sole existing local snapshot. First use imports the legacy branch history and open run once, with canonical path and SHA256 provenance. The sole driver must hold run custody and retire old writers before import; old legacy writers can race the snapshot. Import needs legacy read permission and local write permission. All subsequent access uses the local ledger. Full checkouts retain the common-directory default. Ambiguous layouts require an absolute `SHIP_LEDGER_DIR`; the override directly contains branch files. See [ledger storage and permissions](../../README.md#hooks).
-
 ## Completion gate
 
-Anchor every claim to the current pushed head SHA:
+All conditions must hold on the current pushed head SHA:
 
-```bash
-gh pr view "<PR URL>" --json isDraft,headRefOid,statusCheckRollup,reviewDecision,mergeStateStatus
-gh pr checks "<PR URL>" --required
-```
-
-All conditions must hold:
-
-1. The intended head is pushed and the working tree is clean.
-2. Required CI passes on that head. For ready status and `/merge`, apply [Babysit's queue check rule](../babysit/SKILL.md#one-round) only to checks that start after `/merge`. Require those checks before the actual merge. An empty required-check list means CI did not start.
-3. Reviews cover that head, and every P0 and P1 finding is fixed or answered with evidence.
-4. Better Review and human threads are resolved: zero unresolved threads.
-5. End-to-end evidence covers that head at the deepest safe level.
-6. `ledger.py gaps` reports none, and `run-end` succeeds.
+1. The head is pushed and the working tree is clean.
+2. `bash "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/watch-checks.sh" <PR> 0 0` exits 0: every required check is green at that head. For ready status and `/merge`, apply [Babysit's queue check rule](../babysit/SKILL.md#one-round) only to checks that start after `/merge`. Require those checks before the actual merge.
+3. An independent review covers that head, and every P0 and P1 finding is fixed or answered with evidence.
    Require both [important planning](references/pipeline.md#important-planning) results only for important plans, including in light mode.
-7. Every UI PR passes the [real-browser premerge gate](references/pipeline.md#ui-browser-gate); the default route requires the current pushed head and matching preview.
+4. Every review thread is dispositioned: zero unresolved Better Review and human threads.
+5. Every UI PR passes the [real-browser premerge gate](references/pipeline.md#ui-browser-gate); the default route requires the current pushed head and matching preview.
    This includes dashboard `frontend/app/**`, UI-affecting frontend design-package changes, and marketing UI through its existing Vercel preview route.
    Only when preview sign-in requires secret handling, accept qualified local real-browser evidence under the pipeline's conditional local route.
    Require the same exact pushed head, Chromium interaction, synthetic isolation, safe screenshot evidence, and post-check head equality on that route.

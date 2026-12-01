@@ -500,29 +500,6 @@ class PreciseMatcherTests(unittest.TestCase):
             with self.subTest(agent_type=agent_type):
                 self.assert_not_denied(command, agent_type)
 
-    def test_bound_ledger_path_keeps_exact_call_requirement(self):
-        ledger = self.cwd / 'accounting-helper.py'
-        with patch.object(ultraship, 'ledger_script', return_value=ledger):
-            for binding, target in ((f'P={ledger}', '"$P"'), (f'P={ledger.parent}', '"$P/accounting-helper.py"')):
-                command = f'set -eu\n{binding}\npython3 {target} {{subcommand}}\nprintf "%s" "done"'
-                for agent_type in ('', 'ship:driver'):
-                    with self.subTest(target=target, agent_type=agent_type):
-                        for subcommand in ('path', 'status', 'gaps'):
-                            self.assert_not_denied(command.format(subcommand=subcommand), agent_type)
-                self.assert_denied(command.format(subcommand='account-auto'), 'ship:writer--sol')
-
-    def test_harness_ledger_reads_require_the_active_plugin_root(self):
-        base = 'python3 "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/ledger.py"'
-        with patch.dict(os.environ, {'CLAUDE_PLUGIN_ROOT': str(PLUGIN)}):
-            for agent_type in ('', 'ship:driver'):
-                for subcommand in ('path', 'status', 'gaps'):
-                    with self.subTest(agent_type=agent_type, subcommand=subcommand):
-                        self.assert_not_denied(f'{base} {subcommand}', agent_type)
-                self.assert_denied(f'{base} account-auto', agent_type)
-                self.assert_denied(f'CLAUDE_PLUGIN_ROOT={self.cwd}; {base} status', agent_type)
-        with patch.dict(os.environ, {'CLAUDE_PLUGIN_ROOT': str(self.cwd)}):
-            self.assert_denied(f'{base} status')
-
     def test_git_takes_a_run_time_value_only_as_a_message_ref_or_names_only_folder(self):
         for command in ('git tag -a -F "$(cat name.txt)" probe', 'git checkout --pathspec-from-file="$(cat name.txt)"',
                         'git log -n "$N" --output=x'):
@@ -593,18 +570,6 @@ class PreciseMatcherTests(unittest.TestCase):
                      '{!**/tests/mutation/**,x}', '{x,!**/tests/mutation/**}'):
             with self.subTest(glob=glob):
                 self.assertEqual(self.reviewer_grep(glob=glob).get('permissionDecision'), 'deny')
-
-    def test_grant_refusal_after_checks_prints_one_document(self):
-        output = io.StringIO()
-        event = {'cwd': str(self.cwd), 'session_id': 'precise', 'agent_type': '', 'tool_name': 'Bash',
-                 'tool_input': {'command': 'ls ~/.local/state/ultraship/'}}
-        with (patch.object(ultraship, 'pre_output', return_value={'hookEventName': 'PreToolUse',
-                                                                  'additionalContext': 'S2: x'}),
-              patch.object(ultraship, 'issue_' + 'account_grant', side_effect=lambda _: ultraship.deny('refused')),
-              redirect_stdout(output), redirect_stderr(io.StringIO())):
-            with self.assertRaises(SystemExit):
-                ultraship.guarded_pre(event)
-        self.assertEqual(json.loads(output.getvalue())['hookSpecificOutput']['permissionDecision'], 'deny')
 
     def reviewer_grep(self, **fields):
         return self.decide(agent_type='ship:reviewer--sol', tool='Grep',

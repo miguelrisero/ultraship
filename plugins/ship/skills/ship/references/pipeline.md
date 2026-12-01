@@ -1,6 +1,6 @@
 # Ship pipeline
 
-Each step names its ledger `step`. Light mode runs steps 1, 3, 5, 7, 9, 10, and 12.
+Light mode runs steps 1, 3, 5, 7, 9, 10, and 12.
 Apply the [important planning gate](#important-planning) in either mode when its scope applies.
 
 At any owner-dependent step, apply [owner decisions](owner-decisions.md). Record the Input and blocked scope on the board. Continue independent work without claiming the dependent step passes. Keep external CI/deploy waits tied to their run identities.
@@ -39,40 +39,26 @@ An explicit repository-root path does not authorize broader discovery.
 
 Preserve execution admission and the reviewer MCP ban under the [scoped decision route](owner-decisions.md#scoped-owner-event-verification).
 
-| # | Step | Ledger step | Agents |
-|---|---|---|---|
-| 1 | Guard the branch, open the run | `run-start` | driver |
-| 2 | Plan and premises | `plan` | `planner--opus` (normal), `planner--fable52` (important and P0) |
-| 3 | Slices | `slices` | `writer--sol`, `reviewer--sol` |
-| 4 | High panel on the frozen branch | `panel-high` | `ship:panel high` |
-| 5 | Simplify and deep review, in parallel | `simplify`, `deep-review` | `ship:review simplify`, `ship:review` |
-| 6 | Select findings | `select` | `reviewer--sol` |
-| 7 | One fix batch and one fix read | `fix-read` | `writer--sol`, `reviewer--sol` |
-| 8 | Final panel | `panel-final` | `ship:panel final` |
-| 9 | Push, PR, merge main, full checks | `pr` | driver |
-| 10 | Babysit to green | `babysit` | `ship:babysit` |
-| 11 | Closing pass | `closing` | `reviewer--sol` |
-| 12 | Completion gate | `gate` | driver |
-| 13 | Handoff | — | driver |
-
-### Ledger review evidence
-
-Record `<seat>@<agent-id>` and the actual reviewed commit in each new review row.
-Use a nonempty agent ID with neither whitespace nor `@`.
-The ledger checks the seat against the Ship reviewer agent files and also accepts a bare declared seat.
-For `panel-high`, `simplify`, `deep-review`, `select`, `fix-read`, and `panel-final`, use a commit between the run base and HEAD, inclusive, by Git ancestry.
-The latest `run-anchor` supplies the run base when present. Otherwise, the `run-start` row supplies it.
-If the run base leaves HEAD history, run `ledger.py run-anchor` to record the current HEAD.
-Repeat the six history reviews that apply to the run mode. Only rows after the latest anchor qualify for those steps.
-In full mode, record `closing` at HEAD. Light mode has no `closing` step.
-Use a full commit SHA or an unambiguous abbreviated commit SHA. The ledger accepts uppercase hexadecimal digits.
-`append` trusts the supplied agent name; the role check detects label errors only.
+| # | Step | Agents |
+|---|---|---|
+| 1 | Guard the branch | driver |
+| 2 | Plan and premises | `planner--opus` (normal), `planner--fable52` (important and P0) |
+| 3 | Slices | `writer--sol`, `reviewer--sol` |
+| 4 | High panel on the frozen branch | `ship:panel high` |
+| 5 | Simplify and deep review, in parallel | `ship:review simplify`, `ship:review` |
+| 6 | Select findings | `reviewer--sol` |
+| 7 | One fix batch and one fix read | `writer--sol`, `reviewer--sol` |
+| 8 | Final panel | `ship:panel final` |
+| 9 | Push, PR, merge main, full checks | driver |
+| 10 | Babysit to green | `ship:babysit` |
+| 11 | Closing pass | `reviewer--sol` |
+| 12 | Completion gate | driver |
+| 13 | Handoff | driver |
 
 ## 1. Guard and open
 
 1. Confirm the repository, a clean owned worktree, GitHub access, and a branch based on current remote main.
 2. Stop on the default branch. Create a branch and worktree first.
-3. Run `ledger.py run-start <mode> <run-id> [board-path]`. Reuse an open run on the same branch.
 
 **Known custody limits:** The shell scan has gaps for heredoc comments, multiline arithmetic shifts, parameter quotes, and interpreter input from a pipe.
 It also has gaps for Git output options, abbreviated GNU sed options, renamed or hard-linked writer files, and zsh special parameters.
@@ -144,9 +130,9 @@ Repeat both rounds if the plan or its evidence changes after confirmation and th
 On exhaustion, keep the plan and dependent slices pending. Report the unresolved issue and the next permitted action to the superior.
 Continue independent work. Route owner decisions through the [existing contract](owner-decisions.md) and preserve [execution admission](../SKILL.md#execution-admission).
 
-Record each result under `plan-refute` or `plan-confirm` as it returns.
+Record each `plan-refute` and `plan-confirm` result on the run board as it returns.
 Use the exact `agent-type@agent-id`, repository SHA, verdict, and frozen plan digest.
-Record a passing `plan` row only after both rounds qualify. Keep dependent slices pending until then.
+Mark planning passed on the board only after both rounds qualify. Keep dependent slices pending until then.
 The review gives zero authority for implementation or publication.
 
 ## 3. Slices
@@ -167,15 +153,13 @@ For each slice, in order:
 3. Dispatch `reviewer--sol` on the slice diff at that SHA.
 4. Send real P0 and P1 findings back to the same writer. Commit the fixed slice.
 
-Append one `slices` row when the last slice is committed. Note the slice count and SHAs.
-
 ## 4. High panel
 
-Freeze the branch head. Run `ship:panel high` on the branch diff against the conformance snapshot. Append the row before you act on it.
+Freeze the branch head. Run `ship:panel high` on the branch diff against the conformance snapshot.
 
 ## 5. Simplify and deep review
 
-Freeze the branch head. Run `ship:review simplify` and `ship:review` on the same SHA, in parallel. Append one row for each.
+Freeze the branch head. Run `ship:review simplify` and `ship:review` on the same SHA, in parallel.
 
 ## 6. Select findings
 
@@ -246,7 +230,7 @@ Apply existing push holds and preflight requirements even for a draft.
 
 ## 10. Babysit
 
-Run `ship:babysit` on the PR until required CI is green and zero threads are unresolved. Append one row per round, and a final `babysit` row with verdict `pass`.
+Run `ship:babysit` on the PR until required CI is green and zero threads are unresolved.
 Complete the applicable [UI browser gate](#ui-browser-gate) before the completion gate or any merge command.
 
 ### UI browser gate
@@ -313,7 +297,7 @@ Dispatch `reviewer--sol` on the first-parent commits since the last reviewed SHA
 
 ## 12. Completion gate
 
-Run the gate in `SKILL.md`. Append `gate` with the head SHA, then run `ledger.py run-end`.
+Run the gate in `SKILL.md`.
 
 ## 13. Handoff
 
