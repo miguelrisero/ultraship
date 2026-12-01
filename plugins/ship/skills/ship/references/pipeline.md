@@ -130,9 +130,9 @@ Repeat both rounds if the plan or its evidence changes after confirmation and th
 On exhaustion, keep the plan and dependent slices pending. Report the unresolved issue and the next permitted action to the superior.
 Continue independent work. Route owner decisions through the [existing contract](owner-decisions.md) and preserve [execution admission](../SKILL.md#execution-admission).
 
-Record each result under `plan-refute` or `plan-confirm` as it returns.
+Record each `plan-refute` and `plan-confirm` result on the run board as it returns.
 Use the exact `agent-type@agent-id`, repository SHA, verdict, and frozen plan digest.
-Record a passing `plan` row only after both rounds qualify. Keep dependent slices pending until then.
+Mark planning passed on the board only after both rounds qualify. Keep dependent slices pending until then.
 The review gives zero authority for implementation or publication.
 
 ## 3. Slices

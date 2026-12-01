@@ -7,12 +7,10 @@ import io
 import json
 import time
 import os
-import pwd
 import re
 import subprocess
 import tempfile
 import unittest
-from types import SimpleNamespace
 from unittest.mock import patch
 import shlex
 import sys
@@ -269,7 +267,6 @@ class CompoundReadHookTests(unittest.TestCase):
         self.cwd = home / 'repo'
         self.cwd.mkdir()
         self.enterContext(patch.dict(os.environ, {'HOME': str(home), 'XDG_STATE_HOME': str(self.state)}))
-        self.enterContext(patch.object(pwd, 'getpwuid', return_value=SimpleNamespace(pw_dir=str(home))))
         self.enterContext(patch.object(ultraship, 'STATE', self.state / 'ultraship'))
         self.enterContext(patch.object(ultraship.subprocess, 'run', side_effect=AssertionError('fixture ran a process')))
 
@@ -315,7 +312,6 @@ class WriterNodeTests(unittest.TestCase):
         self.state = self.home / 'state'
         self.enterContext(patch.dict(os.environ, {'HOME': str(self.home), 'XDG_STATE_HOME': str(self.state),
                                                    'CLAUDE_CONFIG_DIR': str(self.cwd / '.claude')}))
-        self.enterContext(patch.object(pwd, 'getpwuid', return_value=SimpleNamespace(pw_dir=str(self.home))))
         self.enterContext(patch.object(ultraship, 'STATE', self.state / 'ultraship'))
         self.enterContext(patch.object(ultraship.subprocess, 'run', side_effect=AssertionError('fixture ran a process')))
 
@@ -340,7 +336,7 @@ class WriterNodeTests(unittest.TestCase):
         self.assert_denied('node --unknown-option example.mjs', 'inline interpreter code rule')
 
 
-class AccountGrantTests(unittest.TestCase):
+class PreCallerTests(unittest.TestCase):
     def setUp(self):
         temporary = self.enterContext(tempfile.TemporaryDirectory())
         self.state = Path(temporary).resolve() / 'custom-state'
@@ -348,7 +344,6 @@ class AccountGrantTests(unittest.TestCase):
         self.cwd.mkdir()
         self.enterContext(patch.dict(os.environ, {'HOME': temporary, 'XDG_STATE_HOME': str(self.state)}))
         self.enterContext(patch.object(ultraship, 'STATE', self.state / 'ultraship'))
-        self.enterContext(patch.object(pwd, 'getpwuid', return_value=SimpleNamespace(pw_dir=temporary)))
 
     def assert_custody_denial(self, event, reason):
         output = io.StringIO()
@@ -395,16 +390,11 @@ class AccountGrantTests(unittest.TestCase):
                     {'agent_type': 'general-purpose', 'tool_name': 'Bash', 'tool_input': {'command': command}},
                     'Only the driver and the main session touch row-reanchor admission records (custody rule). '
                     'Report the blocked scope to the driver.')
-        for caller in ('', 'general-purpose'):
-            for command in ('ls ~/.local/state/ultraship/owed/', 'wc -l ~/.local/state/ultraship/owed/session-1.tsv'):
-                with self.subTest(caller=caller, command=command):
-                    self.assert_account_command_allowed(command, caller=caller)
 
     def test_bash_ordinary_paths_allow_every_caller(self):
         for caller in ('ship:writer--sol', 'ship:driver', ''):
             for command in ('PATH="/home/miguel/.local/share/uv-0.12/bin:$PATH" make openapi api-types preview-mask-sql',
                             'PATH="${HOME}/.local/bin:${PATH}" make -r test',
-                            'ls ' + str(self.state / 'ultraship/owed/x.tsv'),
                             'ls ' + os.environ['HOME'], 'ls /'):
                 with self.subTest(caller=caller, command=command):
                     output = io.StringIO()

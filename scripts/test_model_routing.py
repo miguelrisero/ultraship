@@ -130,7 +130,7 @@ class ImportantPlanningContractTests(unittest.TestCase):
             'Confirm the exact final plan against its evidence and falsifiers',
             'Keep the plan pending if either round is missing, blocked, incomplete, or stale',
             'Keep unresolved material contradictions pending',
-            'Record a passing `plan` row only after both rounds qualify',
+            'Mark planning passed on the board only after both rounds qualify',
             'Repeat both rounds if the plan or its evidence changes after confirmation',
         ):
             with self.subTest(requirement=requirement):
