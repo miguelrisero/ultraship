@@ -4433,19 +4433,47 @@ def pr_comment_body_removed(command):
 WATCH_CHECKS = Path(__file__).resolve().parents[1] / 'skills/ship/scripts/watch-checks.sh'
 MERGE_LINE = re.compile(r'(?im)^[\s\ufeff]*/merge(?:\s|$)')
 MERGE_WAIT = (' Wait until the PR is ready and its required checks are green, then post `/merge` again.'
-              ' Post an ordinary reply with `--body-file <absolute path>` while CI is pending.')
+              ' Post an ordinary reply with `--body-file <absolute path>`, or `-F body=@<absolute path>` with'
+              ' `gh api`, while CI is pending.')
 MERGE_UNPARSED = ('the hook could not parse the PR number and repository of a `/merge` comment. '
                   'Name the PR by URL, or add `--repo`, and post the comment again. '
                   'Post an ordinary reply with `--body-file <absolute path>`.')
 COMMENT_WRITERS = (['pr', 'comment'], ['issue', 'comment'], ['pr', 'review'])
-COMMENT_OPTIONS = {'--body': 'b', '--body-file': 'F', '--repo': 'R', '--field': 'F', '--raw-field': 'f', '--input': 'I'}
-API_COMMENTS = re.compile(r'(?:issues|pulls)/(?:([^/]*)/)?comments(?:/|$)')
+COMMENT_OPTIONS = {'--body': 'b', '--body-file': 'F', '--repo': 'R'}
+API_COMMENTS = re.compile(r'(?:issues|pulls)/(?:([^/?#]*)/)?(?:comments|reviews)(?:[/?#]|$)')
+
+
+def unquoted(raw):
+    """Return the text of a shell word outside its single and double quotes."""
+    return re.sub(r'''\'[^']*\'|"(?:\\.|[^"\\])*"''', '', raw)
+
+
+def expands(raw):
+    """True when the shell can change a word: a variable, substitution, glob or brace outside gh placeholders."""
+    return bool(re.search(r'[$`]', outside_single_quotes(raw))
+                or re.search(r'[*?[{}]', re.sub(r'\{(?:owner|repo|branch)\}', '', unquoted(raw))))
+
+
+def body_file_text(argument, raw, alone, tokens):
+    """Read a body file, or return `/merge` unless the command can neither write nor hide the file."""
+    # Bash expands only an unquoted tilde prefix that ends at the first slash.
+    file = os.path.expanduser(argument) if re.match(r'~[A-Za-z0-9_.-]*/', raw) else argument
+    if (alone and sum(argument in token[1] for token in tokens) == 1
+            and not re.search(r'[$`*?[]', outside_single_quotes(raw)) and os.path.isabs(file) and os.path.isfile(file)
+            and not any(re.match(r'/(?:dev|proc)(?:/|$)', name)
+                        for name in (os.path.normpath(file), os.path.realpath(file)))):
+        try:
+            with open(file, errors='replace') as handle:
+                return handle.read(65537)  # GitHub limits a comment body to 65,536 characters.
+        except OSError:
+            pass
+    return '/merge'
 
 
 # shortcut: a text scan, so an inline body from a variable set in an earlier call passes; a same-command
 # substitution or assignment runs the check. A body file is read only in a lone command; a copy, `mv` or other
 # step runs the check instead.
-# A `gh api graphql` comment mutation also passes. Upgrade to a merge-bot check on GitHub.
+# A `gh api graphql` query read from a file also passes. Upgrade to a merge-bot check on GitHub.
 def merge_comment_targets(command):
     """Return the PR word and `--repo` value of each gh comment write whose body is or can be `/merge`."""
     folded = re.sub(r'''['"\\]''', '', command).casefold()
@@ -4471,9 +4499,9 @@ def merge_comment_targets(command):
         set(raw) <= set(';&|()`\n') and not set(raw) & set('<>') or set(raw) <= set('<>&|') and '<' in raw
         for raw, _, _, _ in tokens)
     targets = []
-    for index, (_, word, _, _) in enumerate(tokens):
-        if os.path.basename(word) != 'gh':
-            continue
+    for index, (first, word, _, _) in enumerate(tokens):
+        if os.path.basename(word) != 'gh' and not expands(first):
+            continue  # A word the shell can change can be `gh`.
         path, raws, values, repo, options, position = [], [], [], None, True, index + 1
         while position < len(tokens):
             raw, value, _, end = tokens[position]
@@ -4489,9 +4517,9 @@ def merge_comment_targets(command):
                 continue  # A file descriptor number before a redirect.
             if options and value == '--':
                 options = False
-            elif options and value.startswith('-') and re.search(
-                    r'[{}]', re.sub(r'''\'[^']*\'|"(?:\\.|[^"\\])*"''', '', raw)):
-                values.append(('b', raw, '/merge'))  # Brace expansion can build any option, such as `--{body,x}=`.
+            elif options and value.startswith('-') and (
+                    re.search(r'[{}]', unquoted(raw)) or re.search(r'[$`]', outside_single_quotes(raw).split('=')[0])):
+                values.append(('b', raw, '/merge'))  # The shell can build any option, such as `--{body,x}=`.
             elif options and value.startswith('--'):
                 name, equals, argument = value.partition('=')
                 if name in COMMENT_OPTIONS:
@@ -4502,7 +4530,7 @@ def merge_comment_targets(command):
             elif options and value.startswith('-') and value != '-':
                 # Short options group like pflag reads them: `-cb x` sets `-c` and gives `-b` the value `x`.
                 for offset in range(1, len(value)):
-                    if value[offset] in 'bFRf':
+                    if value[offset] in 'bFR':
                         argument = value[offset + 1:].removeprefix('=')
                         if not argument and position < len(tokens):
                             raw, argument = tokens[position][:2]
@@ -4512,54 +4540,45 @@ def merge_comment_targets(command):
             else:
                 path.append(value)
                 raws.append(outside_single_quotes(raw))
-        api = path[:1] == ['api']
-        if api:
-            endpoint = next((match for word in path[1:] if (match := API_COMMENTS.search(word))), None)
-            # An endpoint built from a variable or substitution can be a comments path.
-            if not endpoint and not any(re.search(r'[$`]', raw) for raw in raws[1:]):
+        if path[:1] == ['api']:
+            # `gh api` options are not modeled: every word of the call counts, so a hidden endpoint or field
+            # fails closed.
+            words = [(raw, value) for raw, value, _, _ in tokens[index + 1:position]]
+            dynamic = any(expands(raw) for raw, _ in words)
+            if 'graphql' in path[1:]:
+                if '/merge' in folded or dynamic:
+                    raise ValueError('graphql /merge')  # A mutation can post any body.
                 continue
-            pr = endpoint and endpoint[1] or ''
-            repo = endpoint and (re.search(r'repos/([^/]+/[^/]+)/(?:issues|pulls)/', endpoint.string) or [0, None])[1]
-        elif path[:2] in COMMENT_WRITERS or any(re.search(r'[{}$`]', raw) for raw in raws[:2]):
+            endpoints = {(match[1] or '', (re.search(r'repos/([^/]+/[^/]+)/(?:issues|pulls)/', value) or [0, None])[1])
+                         for _, value in words if (match := API_COMMENTS.search(value))}
+            if not endpoints and not dynamic:
+                continue
+            # A second endpoint word can be a decoy, so the PR stays unknown.
+            pr, repo = endpoints.pop() if len(endpoints) == 1 and not dynamic else ('', None)
+            fields = any(re.match(r'-(?:-(?:field|raw-field)|[^-]*[fF])', value) for _, value in words)
+            if dynamic and fields or any(value.startswith('--input') for _, value in words):
+                texts = ['/merge']  # A hidden field or a whole request body can be `/merge`.
+            else:
+                texts = [body_file_text(match[1], raw, alone, tokens)
+                         for raw, value in words if (match := re.search(r'body=@(.+)$', value))]
+            if any(MERGE_LINE.search(text) for text in texts) or '/merge' in folded:
+                targets.append((pr, repo))
+            continue
+        if path[:2] in COMMENT_WRITERS or any(re.search(r'[{}$`*?[]', raw) for raw in raws[:2]):
             pr = path[2] if len(path) > 2 else ''  # A brace or variable subcommand word can expand to a comment write.
         else:
             continue
         texts = []  # Each body, or None when the hook cannot read it.
         for kind, raw, argument in values:
             visible = outside_single_quotes(raw)
-            if api and kind in 'fF':
-                name, _, argument = argument.partition('=')
-                if name != 'body':
-                    continue
-                if kind == 'F' and argument.startswith('@'):
-                    argument = argument[1:]  # `-F body=@file` reads a file like `--body-file`.
-                else:
-                    kind = 'b'
-            elif kind == 'I' and api:
-                texts.append('/merge')  # Fail closed: `--input` sends a whole request body.
-                continue
-            elif kind in 'fI':
-                continue
             if kind == 'R':
                 repo = argument
-            elif re.search(r'[{}]', re.sub(r'''\'[^']*\'|"(?:\\.|[^"\\])*"''', '', raw)):
+            elif re.search(r'[{}]', unquoted(raw)):
                 texts.append('/merge')  # Brace expansion can build `/merge` from an unquoted brace word.
             elif kind == 'b':
                 texts.append(argument if not re.search(r'[$`]', visible) else None if alone else '/merge')
             else:
-                # Bash expands only an unquoted tilde prefix that ends at the first slash.
-                file = os.path.expanduser(argument) if re.match(r'~[A-Za-z0-9_.-]*/', raw) else argument
-                text = '/merge'  # Fail closed: only a read of a regular file that nothing else can write replaces it.
-                if (alone and sum(argument in token[1] for token in tokens) == 1
-                        and not re.search(r'[$`*?[]', visible) and os.path.isabs(file) and os.path.isfile(file)
-                        and not any(re.match(r'/(?:dev|proc)(?:/|$)', name)
-                                    for name in (os.path.normpath(file), os.path.realpath(file)))):
-                    try:
-                        with open(file, errors='replace') as handle:
-                            text = handle.read(65537)  # GitHub limits a comment body to 65,536 characters.
-                    except OSError:
-                        pass
-                texts.append(text)
+                texts.append(body_file_text(argument, raw, alone, tokens))
         if not texts and path[1:2] == ['review']:
             continue  # A review without a body posts no comment.
         # An inline body with an expansion, an editor or a prompt is unknown; the command text then decides.

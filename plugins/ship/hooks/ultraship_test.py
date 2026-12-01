@@ -457,23 +457,35 @@ class MergeCommentGateTests(unittest.TestCase):
         for command in ('gh {pr,} comment 7 -R o/r -b /merge', 'gh pr {comment,} 7 -R o/r -b /merge',
                         'gh $SUB comment 7 -R o/r -b /merge', 'gh api repos/o/r/issues/7/comments -f body=/merge',
                         'gh pr comment 7 --repo o/r --{body,body}=/m{x,erge}',
+                        'gh api -q.f repos/o/r/issues/7/comments -f body=/merge',
+                        "gh api 'repos/o/r/issues/7/comments?a=1' -f body=/merge",
+                        'gh api repos/o/r/pulls/7/reviews -f event=COMMENT -f body=/merge',
+                        'X=body; Y=/mer; gh pr comment 7 --repo o/r --$X="$Y"ge',
+                        'gh pr c[o]mment 7 --repo o/r --body /merge',
                         'gh api -X POST repos/o/r/issues/7/comments --raw-field body=/merge',
-                        'gh api repos/o/r/pulls/7/comments/9/replies -F body={/merge,}',
                         f'gh api repos/o/r/issues/7/comments -F body=@{body}',
                         f'gh api repos/o/r/issues/7/comments --input {body}'):
             with self.subTest(command=command):
                 self.assert_refused(command, 'o/r#7 is a draft')
         for command in ('gh api repos/o/r/issues/comments/5 -X PATCH -f body=/merge',
-                        'gh api repos/$R/issues/7/comments -f body=/merge', 'gh api $EP -f body=/merge'):
+                        'gh api repos/$R/issues/7/comments -f body=/merge', 'gh api $EP -f body=/merge',
+                        'gh api -H repos/o/r/issues/1/comments repos/o/r/issues/7/comments -f body=/merge',
+                        'gh api repos/o/r/issues/7/comm*nts -f body=/mer"ge"',
+                        'gh api repos/o/r/issues/7/comments -f{body=/m,x=}erge',
+                        'gh api repos/o/r/pulls/7/comments/9/replies -F body={/merge,}',
+                        "gh api graphql -f query='mutation{addComment(input:{subjectId:\"x\",body:\"/merge\"})}'"):
             with self.subTest(command=command):
                 self.assert_refused(command, 'could not parse the PR number', wait=False)
+        self.assertEqual(self.pre('G=gh; "$G" pr comment 7 --body /merge').get('permissionDecision'), 'deny')
 
     def test_api_replies_and_reads_run_no_check(self):
         reply = self.home / 'reply.md'
         reply.write_text('Fixed in the next commit.\n')
         for command in (f'gh api repos/o/r/pulls/7/comments/9/replies -F body=@{reply}',
                         "gh api repos/o/r/pulls/7/comments/9/replies -f body='Fixed in abc123.'",
-                        'gh api --paginate repos/o/r/pulls/7/comments', 'gh api repos/o/r/pulls/7 -f title=x'):
+                        'gh api --paginate repos/o/r/pulls/7/comments', 'gh api repos/o/r/pulls/7 -f title=x',
+                        'gh api repos/{owner}/{repo}/pulls/7/comments', 'gh api repos/o/r/pulls/$N/comments',
+                        "gh api graphql -f query='query{viewer{login}}'"):
             with self.subTest(command=command):
                 self.calls.clear()
                 self.assertEqual(self.pre(command), {})

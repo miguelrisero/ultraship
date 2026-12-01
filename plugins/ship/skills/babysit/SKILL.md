@@ -50,7 +50,7 @@ Apply [CI reads and flaky guard locks](../ship/references/ci-and-locks.md) durin
 5. **Fix.** Collect every failing check and every unresolved thread before the fix. Send all `real` items from those sources to `ship:writer--sol` as one batch. Apply the [roster](../ship/references/roster.md) when the writer is unavailable. Rerun the affected tests, unless the brief bans local test execution; then CI reruns them. Push once for the round. Never push a partial batch.
 6. **Answer every thread.** Reply with the fix commit or the refuting evidence, then resolve the thread.
    Take each thread ID only from `threads.sh` output for this PR; never build or guess one.
-   Reply with `gh api repos/<owner>/<repo>/pulls/<number>/comments/<comment-id>/replies -F body=@<run-scratch>/reply.md` on the PR's own repository and number.
+   Reply with `gh api repos/<owner>/<repo>/pulls/<number>/comments/<comment-id>/replies -F body=@<absolute run-scratch path>/reply.md` on the PR's own repository and number.
    Resolve the thread with the GraphQL `resolveReviewThread` mutation and its `threads.sh` ID.
 
 ## Better Review
