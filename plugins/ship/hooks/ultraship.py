@@ -1146,16 +1146,17 @@ def shell_raw_words(text, *, require_complete=False):
 
 
 def heredoc_parts(command, *, require_complete=False):
-    """Split shell text into the text outside heredoc bodies, each body, and whether a body never closes."""
+    """Split shell text into the text outside heredoc bodies, each (header line, operator offset, body), and
+    whether a body never closes."""
     lines, kept, bodies, pending = command.splitlines(keepends=True), [], [], []
     quoted_lines = literal_quotes_removed(command).splitlines(keepends=True)
     width = '*' if require_complete else '+'
     operator = rf'''(?<!<)<<(?!<)(-?)[ \t]*('[^'\n]{width}'|"[^"\n]{width}"|\\?[^\s<>;&|()'"`]+)'''
     for index, line in enumerate(lines):
         if pending:
-            delimiter, tabs, quoted, body = pending[0]
+            delimiter, tabs, body, header, offset = pending[0]
             if (line.lstrip('\t') if tabs else line).removesuffix('\n') == delimiter:
-                bodies.append(''.join(pending.pop(0)[3]))
+                bodies.append((header, offset, ''.join(pending.pop(0)[2])))
                 if not pending:
                     quoted_lines[index + 1:] = literal_quotes_removed(''.join(lines[index + 1:])).splitlines(keepends=True)
             else:
@@ -1164,8 +1165,8 @@ def heredoc_parts(command, *, require_complete=False):
         kept.append(line)
         for match in re.finditer(operator, line):
             if quoted_lines[index][match.start():match.start() + 2] == '<<':
-                pending.append((shlex.split(match[2])[0], bool(match[1]), match[2][0] in '\'"\\', []))
-    bodies.extend(''.join(entry[3]) for entry in pending)
+                pending.append((shlex.split(match[2])[0], bool(match[1]), [], line, match.start()))
+    bodies.extend((header, offset, ''.join(body)) for _, _, body, header, offset in pending)
     return ''.join(kept), bodies, bool(pending)
 
 
@@ -4696,64 +4697,133 @@ def thread_write_hard(command):
 
 
 SCRIPT_SCAN_BYTES = 1 << 20
+SCRIPT_SUFFIXES = ('.py', '.sh', '.bash', '.zsh', '.js', '.mjs', '.cjs', '.ts', '.rb', '.pl', '.php', '.lua')
+COMMAND_WRAPPERS = SHELL_COMMAND_PREFIXES | {'env', 'exec', 'command', 'nohup', 'nice', 'time', 'timeout', 'xargs'}
 
 
-def script_api_write(command, cwd, *, nested=False):
-    """Return a write reason when an interpreter in the command runs a local script whose text shows a GitHub API write."""
-    try:
-        shell, bodies, unclosed = heredoc_parts(command.replace('\\\n', ''))
-    except ValueError:
-        return 'script scan could not parse command'
-    # Inside a body, an unclosed heredoc is prose such as a commit message that quotes `<<'PY'`; the outer body
-    # text still gets the GitHub API write check below.
-    if unclosed and not nested:
-        return 'script scan could not parse command'
-    # Any heredoc can reach an interpreter, for example through `cat <<'EOF' | bash`, so every body is scanned:
-    # as shell text for scripts run by path, and as plain text for a GitHub API write.
-    for text in bodies:
-        reason = script_api_write(text, cwd, nested=True) or thread_write_hard(re.sub(r'[,()\[\]]', ' ', text))
-        if reason:
-            return f'{reason} in heredoc'
-    try:
-        lexer = shlex.shlex(shell, posix=True, punctuation_chars=';&|\n()<>')
-        lexer.whitespace = ' \t\r'
-        lexer.whitespace_split = True
-        lexer.commenters = ''
-        words = list(lexer)
-    except ValueError:
-        if not any(interpreter_name(word) or os.path.basename(word) in SHELL_INTERPRETERS
-                           for word in re.split(r'''[\s;&|()<>'"`]+''', shell)):
-            return None
-        return 'script scan could not parse command'
-    helper = Path(__file__).resolve().parent.parent / 'skills/babysit/scripts/thread_reply.py'
-    running = False
-    for word in words:
-        if all(char in ';&|\n()<>' for char in word):
-            running = False
-        elif interpreter_name(word) or os.path.basename(word) in SHELL_INTERPRETERS:
-            running = True
-        elif running and not word.startswith('-'):
-            # Every operand that is a file is read, so an option value such as `-W ignore` cannot hide the script.
-            # shortcut: a relative path resolves against the hook cwd, so an earlier `cd` in the command changes the real folder; track `cd` if that shape appears.
-            path = Path(cwd or os.getcwd(), os.path.expanduser(word))
-            try:
-                if not path.is_file() or path.resolve() == helper:
-                    continue
-                with open(path, 'rb') as handle:
-                    data = handle.read(SCRIPT_SCAN_BYTES + 1)
-            except OSError:
-                continue
-            if len(data) > SCRIPT_SCAN_BYTES:
-                return f'script too large to scan: {word}'
-            text = data.decode('utf-8', 'replace')
-            # List-form arguments such as ["gh", "api", "--method", "POST"] read as plain shell words.
-            reason = thread_write_hard(re.sub(r'[,()\[\]]', ' ', text))
-            if reason:
-                return f'{reason} in script {word}'
+def interpreter_argv(words):
+    """Return the words from the interpreter on when the command word, after assignments and wrappers, is one."""
+    wrapped = False
+    while words and (SHELL_ASSIGNMENT.match(words[0]) or words[0] in COMMAND_WRAPPERS or words[:2] == ['uv', 'run']
+                     or wrapped and re.fullmatch(r'-.*|\d+(?:\.\d+)?[smhd]?', words[0])):
+        wrapped = wrapped or not SHELL_ASSIGNMENT.match(words[0])
+        words = words[2:] if words[:2] == ['uv', 'run'] else words[1:]
+    if words and (interpreter_name(words[0]) or os.path.basename(words[0]) in SHELL_INTERPRETERS):
+        return words
     return None
 
 
-# shortcut: scripts run without an interpreter word or through a variable path, relative script paths after an earlier `cd`, files a scanned script imports or runs, gh aliases and extensions, command words built from variables or globs, opaque non-gh URLs, inline interpreter code such as python3 -c or node -e that runs gh, shell runners that build gh from escapes or expansions, and heredoc bodies where a `#` comment or a quote lexes differently from bash and hides an interpreter word escape this scan; upgrade to a GitHub token the driver cannot use for review-thread writes.
+def runs_interpreter(text):
+    """Return each interpreter command that a rough split of shell text shows in command position."""
+    parts = re.split(r'[;&|(`\n]', literal_quotes_removed(text))
+    return [argv for part in parts if (argv := interpreter_argv(re.sub(r'''['"]''', '', part).split()))]
+
+
+def script_text_write(text):
+    """Return a write reason when a gh api call in script text has a write marker in its own statement."""
+    for match in re.finditer(r'''gh[\s,'"]+api\b|api\.github\.com''', text):
+        # The statement is the bracketed list in list form, else the line and its continuation lines.
+        listed = re.search(r'''\[\s*['"]?[^'"\[\],\n]*$''', text[:match.start()])
+        if listed:
+            start, end = listed.start(), text.find(']', match.end())
+        else:
+            start, end = text.rfind('\n', 0, match.start()) + 1, match.end()
+            while (end := text.find('\n', end)) > 0 and text[end - 1] == '\\':
+                end += 1
+        reason = thread_write_hard(re.sub(r'[,()\[\]]', ' ', text[start:len(text) if end < 0 else end]))
+        if reason:
+            return reason
+    return None
+
+
+def interpreter_script_write(argv, cwd):
+    """Return a write reason when an interpreter command runs a local file or -c text that shows a GitHub API write."""
+    name, shell = interpreter_name(argv[0]), os.path.basename(argv[0]) in SHELL_INTERPRETERS
+    words = []
+    for index, word in enumerate(argv[1:], 1):
+        following = argv[index + 1] if index + 1 < len(argv) else ''
+        module = name == 'python' and re.fullmatch(r'-[bBdEhiIOPqsSuvx]*m(.*)', word)
+        if shell and re.fullmatch(r'-[a-zA-Z]*c[a-zA-Z]*', word) and following:
+            reason = script_api_write(following, cwd)
+            if reason:
+                return reason
+        elif module and (module[1] or following):
+            stem = (module[1] or following).replace('.', '/')
+            words += [stem + '.py', stem + '/__main__.py']
+        elif not word.startswith('-'):
+            # Every operand that is a file is read, so an option value such as `-W ignore` cannot hide the script.
+            words += [word] + ([word + suffix for suffix in ('.js', '.mjs', '.cjs')] if name in ('node', 'nodejs') else [])
+    helper = Path(__file__).resolve().parent.parent / 'skills/babysit/scripts/thread_reply.py'
+    for word in words:
+        path = Path(cwd or os.getcwd(), os.path.expanduser(word))
+        try:
+            if not path.is_file() or path.resolve() == helper:
+                continue
+            with open(path, 'rb') as handle:
+                data = handle.read(SCRIPT_SCAN_BYTES + 1)
+        except OSError:
+            continue
+        if len(data) > SCRIPT_SCAN_BYTES:
+            if data.startswith(b'#!') or path.suffix in SCRIPT_SUFFIXES:
+                return f'script too large to scan: {word}'
+            data = data[:SCRIPT_SCAN_BYTES]
+        reason = script_text_write(data.decode('utf-8', 'replace'))
+        if reason:
+            return f'{reason} in script {word}'
+    return None
+
+
+def script_api_write(command, cwd):
+    """Return a write reason when an interpreter in command position runs a local script, heredoc body or -c text
+    that shows a GitHub API write."""
+    try:
+        # `<<` inside `$((...))` is a shift, never a heredoc.
+        shell, bodies, unclosed = heredoc_parts(re.sub(r'\$\(\(.*?\)\)', ' ', command.replace('\\\n', '')))
+    except ValueError:
+        return 'script scan could not parse command'
+    if unclosed and runs_interpreter(shell):
+        return 'script scan could not parse command'
+    # A body is code only when its pipeline has an interpreter, as in `bash <<EOF` or `cat <<EOF | bash`.
+    for header, offset, body in bodies:
+        masked = literal_quotes_removed(header)
+        fed = runs_interpreter(re.split(r';|&|\|\|', masked[:offset])[-1] + re.split(r';|&|\|\|', masked[offset:])[0])
+        reason = fed and (any(os.path.basename(argv[0]) in SHELL_INTERPRETERS for argv in fed)
+                          and script_api_write(body, cwd) or script_text_write(body))
+        if reason:
+            return f'{reason} in heredoc'
+    try:
+        for body in shell_substitution_bodies(shell):
+            reason = script_api_write(body, cwd)
+            if reason:
+                return reason
+    except ValueError:
+        if runs_interpreter(shell):
+            return 'script scan could not parse command'
+    try:
+        chunks = [shell_raw_words(shell)]
+    except ValueError:
+        # Lex line by line; an unreadable line fails closed only when it starts with an interpreter.
+        chunks = []
+        for line in shell.splitlines():
+            try:
+                chunks.append(shell_raw_words(line))
+            except ValueError:
+                if interpreter_argv(re.sub(r'''['"]''', '', line).split()):
+                    return 'script scan could not parse command'
+    for tokens in chunks:
+        words = []
+        for raw, value, _, _ in [*shell_without_redirections(tokens), (';', ';', 0, 0)]:
+            if raw not in {';', '&', '|', '(', ')', '`', '\n'}:
+                words.append(value)
+                continue
+            argv, words = interpreter_argv(words), []
+            reason = argv and interpreter_script_write(argv, cwd)
+            if reason:
+                return reason
+    return None
+
+
+# shortcut: these shapes escape the scan: a script run without an interpreter word, through a variable or glob path, or behind a wrapper with option values such as `timeout -s KILL 5` or `sudo`; a relative path after an earlier `cd`; a file the same command writes first, or that a scanned script imports or runs; gh aliases and extensions; a write option outside the `gh api` line, its continuation lines and its bracketed list, such as an argument array or a GraphQL mutation defined apart from the call; opaque non-gh URLs; inline code such as python3 -c or node -e; a heredoc whose pipeline continues on a later line; quotes or comments that the hook lexes differently from bash; gh built from escapes or expansions; and a write after the first SCRIPT_SCAN_BYTES of a large file that is no script. Upgrade to a GitHub token the driver cannot use for review-thread writes.
 def review_thread_denial(command, data_mode=False, *, outer=True):
     if read_only_shell(command) or literal_search_shell(command):
         return None

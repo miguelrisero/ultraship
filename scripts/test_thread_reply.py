@@ -1358,16 +1358,26 @@ class HookTests(unittest.TestCase):
             Path(folder, 'remote_commit.py').write_text(write)
             Path(folder, 'read_blob.py').write_text(read)
             Path(folder, 'large.py').write_text(read + '#' * (1 << 20))
+            Path(folder, 'trap.sh').write_text("tmp=$(mktemp)\ntrap 'rm -f \"$tmp\"' EXIT\ngh api repos/o/r/pulls/7\n")
+            Path(folder, 'cli.py').write_text("import argparse, subprocess\nparser = argparse.ArgumentParser()\n"
+                                              "parser.add_argument('-f')\n" + read)
+            Path(folder, 'big.json').write_text('[' + '0,' * (1 << 20) + '0]')
+            Path(folder, 'wrapped.sh').write_text('gh api repos/o/r/git/refs \\\n  -f sha=abc\n')
             for caller in ('', 'ship:driver', 'ship:writer--opus'):
                 for command, rule in ((f'python3 -I {folder}/remote_commit.py o/r main', 'gh api write'),
                                       ('python3 remote_commit.py o/r main', 'gh api write'),
                                       ('python3 -X dev -u ./remote_commit.py', 'gh api write'),
                                       ('python3 -W ignore remote_commit.py', 'gh api write'),
+                                      ('A=1 env -i nice -n 5 timeout 9 python3 remote_commit.py', 'gh api write'),
+                                      ('uv run python3 remote_commit.py', 'gh api write'),
+                                      ('python3 -m remote_commit', 'gh api write'),
+                                      ('bash wrapped.sh', 'gh api write'),
+                                      (f"bash -c 'python3 -I {folder}/remote_commit.py'", 'gh api write'),
                                       ('python3 "remote_commit.py', 'script scan could not parse command'),
                                       ('python3 large.py', 'script too large to scan'),
                                       (f"bash <<'EOF'\npython3 {folder}/remote_commit.py\nEOF", 'gh api write'),
                                       (f"cat <<'EOF' | bash\npython3 {folder}/remote_commit.py\nEOF", 'gh api write'),
-                                      ("cat <<'EOF'\npython3 x.py", 'script scan could not parse command'),
+                                      ("cat <<'EOF' | bash\npython3 x.py", 'script scan could not parse command'),
                                       ("cat <<'EOF' | bash\npython3 \"remote_commit.py\nEOF",
                                        'script scan could not parse command')):
                     with self.subTest(caller=caller, command=command):
@@ -1381,6 +1391,15 @@ class HookTests(unittest.TestCase):
                                 "git commit -q -F - <<'EOF'\nfix(ship): keep python3 notes for bash users\nEOF"):
                     with self.subTest(caller=caller, command=command):
                         self.assertEqual(self.decision(command, caller, cwd=folder), {})
+            # Text that only mentions an interpreter, or feeds a heredoc to a non-interpreter, is never scanned.
+            for command in ('grep -n python3 scripts/test_thread_reply.py', 'rg -t sh mutation file',
+                            "git commit -m \"$(cat <<'EOF'\nfix(graph): don't drop the last node\nEOF\n)\"",
+                            "cat > .scratch/pr.md <<'EOF'\nRun gh api with -X POST to fix the mutation rows.\nEOF",
+                            "gh pr comment 7 --body-file - <<'EOF'\npython3 remote_commit.py\nEOF",
+                            'echo $((1 << 4))', 'bash trap.sh', 'python3 cli.py',
+                            'python3 -m json.tool big.json'):
+                with self.subTest(command=command):
+                    self.assertIsNone(ultraship.script_api_write(command, folder))
 
     @patch.dict(os.environ, {'CLAUDE_SKILL_DIR': str(HELPER.parent.parent)})
     def test_admit_forms_for_main_and_driver(self):
