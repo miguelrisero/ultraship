@@ -47,6 +47,7 @@ Keep a refused step pending under [Loaded instructions and refusals](references/
 Stop a step for a failed check, a hard rule, an owner refusal, a missing special-run GO, or an owner-only item.
 An unverified detail that no rule names is not a stop: name it in one line and continue. A rule that names a missing receipt or evidence still stops its step.
 End each turn with a forward action: a writer dispatch, a commit, a push, a PR update, or a merge. A board edit alone is not progress.
+After a context compaction, re-read the active plan and run board before the next action; never guess dropped state.
 In a status message, never restate standing holds; send what changed, what it means, and the next action. Briefs still carry their required restrictions.
 Bad: "Bridge admission remains held; execution credit stays zero." Good: "Tests pass at 1a2b3c4. I push and open the PR now."
 
@@ -99,6 +100,7 @@ All conditions must hold on the current pushed head SHA:
 1. The head is pushed and the working tree is clean.
 2. `bash "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/watch-checks.sh" <PR> 0 0` exits 0: every required check is green at that head. For ready status and `/merge`, apply [Babysit's queue check rule](../babysit/SKILL.md#one-round) only to checks that start after `/merge`. Require those checks before the actual merge.
 3. An independent review covers that head, and every P0 and P1 finding is fixed or answered with evidence.
+   Record each review result on the run board as it returns, with the actor and the exact head SHA it read. When the head moves past that SHA, review the new commits again.
    Require both [important planning](references/pipeline.md#important-planning) results only for important plans, including in light mode.
 4. Every review thread is dispositioned: zero unresolved Better Review and human threads.
 5. Every UI PR passes the [real-browser premerge gate](references/pipeline.md#ui-browser-gate); the default route requires the current pushed head and matching preview.
@@ -176,7 +178,8 @@ The required real-browser UI check runs before merge and remains a merge gate.
 
 ## Boundaries
 
-A protected mutation row change needs an identical mutant edit and an independent not-weaker review at the exact head.
+A writer never deletes, skips or weakens a test or assertion to make a check pass, unless its brief names that test change.
+A protected mutation row change follows the [lane-owned row route](../../agents/driver.md#lane-owned-row-route): an identical mutant edit and an independent not-weaker review at the exact head.
 
 ### Same-strength adaptations
 
