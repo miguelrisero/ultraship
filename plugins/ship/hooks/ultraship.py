@@ -5042,6 +5042,72 @@ def pr_comment_body_removed(command):
     return match[1] + "'body'" if body.strip() else command
 
 
+WATCH_CHECKS = Path(__file__).resolve().parents[1] / 'skills/ship/scripts/watch-checks.sh'
+
+
+# shortcut: a text scan, so a body file or a body built without the literal `/merge` text passes; upgrade to a
+# merge-bot check on GitHub. `gh api` comment writes are refused by the review-thread guard.
+def merge_comment_denial(command):
+    """Return a refusal reason unless each `/merge` PR comment targets a ready PR with green required checks."""
+    normalized = re.sub(r'''['"\\]''', '', command)
+    if '/merge' not in normalized:
+        return None
+    unparsed = 'the hook could not parse the PR number and repository; name the PR by URL or add `--repo`'
+    try:
+        lexer = shlex.shlex(command.replace('\\\n', ''), posix=True, punctuation_chars=';&|\n()<>')
+        lexer.whitespace_split, lexer.commenters = True, ''
+        words = list(lexer)
+    except ValueError:
+        return unparsed if re.search(r'\bgh\b', normalized) else None
+    for start, word in enumerate(words):
+        if os.path.basename(word) != 'gh' or words[start + 1:start + 3] != ['pr', 'comment']:
+            continue
+        pr = repo = body = None
+        args = iter(words[start + 3:])
+        for arg in args:
+            if all(char in ';&|\n()<>' for char in arg):
+                break
+            name, equals, value = arg.partition('=')
+            if name in ('--body', '-b', '--repo', '-R'):
+                value = value if equals else next(args, '')
+                body, repo = (value, repo) if name in ('--body', '-b') else (body, value)
+            elif not arg.startswith('-') and pr is None:
+                pr = arg
+        # A readable literal body that does not start with `/merge` is an ordinary comment.
+        if body is not None and not re.search(r'[$`]', body) and not body.lstrip().startswith('/merge'):
+            continue
+        url = re.fullmatch(r'https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]*)', pr or '')
+        if url:
+            repo, number = url[1], url[2]
+        elif re.fullmatch(r'[1-9][0-9]*', pr or '') and re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repo or ''):
+            number = pr
+        else:
+            return unparsed
+        try:
+            view = subprocess.run(['gh', 'pr', 'view', number, '--repo', repo, '--json', 'isDraft,headRefOid'],
+                                  capture_output=True, text=True, timeout=20)
+            if view.returncode:
+                return f'the draft check could not run: `gh pr view` exited {view.returncode}'
+            state = json.loads(view.stdout)
+            draft, head = state['isDraft'], state['headRefOid']
+            if draft is True:
+                return f'{repo}#{number} is a draft'
+            if draft is not False or not head:
+                return 'the draft check could not run: `gh pr view` returned no draft state or head'
+            checks = subprocess.run(['bash', str(WATCH_CHECKS), f'https://github.com/{repo}/pull/{number}', '0', '0'],
+                                    capture_output=True, text=True, timeout=30,
+                                    env={**os.environ, 'WATCH_CHECKS_IGNORE': 'Merge Queue Gate'})
+        except (OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError) as error:
+            return f'the draft and CI check could not run: {type(error).__name__}'
+        if checks.returncode in (1, 2, 3):
+            return f'required checks are not green at {head}'
+        if checks.returncode:
+            # Exit 4 names why the required set is unknown, including an ignore list that empties it.
+            detail = (checks.stdout.strip().splitlines() or [''])[-1]
+            return f'the CI check could not run: watch-checks.sh exited {checks.returncode}: {detail}'.rstrip(': ')
+    return None
+
+
 def thread_command_config(command):
     normalized = re.sub(r'''['"\\]''', '', command.replace('\\\n', ''))
     for match in re.finditer(r'[^\s;&|(){}]+', normalized):
@@ -6714,6 +6780,11 @@ def checks(data):
             if obfuscated_shell(str(tin.get('command', ''))):
                 deny(OBFUSCATED_COMMAND + '\nRule: obfuscated-command.')
             warn('S2', CUSTODY_ADVISORY)
+        reason = merge_comment_denial(str(tin.get('command', '')))
+        if reason:
+            deny('Ship posts `/merge` only on a ready PR whose required checks are green at the current head. '
+                 f'Rule: {reason}. Wait until the PR is ready and its required checks are green, '
+                 'then post `/merge` again.')
     if role(data, 'researcher') and DISCOVERY.match(tool):
         counter = STATE / 'budget' / re.sub(r'[^\w.-]', '_', data.get('agent_id') or 'unknown')
         counter.parent.mkdir(parents=True, exist_ok=True)

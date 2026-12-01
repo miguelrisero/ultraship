@@ -69,6 +69,11 @@ esac
         result = self.watch(classic=required, ignore='Merge Queue')
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
 
+    def test_ignore_that_empties_the_required_set_fails_closed(self):
+        result = self.watch(classic='Merge Queue Gate', ignore='Merge Queue Gate')
+        self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+        self.assertIn('WATCH_CHECKS_IGNORE removed every required context', result.stdout)
+
     def test_skipped_required_context_counts_as_done(self):
         result = self.watch(rows='skipping\tbuild\turl')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

@@ -333,6 +333,76 @@ class CompoundReadHookTests(unittest.TestCase):
         self.assert_refused(self.search + ' | "$program"', self.custody)
 
 
+class MergeCommentGateTests(unittest.TestCase):
+    """A driver `/merge` comment needs a ready PR and green required checks; `gh` and watch-checks.sh are stubbed."""
+    command = "gh pr comment https://github.com/o/r/pull/7 --body '/merge fix(x): y'"
+
+    def setUp(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.dict(os.environ, {'HOME': str(home), 'XDG_STATE_HOME': str(home / 'state')}))
+        self.enterContext(patch.object(ultraship, 'STATE', home / 'state/ultraship'))
+        self.view = subprocess.CompletedProcess([], 0, '{"isDraft": false, "headRefOid": "abc123"}', '')
+        self.checks_exit, self.checks_out = 0, ''
+        self.calls = []
+        self.enterContext(patch.object(ultraship.subprocess, 'run', side_effect=self.stub))
+
+    def stub(self, argv, **kwargs):
+        self.calls.append((argv, kwargs.get('env', {}).get('WATCH_CHECKS_IGNORE')))
+        if argv[:3] == ['gh', 'pr', 'view']:
+            return self.view
+        if argv[:2] == ['bash', str(ultraship.WATCH_CHECKS)]:
+            return subprocess.CompletedProcess(argv, self.checks_exit, self.checks_out, '')
+        raise AssertionError(f'unexpected process {argv}')
+
+    def pre(self, command):
+        event = {'tool_name': 'Bash', 'agent_type': 'ship:driver', 'tool_input': {'command': command}}
+        with redirect_stdout(io.StringIO()) as output:
+            try:
+                ultraship.guarded_pre(event)
+            except SystemExit as error:
+                self.assertEqual(error.code, 0)
+        return json.loads(output.getvalue() or '{}').get('hookSpecificOutput', {})
+
+    def assert_refused(self, command, reason):
+        result = self.pre(command)
+        self.assertEqual(result.get('permissionDecision'), 'deny', result)
+        self.assertIn(reason, result['permissionDecisionReason'])
+        self.assertIn('then post `/merge` again', result['permissionDecisionReason'])
+
+    def test_draft_pr_is_refused(self):
+        self.view.stdout = '{"isDraft": true, "headRefOid": "abc123"}'
+        self.assert_refused(self.command, 'o/r#7 is a draft')
+        self.assertEqual([argv[0] for argv, _ in self.calls], ['gh'])
+
+    def test_red_or_pending_checks_are_refused(self):
+        for code in (1, 3):
+            with self.subTest(code=code):
+                self.checks_exit = code
+                self.assert_refused(self.command, 'required checks are not green at abc123')
+
+    def test_gh_failure_or_unparsed_pr_is_refused(self):
+        self.view = subprocess.CompletedProcess([], 1, '', 'HTTP 502')
+        self.assert_refused(self.command, 'the draft check could not run')
+        self.assert_refused("gh pr comment 7 --body '/merge fix(x): y'", 'could not parse the PR number and repository')
+
+    def test_empty_required_set_after_ignore_is_refused(self):
+        self.checks_exit = 4
+        self.checks_out = ('cannot determine required contexts for o/r base main: '
+                           'WATCH_CHECKS_IGNORE removed every required context\n')
+        self.assert_refused(self.command, 'watch-checks.sh exited 4: cannot determine required contexts for o/r base '
+                                          'main: WATCH_CHECKS_IGNORE removed every required context')
+
+    def test_ready_pr_with_green_checks_is_allowed(self):
+        for command in (self.command, "gh pr comment 7 --repo o/r --body '/merge fix(x): y'"):
+            with self.subTest(command=command):
+                self.calls.clear()
+                self.assertEqual(self.pre(command), {})
+                self.assertEqual(self.calls, [
+                    (['gh', 'pr', 'view', '7', '--repo', 'o/r', '--json', 'isDraft,headRefOid'], None),
+                    (['bash', str(ultraship.WATCH_CHECKS), 'https://github.com/o/r/pull/7', '0', '0'],
+                     'Merge Queue Gate')])
+
+
 class LiteralCustodyTests(unittest.TestCase):
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()

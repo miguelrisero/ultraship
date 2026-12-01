@@ -52,7 +52,10 @@ fi
 required="$(while IFS= read -r name; do
   if ! grep -Fxq -- "$name" <<<"${WATCH_CHECKS_IGNORE:-}"; then printf '%s\n' "$name"; fi
 done <<<"$required")"
-[ -n "$required" ] || exit 0
+if [ -z "$required" ]; then
+  echo "cannot determine required contexts for $repo base $base: WATCH_CHECKS_IGNORE removed every required context"
+  exit 4
+fi
 
 while :; do
   rows="$(gh pr checks "$pr" --required --json bucket,name,link --jq '.[] | [.bucket, .name, .link] | @tsv' 2>/dev/null || true)"
