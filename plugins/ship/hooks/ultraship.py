@@ -4698,23 +4698,18 @@ def thread_write_hard(command):
 SCRIPT_SCAN_BYTES = 1 << 20
 
 
-def script_api_write(command, cwd, *, body=False):
+def script_api_write(command, cwd):
     """Return a write reason when an interpreter in the command runs a local script whose text shows a GitHub API write."""
-    # A body line is scanned alone: a nested heredoc's lines are already lines of the outer body.
     try:
-        shell, bodies, unclosed = (command, [], False) if body else heredoc_parts(command.replace('\\\n', ''))
+        shell, bodies, unclosed = heredoc_parts(command.replace('\\\n', ''))
     except ValueError:
         return 'script scan could not parse command'
     if unclosed:
         return 'script scan could not parse command'
     # Any heredoc can reach an interpreter, for example through `cat <<'EOF' | bash`, so every body is scanned:
-    # each line for scripts run by path, and the whole text for a GitHub API write.
+    # as shell text for scripts run by path, and as plain text for a GitHub API write.
     for text in bodies:
-        for line in text.splitlines():
-            reason = script_api_write(line, cwd, body=True)
-            if reason:
-                return reason
-        reason = thread_write_hard(re.sub(r'[,()\[\]]', ' ', text))
+        reason = script_api_write(text, cwd) or thread_write_hard(re.sub(r'[,()\[\]]', ' ', text))
         if reason:
             return f'{reason} in heredoc'
     try:
@@ -4724,8 +4719,7 @@ def script_api_write(command, cwd, *, body=False):
         lexer.commenters = ''
         words = list(lexer)
     except ValueError:
-        # A heredoc line can be prose, such as a commit message with an apostrophe; only a command line refuses.
-        if body or not any(interpreter_name(word) or os.path.basename(word) in SHELL_INTERPRETERS
+        if not any(interpreter_name(word) or os.path.basename(word) in SHELL_INTERPRETERS
                            for word in re.split(r'''[\s;&|()<>'"`]+''', shell)):
             return None
         return 'script scan could not parse command'
@@ -4757,7 +4751,7 @@ def script_api_write(command, cwd, *, body=False):
     return None
 
 
-# shortcut: scripts run without an interpreter word or through a variable path, relative script paths after an earlier `cd`, heredoc lines that do not parse as shell words, files a scanned script imports or runs, gh aliases and extensions, command words built from variables or globs, opaque non-gh URLs, inline interpreter code such as python3 -c or node -e that runs gh, and shell runners that build gh from escapes or expansions escape this scan; upgrade to a GitHub token the driver cannot use for review-thread writes.
+# shortcut: scripts run without an interpreter word or through a variable path, relative script paths after an earlier `cd`, files a scanned script imports or runs, gh aliases and extensions, command words built from variables or globs, opaque non-gh URLs, inline interpreter code such as python3 -c or node -e that runs gh, and shell runners that build gh from escapes or expansions escape this scan; upgrade to a GitHub token the driver cannot use for review-thread writes.
 def review_thread_denial(command, data_mode=False, *, outer=True):
     if read_only_shell(command) or literal_search_shell(command):
         return None
@@ -6762,7 +6756,8 @@ def checks(data):
                 warn('S1', f'the review-thread guard could not read this command. Rule: {reason}. Reply to and '
                            'resolve review threads only through `skills/babysit/scripts/thread_reply.py`.')
                 reason = None
-        if not reason:
+        # A custody refusal below already denies the command and names the more specific rule.
+        if not reason and grant_custody_denied not in ('hard', 'unresolved', 'runtime'):
             try:
                 reason = script_api_write(command, data.get('cwd'))
             except Exception as error:

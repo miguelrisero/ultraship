@@ -1367,12 +1367,16 @@ class HookTests(unittest.TestCase):
                                       ('python3 large.py', 'script too large to scan'),
                                       (f"bash <<'EOF'\npython3 {folder}/remote_commit.py\nEOF", 'gh api write'),
                                       (f"cat <<'EOF' | bash\npython3 {folder}/remote_commit.py\nEOF", 'gh api write'),
-                                      ("cat <<'EOF'\npython3 x.py", 'script scan could not parse command')):
+                                      ("cat <<'EOF'\npython3 x.py", 'script scan could not parse command'),
+                                      ("cat <<'EOF' | bash\npython3 \"remote_commit.py\nEOF",
+                                       'script scan could not parse command')):
                     with self.subTest(caller=caller, command=command):
                         denial = self.decision(command, caller, cwd=folder)
                         self.assert_guarded(denial)
-                        if caller != 'ship:writer--opus':
-                            self.assertIn(rule, denial['permissionDecisionReason'])
+                        reason = denial['permissionDecisionReason']
+                        # The custody check refuses text it cannot read before the script scan gets to it.
+                        if caller != 'ship:writer--opus' and ultraship.CUSTODY_UNRESOLVED not in reason:
+                            self.assertIn(rule, reason)
                 for command in (f'python3 -I {folder}/read_blob.py', 'python3 read_blob.py',
                                 "git commit -q -F - <<'EOF'\nfix(ship): keep python3 notes for bash users\nEOF"):
                     with self.subTest(caller=caller, command=command):

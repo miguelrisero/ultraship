@@ -33,9 +33,12 @@ class CIQuotaTests(unittest.TestCase):
         for forbidden in ('gh run watch', 'check-runs'):
             self.assertNotIn(forbidden, text)
         api_lines = [line for line in text.splitlines() if 'gh api' in line]
-        self.assertEqual(len(api_lines), 2)
+        self.assertEqual(len(api_lines), 4)
         self.assertIn('gh api "repos/$repo/branches/$base/protection/required_status_checks"', api_lines[0])
         self.assertIn('gh api "repos/$repo/rules/branches/$base"', api_lines[1])
+        # A ready PR reads its ready_for_review time once and each green Actions run only to vet that row.
+        self.assertIn('gh api "repos/$repo/issues/$number/events"', api_lines[2])
+        self.assertIn('gh api "repos/$repo/actions/runs/$1"', api_lines[3])
         self.assertTrue(all(text.index(line) < text.index('while :; do') for line in api_lines))
 
     def test_completion_prints_names_and_links_with_one_read(self):
@@ -44,10 +47,12 @@ class CIQuotaTests(unittest.TestCase):
             gh = directory / 'gh'
             gh.write_text('''#!/bin/sh
 case "$1 $2" in
-  'pr view') printf 'example/repo\\tmain\\n' ;;
+  'pr view') printf 'example/repo\\tmain\\tHEAD\\tfalse\\t123\\n' ;;
   'pr checks') printf 'read\\n' >> "$CALLS"; printf '%s\\n' "$ROWS" ;;
   'api repos/example/repo/branches/main/protection/required_status_checks') printf 'build\\n' ;;
   'api repos/example/repo/rules/branches/main') exit 0 ;;
+  'api repos/example/repo/issues/123/events') exit 0 ;;
+  'api repos/example/repo/actions/runs/123') printf 'HEAD\\t2026-11-30T10:00:00Z\\n' ;;
   *) exit 99 ;;
 esac
 ''')
