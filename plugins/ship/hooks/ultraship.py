@@ -4550,8 +4550,8 @@ def merge_comment_targets(command):
             # fails closed.
             words = [(raw, value) for raw, value, _, _ in tokens[index + 1:position]]
             # A word the shell can change, or an encoded or dot-segment path, can hide an endpoint. A word in
-            # field shape (an endpoint has a `/` before any `=`) and an option word are no path.
-            hides = [expands(raw) or not re.match(r'-|[A-Za-z_][\w\[\]]*=', value)
+            # field shape without `repos/` and an option word are no path.
+            hides = [expands(raw) or not re.match(r'-|[A-Za-z_][\w\[\]]*=(?!.*repos/)', value, re.I | re.S)
                      and bool(re.search(r'%|\.\.|//|/\./', re.sub(r'^https?://[^/]+', '', value)))
                      for raw, value in words]
             dynamic = any(hides)

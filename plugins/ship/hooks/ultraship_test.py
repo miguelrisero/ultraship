@@ -497,6 +497,7 @@ class MergeCommentGateTests(unittest.TestCase):
                         "subprocess.run(['gh', 'pr', 'comment', '7', '--repo', 'o/r', '--body', '/merge'])\nEOF",
                         f'gh api -t -f repos/o/r/issues/7/c%6fmments -F body=@{body}',
                         f'gh api repos/o/r/issues/7/./comments -F body=@{body}',
+                        f'gh api a=b/../repos/o/r/issues/7/c%6fmments -F body=@{body}',
                         "echo L21lcmdl | base64 -d | xargs -I{} bash -c 'gh pr comment 7 --repo o/r --body {}'",
                         'gh api repos/o/r/pulls/7/merge-notes -f body=/merge',
                         "gh api graphql -f query='mutation($b:String!){addComment(input:{body:$b})}' -f b=\"$B\""):
