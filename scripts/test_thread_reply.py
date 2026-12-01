@@ -1365,6 +1365,7 @@ class HookTests(unittest.TestCase):
             Path(folder, 'big.log').write_text('line\n' * (1 << 19))
             Path(folder, 'wrapped.sh').write_text('gh api repos/o/r/git/refs \\\n  -f sha=abc\n')
             Path(folder, 'tool.dat').write_text('#' * (1 << 21) + '\n' + write)
+            Path(folder, 'test_commit.py').write_text(write)
             # The store guard keeps its own wrapper set.
             self.assertEqual(ultraship.COMMAND_WRAPPERS, frozenset(
                 {'env', 'command', 'builtin', 'nice', 'nohup', 'time', 'timeout', 'stdbuf', 'exec'}))
@@ -1374,7 +1375,15 @@ class HookTests(unittest.TestCase):
                     (f'echo $((1 << 4))\npython3 {folder}/remote_commit.py', 'script scan could not parse command'),
                     # A large file in the script position fails closed whatever its suffix.
                     ('python3 tool.dat', 'script too large to scan'),
-                    ('python3 -W ignore tool.dat big.json', 'script too large to scan')):
+                    ('python3 -W ignore tool.dat big.json', 'script too large to scan'),
+                    # An inline-code option after the first file operand is a script argument.
+                    ('python3 tool.dat -c x', 'script too large to scan'),
+                    # perl -p takes no code, so the file is the script.
+                    ('perl -p tool.dat', 'script too large to scan'),
+                    # The `<<` inside an unclosed nested `$((` is a shift, so the "body" is shell.
+                    ('x=$(( (a+(b)) << 2 ))\npython3 remote_commit.py\n2', 'gh api write'),
+                    # An untracked file with a test name is still scanned.
+                    ('python3 test_commit.py', 'gh api write')):
                 with self.subTest(command=command):
                     self.assertIn(rule, ultraship.script_api_write(command, folder) or '')
             for caller in ('', 'ship:driver', 'ship:writer--opus'):

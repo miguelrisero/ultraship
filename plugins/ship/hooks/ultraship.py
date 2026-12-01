@@ -4736,39 +4736,54 @@ def script_text_write(text):
     return None
 
 
+def tracked_file(path):
+    """Return True when git tracks the file in its own repository; any git error means untracked."""
+    try:
+        return subprocess.run(['git', '--no-replace-objects', '--literal-pathspecs', '-c', 'core.fsmonitor=false',
+                               '-C', str(path.parent), 'ls-files', '--error-unmatch', '--', path.name],
+                              capture_output=True, timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def interpreter_script_write(argv, cwd):
     """Return a write reason when an interpreter command runs a local file or -c text that shows a GitHub API write."""
     name, shell = interpreter_name(argv[0]), os.path.basename(argv[0]) in SHELL_INTERPRETERS
     # Each candidate file and whether it holds the script position: a module file, else the first operand file.
+    # A (None, True) entry marks inline code, a module or stdin; it holds the script position only before the
+    # first file operand, so the second loop decides the position per entry in order.
     words, script_seen = [], False
-    short, long, _ = INLINE_INTERPRETERS.get(name, ('c' if name == 'python' else '', set(), set()))
+    _, long, _ = INLINE_INTERPRETERS.get(name, ('', set(), set()))
+    # Only the letters that take code; perl -p, -M and -m take none.
+    short = {'python': 'c', 'pypy': 'c', 'pypy3': 'c', 'perl': 'eE'}.get(name, INLINE_INTERPRETERS.get(name, ('',))[0])
     for index, word in enumerate(argv[1:], 1):
         following = argv[index + 1] if index + 1 < len(argv) else ''
         module = name == 'python' and re.fullmatch(r'-[bBdEhiIOPqsSuvx]*m(.*)', word)
-        # Inline code or stdin holds the script position, so a later file operand is data.
         if word == '-' or word.split('=')[0] in long or short and re.fullmatch(f'-[a-zA-Z]*[{short}]', word):
-            script_seen = True
+            words.append((None, True))
         if shell and re.fullmatch(r'-[a-zA-Z]*c[a-zA-Z]*', word) and following:
-            script_seen = True
+            words.append((None, True))
             reason = script_api_write(following, cwd)
             if reason:
                 return reason
         elif module and (module[1] or following):
             stem = (module[1] or following).replace('.', '/')
-            words += [(stem + '.py', True), (stem + '/__main__.py', True)]
-            script_seen = True
+            words += [(None, True), (stem + '.py', True), (stem + '/__main__.py', True)]
         elif not word.startswith('-'):
             # Every operand that is a file is read, so an option value such as `-W ignore` cannot hide the script.
             words += [(word, None)] + ([(word + suffix, None) for suffix in ('.js', '.mjs', '.cjs')]
                                        if name in ('node', 'nodejs') else [])
     helper = Path(__file__).resolve().parent.parent / 'skills/babysit/scripts/thread_reply.py'
     for word, script in words:
+        if word is None:
+            script_seen = True
+            continue
         path = Path(cwd or os.getcwd(), os.path.expanduser(word))
         try:
             if not path.is_file() or path.resolve() == helper:
                 continue
-            if re.fullmatch(r'test_.*\.py|.*_test\.py', path.name):
-                # A test file holds gh api write strings as data; it still takes the script position.
+            if re.fullmatch(r'test_.*\.py|.*_test\.py', path.name) and tracked_file(path):
+                # A tracked test file holds gh api write strings as data; it still takes the script position.
                 script_seen = True
                 continue
             with open(path, 'rb') as handle:
@@ -4804,7 +4819,9 @@ def script_api_write(command, cwd):
     for header, offset, body in bodies:
         masked = literal_quotes_removed(header)
         fed = runs_interpreter(re.split(r';|&|\|\|', masked[:offset])[-1] + re.split(r';|&|\|\|', masked[offset:])[0])
-        shell_fed = header[:offset].count('$((') > header[:offset].count('))') or any(os.path.basename(argv[0]) in SHELL_INTERPRETERS for argv in fed)
+        # The `<<` is a shift while parentheses opened at the last `$((` stay unclosed.
+        start = header.rfind('$((', 0, offset)
+        shell_fed = start >= 0 and header[start:offset].count('(') > header[start:offset].count(')') or any(os.path.basename(argv[0]) in SHELL_INTERPRETERS for argv in fed)
         reason = shell_fed and script_api_write(body, cwd) or fed and script_text_write(body)
         if reason:
             return f'{reason} in heredoc'
@@ -4840,7 +4857,7 @@ def script_api_write(command, cwd):
     return None
 
 
-# shortcut: these shapes escape the scan: a script run without an interpreter word, through a variable or glob path, or behind a wrapper with option values such as `timeout -s KILL 5` or `sudo`; a relative path after an earlier `cd`; a file the same command writes first, or that a scanned script imports or runs; gh aliases and extensions; a write option outside the `gh api` line, its continuation lines and its bracketed list, such as an argument array or a GraphQL mutation defined apart from the call; opaque non-gh URLs; inline code such as python3 -c or node -e; a file operand named test_*.py or *_test.py, which is never read; a heredoc whose pipeline continues on a later line; quotes or comments that the hook lexes differently from bash; gh built from escapes or expansions; and a write after the first SCRIPT_SCAN_BYTES of a large data operand without a script suffix or shebang. Upgrade to a GitHub token the driver cannot use for review-thread writes.
+# shortcut: these shapes escape the scan: a script run without an interpreter word, through a variable or glob path, or behind a wrapper with option values such as `timeout -s KILL 5` or `sudo`; a relative path after an earlier `cd`; a file the same command writes first, or that a scanned script imports or runs; gh aliases and extensions; a write option outside the `gh api` line, its continuation lines and its bracketed list, such as an argument array or a GraphQL mutation defined apart from the call; opaque non-gh URLs; inline code such as python3 -c or node -e; a file operand, or the file of a -m module, named test_*.py or *_test.py that git tracks in its own repository, which is never read, so a test file committed with a write still runs; a heredoc whose pipeline continues on a later line; quotes or comments that the hook lexes differently from bash; gh built from escapes or expansions; and a write after the first SCRIPT_SCAN_BYTES of a large data operand without a script suffix or shebang. Upgrade to a GitHub token the driver cannot use for review-thread writes.
 def review_thread_denial(command, data_mode=False, *, outer=True):
     if read_only_shell(command) or literal_search_shell(command):
         return None
