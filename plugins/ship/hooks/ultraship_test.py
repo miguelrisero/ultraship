@@ -455,7 +455,6 @@ class MergeCommentGateTests(unittest.TestCase):
         body = self.home / 'body.md'
         body.write_text('/merge fix: y\n')
         for command in ('gh pr {comment,} 7 -R o/r -b /merge', 'gh api repos/o/r/issues/7/comments -f body=/merge',
-                        "bash -c 'gh pr comment 7 --repo o/r --body /merge'",
                         "eval 'gh pr comment 7 --repo o/r --body /merge'",
                         f'xargs -a {body} gh pr comment 7 --repo o/r --body',
                         'gh pr comment 7 --repo o/r --{body,body}=/m{x,erge}',
@@ -493,6 +492,12 @@ class MergeCommentGateTests(unittest.TestCase):
                         'gh api graphql -f "$K"=x',
                         "bash <<'EOF'\ngh pr comment 7 --repo o/r --body /merge\nEOF",
                         "echo 'gh pr comment 7 --repo o/r --body /merge' | bash",
+                        "bash -c 'gh pr comment 7 --repo o/r --body /merge'",
+                        "python3 - <<'EOF'\nimport subprocess\n"
+                        "subprocess.run(['gh', 'pr', 'comment', '7', '--repo', 'o/r', '--body', '/merge'])\nEOF",
+                        f'gh api -t -f repos/o/r/issues/7/c%6fmments -F body=@{body}',
+                        f'gh api repos/o/r/issues/7/./comments -F body=@{body}',
+                        "echo L21lcmdl | base64 -d | xargs -I{} bash -c 'gh pr comment 7 --repo o/r --body {}'",
                         'gh api repos/o/r/pulls/7/merge-notes -f body=/merge',
                         "gh api graphql -f query='mutation($b:String!){addComment(input:{body:$b})}' -f b=\"$B\""):
             with self.subTest(command=command):

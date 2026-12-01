@@ -4549,29 +4549,28 @@ def merge_comment_targets(command):
             # `gh api` options are not modeled: every word of the call counts, so a hidden endpoint or field
             # fails closed.
             words = [(raw, value) for raw, value, _, _ in tokens[index + 1:position]]
-            field_at = {at + 1 for at, (_, value) in enumerate(words)
-                        if value in ('-f', '-F', '--field', '--raw-field')}
-            # A word the shell can change, or an encoded or dot-segment path, can hide an endpoint. Only a
-            # field value and an option word are no path.
-            hides = [expands(raw) or at not in field_at and not value.startswith('-')
-                     and bool(re.search(r'%|\.\.|//', re.sub(r'^https?://[^/]+', '', value)))
-                     for at, (raw, value) in enumerate(words)]
+            # A word the shell can change, or an encoded or dot-segment path, can hide an endpoint. A word in
+            # field shape (an endpoint has a `/` before any `=`) and an option word are no path.
+            hides = [expands(raw) or not re.match(r'-|[A-Za-z_][\w\[\]]*=', value)
+                     and bool(re.search(r'%|\.\.|//|/\./', re.sub(r'^https?://[^/]+', '', value)))
+                     for raw, value in words]
             dynamic = any(hides)
             endpoints = {(match[1] or '', (re.search(r'repos/([^/]+/[^/]+)/(?:issues|pulls)/', value) or [0, None])[1])
                          for _, value in words if (match := API_COMMENTS.search(value))}
             if any(re.search(r'(?:^|/)graphql(?:[/?#]|$)', value, re.I) for _, value in words):
                 # A hidden query, a hidden endpoint or a posting mutation with a variable or file field can post
                 # `/merge`. Only a field with a literal name other than `query` may carry a variable.
-                hidden = any(re.match(r'query=@|--input', value) or hide and not (
-                    at in field_at and re.match(r'(?!query=)[A-Za-z_]\w*=', value))
-                    for at, ((_, value), hide) in enumerate(zip(words, hides)))
+                hidden = any(re.match(r'query=@|--input', value)
+                             or hide and not re.match(r'(?!query=)[A-Za-z_][\w\[\]]*=', value)
+                             for (_, value), hide in zip(words, hides))
                 posts = 'mutation' in folded and re.search(r'comment|reply|body|review(?!thread)', folded)
                 if (endpoints or '/merge' in folded or hidden
                         or posts and (dynamic or any('=@' in value for _, value in words))):
                     raise ValueError('graphql /merge')
                 continue
             if not endpoints and not dynamic:
-                if '/merge' in folded:
+                if '/merge' in folded or any(MERGE_LINE.search(body_file_text(match[1], raw, alone, tokens))
+                                             for raw, value in words if (match := re.search(r'body=@(.+)$', value))):
                     targets.append(('', None))  # An endpoint the gate cannot read can still post `/merge`.
                 continue
             # A second endpoint word can be a decoy, so the PR stays unknown.
@@ -4606,10 +4605,11 @@ def merge_comment_targets(command):
         # An inline body with an expansion, an editor or a prompt is unknown; the command text then decides.
         if any(MERGE_LINE.search(text) if text is not None else '/merge' in folded for text in texts or [None]):
             targets.append((pr, repo))
-    # A shell or interpreter can read `gh` calls from stdin, a heredoc or a quoted script the scan cannot see.
-    if not targets and '/merge' in folded and any(
-            os.path.basename(value) in SHELL_INTERPRETERS | set(INLINE_INTERPRETERS) | {'source', '.'}
-            for _, value, _, _ in tokens):
+    # A shell or interpreter can read `gh` calls from stdin, a heredoc or a quoted script the scan cannot see,
+    # and an encoder can build `/merge` there.
+    if (('/merge' in folded or re.search(r'base64|xxd|\\x|\\[0-7]|\\u', command)) and any(
+            os.path.basename(value) in SHELL_INTERPRETERS | {'source', '.'} or interpreter_name(value)
+            for _, value, _, _ in tokens)):
         raise ValueError('/merge in a script')
     return targets
 
