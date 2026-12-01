@@ -5052,7 +5052,7 @@ COMMENT_OPTIONS = {'--body': 'b', '--body-file': 'F', '--repo': 'R'}
 
 
 # shortcut: a text scan, so a body built without the literal `/merge` text (a variable set in an earlier call, or a
-# relative body file after `cd`) passes; upgrade to a merge-bot check on GitHub.
+# body file that the same command fills by copy) passes; upgrade to a merge-bot check on GitHub.
 # `gh api` comment writes are refused by the review-thread guard.
 def merge_comment_targets(command, cwd):
     """Return the PR word and `--repo` value of each gh comment write whose body is or can be `/merge`."""
@@ -5060,7 +5060,7 @@ def merge_comment_targets(command, cwd):
     if not re.search(r'\bgh\b', folded):
         return []
     try:
-        raw_words = shell_raw_words(shell_without_heredoc_bodies(command.replace('\\\n', '')))
+        raw_words = shell_raw_words(shell_without_heredoc_bodies(command.replace('\\\n', '')).rstrip())
     except (ValueError, IndexError):
         if '/merge' in folded:
             raise ValueError('unparsed /merge comment') from None
@@ -5074,7 +5074,9 @@ def merge_comment_targets(command, cwd):
             raw = value = previous[0] + raw
             start = previous[2]
         tokens.append((raw, value, start, end))
-    moved = any(value in ('cd', 'pushd', 'popd') for _, value, _, _ in tokens)
+    # With no separator and no heredoc, nothing in the command can write a body file before gh reads it.
+    alone = not any(set(raw) <= set(';&|()`\n') and not set(raw) & set('<>') or raw.startswith('<<')
+                    for raw, _, _, _ in tokens)
     targets = []
     for index, (_, word, _, _) in enumerate(tokens):
         if os.path.basename(word) != 'gh':
@@ -5123,13 +5125,17 @@ def merge_comment_targets(command, cwd):
             elif kind == 'b':
                 texts.append(None if re.search(r'[$`]', visible) else argument)
             else:
-                file = Path(cwd or os.getcwd(), argument)
+                file, text = Path(cwd or os.getcwd(), argument), None
                 try:
-                    texts.append(file.read_text(errors='replace') if (
-                        argument not in ('', '-') and not re.search(r'[$`*?[~]', visible)
-                        and (os.path.isabs(argument) or not moved) and file.is_file()) else None)
+                    if argument not in ('', '-') and not re.search(r'[$`*?[~]', visible) and file.is_file():
+                        with file.open(errors='replace') as handle:
+                            text = handle.read(65537)  # GitHub limits a comment body to 65,536 characters.
                 except OSError:
-                    texts.append(None)
+                    pass
+                # The command can rewrite the file first, so only a `/merge` body counts unless gh runs alone.
+                if not (alone and [token[1] for token in tokens].count(argument) == 1):
+                    text = text if text is not None and MERGE_LINE.search(text) else None
+                texts.append(text)
         if not texts and path[1] == 'review':
             continue  # A review without a body posts no comment.
         # An editor, a prompt, stdin or a heredoc supplies an unknown body; the command text then decides.

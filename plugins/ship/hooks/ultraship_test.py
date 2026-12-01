@@ -400,6 +400,13 @@ class MergeCommentGateTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assert_refused(command, 'o/r#7 is a draft')
 
+    def test_body_file_written_by_the_same_command_is_refused(self):
+        self.view = '{"isDraft": true, "headRefOid": "abc123"}'
+        body_file = self.home / 'f'
+        body_file.write_text('Summary of the review\n')
+        self.assert_refused(f"printf '/merge\\n' > {body_file} && gh pr comment 7 -R o/r -F {body_file}",
+                            'o/r#7 is a draft')
+
     def test_ordinary_comments_run_no_check(self):
         plain_file = self.home / 'plain/merge.md'
         plain_file.parent.mkdir()
