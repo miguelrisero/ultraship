@@ -77,8 +77,6 @@ class CoordinationRemedyContractTests(unittest.TestCase):
             'blocked as their own rules say.',
             'A retry in another form never bypasses a safety block.',
             'A superior grants or runs a command only within its own authority, and its own hooks and permissions apply.',
-            'Protected mutation-row edits use only the [lane-owned row route](../SKILL.md#lane-owned-row-route), '
-            'the [standalone main-row repair](#standalone-main-row-repair) and their tools.',
             'Preserve every action gate.',
             'A compliant retry never bypasses a hook, uses a different credential, or edits a guard.',
         ):

@@ -55,7 +55,7 @@ Non-Claude models need a gateway. See [`docs/setup-shunt.md`](../../docs/setup-s
 | Reviewer, triage and verifier boundary | PreToolUse `Read`, `Grep`, `Glob`, `LSP`, `WebFetch`, `mcp__fff__*` | Reviewers, triage and verifiers pass exact canonical absolute paths and scope every search. The hook denies `tests/mutation` paths, `.git` paths, Claude data under `~/.claude` and `CLAUDE_CONFIG_DIR` (except `CLAUDE.md`, `plugins/cache`, and `plugins/marketplaces`), and the `mcp__fff__*` tools and the three `mcp__bettercoding__` Input tools, the only `mcp__` tools the hook sees. A driver-written admission record admits Read or Grep of the exact row files it lists. |
 | Review-thread guard | PreToolUse `Bash`, every caller | Requires `thread_reply.py` for review-thread replies and resolves. The helper checks the thread's repository and PR number through GitHub. |
 | Row re-anchor gate | PreToolUse `Bash`, every caller | Admits only the exact isolated `row_reanchor.py` command for a writer with a matching driver-written admission record. |
-| Row merge gate | PreToolUse `Bash`, writers | Checks recognized `git checkout` and `git rm` forms when the shell text names a protected path. See the [in-progress merge route](skills/ship/SKILL.md#protected-row-merge-resolution). |
+| Row merge gate | PreToolUse `Bash`, writers | Checks recognized `git checkout` and `git rm` forms when the shell text names a protected path. |
 | Research budget | PreToolUse discovery tools | Denies the 41st discovery call of a researcher |
 | Ledger owed | SubagentStop, Stop | Retains pending evidence; blocks once per canonical owed state; accounts each result against its agent ID |
 | Compact handoff | SessionStart `compact` | Prints the re-read instruction and the open ledger run |
@@ -87,30 +87,7 @@ Keep the action, recipient, and non-prose fields the same on a resend.
 
 The review-thread guard scans command text. It admits one static, single-quoted GraphQL query through a narrow `gh api graphql` read route. The data argument rule applies only when every command is plain `printf`, `echo`, safe-option `grep`, `ps` or a literal assignment. A command substitution keeps the full runner check. Script files run by path, `gh` aliases and extensions, and command words built from variables or globs escape its checks. It also misses opaque URLs in other clients and files written by Write or Edit then run. Interpreter scripts such as `python3 -c` or `node -e` can run `gh` outside this check. Shell runners can also build `gh` from escapes or expansions. The upgrade path is a GitHub token that the driver cannot use for review-thread writes.
 
-This boundary checks names and paths. It cannot see a copy of a protected row kept under another name, such as a scratch file. GitHub addresses content by ID, such as a blob or a `.diff`, with no path, so the hook denies `WebFetch` for these agents when the raw or decoded URL names `github.com`, `githubusercontent.com` or a subdomain after Unicode normalization, and denies any host that stays non-ASCII. A URL on another code host that addresses content by ID carries no path, so the hook cannot check it.
-
-An admission record lives at `row-review/<agent ID>.json` in the hook state folder or at `<workspace>/.scratch/ultraship/row-review/<agent ID>.json`.
-The hook starts at the real path of the reviewer's working directory.
-It uses the first directory with a `.scratch` folder as the workspace, checking that path and then its parents.
-When the shared record path exists, the hook reads only that record.
-The hook checks the workspace path only when the shared path is absent.
-The workspace record's parent must belong to the hook user and have zero symlink components.
-The record holds `pr`, `agent_id`, `row_files`, and `expires_at` (UTC, at most 4 hours ahead).
-The hook user must own the file. The file must deny group and world writes.
-The hook denies Write, Edit, and NotebookEdit in both folders for every agent except the driver and the main session.
-For Bash, the hook only checks the command text for `ultraship/row-review`, so a path built from pieces passes this check.
-
-A re-anchor admission record lives at `row-reanchor/<agent ID>.json` in the hook state folder.
-It holds `pr`, `agent_id`, `row_file`, `row_id` and `expires_at` (UTC, at most 4 hours ahead).
-It holds `receipt_dir` only when the command carries ` --receipt-dir`, and the two paths must be equal.
-It holds `pairs` and `pairs_sha256` only when the command carries ` --pairs`, and both values must be equal.
-The shared record checks require a regular file owned by the hook user, at most 64 KiB, without group or world writes.
-The command must match its canonical protected row file and row ID.
-Only the driver and the main session write this folder through Write, Edit or NotebookEdit.
-The Bash custody check matches `ultraship/row-reanchor` as command text.
-The tool derives both fields from Git blobs, or takes them from a frozen pair file, preserves the whole-file mutant hunks, and prints only results.
-Keep the row task pending after a refusal. Record the outcome and request a permitted route from the driver.
-See the [lane-owned row route](skills/ship/SKILL.md#lane-owned-row-route) and its [tool admission record](skills/ship/references/owner-decisions.md#row-re-anchor-tool-admission-record).
+This boundary checks names and paths. GitHub addresses content by ID, such as a blob or a `.diff`, with no path, so the hook denies `WebFetch` for these agents when the raw or decoded URL names `github.com`, `githubusercontent.com` or a subdomain after Unicode normalization, and denies any host that stays non-ASCII. A URL on another code host that addresses content by ID carries no path, so the hook cannot check it.
 
 The hook sees these tools: `Agent`, `Task`, `Bash`, `Edit`, `Write`, `NotebookEdit`, `WebSearch`, `Read`, `Grep`, `Glob`, `LSP`, `WebFetch`, `mcp__fff__*`, and the three `mcp__bettercoding__` Input tools (`create_input`, `update_input`, `set_input_status`). Reviewer, triage and verifier agents list no MCP tools, so no other `mcp__` tool reaches these agents.
 

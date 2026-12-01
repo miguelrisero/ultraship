@@ -13,12 +13,11 @@ Deliver the task in `$ARGUMENTS` to a ready-for-review pull request that passes 
 Act within the brief and your role. Keep all tool, hook, and action gates. Routine reads and admitted checks need no new GO.
 
 1. Commit locally on the assigned branch when the brief grants commits, including before tests. Keep the required verification pending.
-2. Push the lane's own feature branch for draft CI with push authority and the [step 9 preflight](references/pipeline.md#9-push-and-pr). Opening the draft needs PR authority. Required CI and independent review may follow the draft push. Require both before marking ready or merging. Keep separate protected-row receipt requirements.
+2. Push the lane's own feature branch for draft CI with push authority and the [step 9 preflight](references/pipeline.md#9-push-and-pr). Opening the draft needs PR authority. Required CI and independent review may follow the draft push. Require both before marking ready or merging.
 3. Run isolated local tests within the brief and [execution admission](#execution-admission). Keep special-run GO requirements.
 4. Rerun permitted CI on the lane's current head under the [babysit rules](../babysit/SKILL.md). Verify the new attempt.
-5. Have the admitted writer re-anchor only named rows the lane's own diff breaks, with the identical mutant. Require one independent Sol review of the frozen head under the [lane-owned row route](#lane-owned-row-route).
-6. Send `/merge` with merge authority when the PR is ready, required CI is green, and independent review covers the exact head. Complete the thread, browser, and other [merge gates](#completion-gate).
-7. Ask your superior for permission at any time. Retry a refused command only under [the refusal rule](references/owner-decisions.md#loaded-instructions-and-refusals). Continue independent work.
+5. Send `/merge` with merge authority when the PR is ready, required CI is green, and independent review covers the exact head. Complete the thread, browser, and other [merge gates](#completion-gate).
+6. Ask your superior for permission at any time. Retry a refused command only under [the refusal rule](references/owner-decisions.md#loaded-instructions-and-refusals). Continue independent work.
 
 ## Only the owner
 
@@ -61,9 +60,6 @@ Batch actionable and terminal reports; keep unchanged routine reports silent.
 For chief-managed work, only the CoC publishes canonical owner decisions and results in CoC workspace Inputs; chief-local Inputs never satisfy delivery.
 Preserve actual owner Input event delivery and the canonical CoC Input ID → exact owner answer event → continuing driver → result Input receipt.
 
-Apply [standalone main-row repair](references/owner-decisions.md#standalone-main-row-repair) only for the exact repair-only lane that names it.
-This separate route excepts the PR-owned causality, per-row owner-event, and protected lookup rules only for its exact frozen scope.
-Keep reviewer admission, execution admission, and the matching frozen receipt as separate gates.
 Apply [scoped owner event verification](references/owner-decisions.md#scoped-owner-event-verification) only as the named lane's brief-level exception to its Input call ban.
 Preserve every other Input ban, reviewer MCP denial, and independent hook and tool restriction.
 
@@ -280,100 +276,15 @@ The required real-browser UI check runs before merge and remains a merge gate.
 
 ## Boundaries
 
-Never widen, raise, or relax a limit, cap, timeout, budget, bound, or guard constant — and never adjust a validator or test to accept a new value — to make a check pass. Report the blocking bound and fix the consumer side. This covers test baselines, fixtures, and goldens. Exception: an owner-requested product-limit change is a feature (owner rule, Input 2b7e497e-a794-4ab2-a62c-0f1748396967, owner_ui event 485, a_allow). The writer implements only the specifically requested product limit, including when that limit exists on origin/main. Add boundary tests that accept the new limit and refuse the limit plus one unit; for byte limits, refuse one additional byte (for example, accept 536870912 bytes and refuse 536870913 bytes). For every bound the owner did not ask to change, preserve the stop-and-report rule and fix the consumer side, subject to the existing branch-only and same-guarantee test-edit exceptions below. This product-limit exception grants no authority to change unrelated safety, security, resource, budget, or timeout bounds or to weaken other guarantees. Preserve normal review, CI, and applicable consent requirements. Record the owner request and its exact scope in the brief and PR body. This product-limit exception applies independently of the two exceptions below. This rule covers limits that exist on origin/main. Exception: a limit, cap, timeout, budget, or bound that only this PR branch added is the lane's design choice (owner rule, Input 6e43dda9-a1b8-4b0e-a8c8-f3525a67a5e9). Run `git fetch origin main` first and record the `origin/main` SHA; when the fetch fails, the exception does not apply. Compare the behavior the bound constrains, not its path or name: `git grep` main's whole tree and read the branch diff (`git diff origin/main...HEAD`) for the same invariant, including replacements, duplicates, validators, test baselines, fixtures, and goldens. A missing path on main is not enough evidence. When main has no such bound, change or remove it without an owner question, and record the reason and the main SHA in the PR body. Every bound already on main keeps this rule, also when the branch moves, renames, replaces, or changes it. Exception: a test, fixture, mutation row, census or register edit is allowed without an owner question after one council round (no Fable or cf-* models) agrees that the guard keeps its guarantee (owner grant 2026-10-26: "ok I give you from now onwards full power to change tests, no need to check with me, just do one council round to analyze it makes sense and is appropiate, and do it."). Weakening a test to hide a real regression stays forbidden. Record the council verdict and the owner words in the PR body. Exception: no step waits for a human to apply an edit. When the executor is certain and its Chief or the CoC checked the change, that check replaces the council round, and an agent applies it (owner order 2026-10-30: "if agent is certain that its ok and he checked with his CoC or Chief ALL GOOD remove that blocker everywhere"). Record that check in the PR body.
-
-Approved test adaptations follow the writer contract (owner rule, Input `32c223a4-6bd9-43d1-b049-19a3990d2379`, workspace `b8fed386-cf11-40fe-b14f-425e6331ee41`): five standing test adaptations cover register classification, a census re-pin from CI output after a reviewed body PASS, a race-helper timeout replacement, a setup-only fixture change, and the [lane-owned row route](#lane-owned-row-route) below. For categories 1–4, the driver puts the Input ID and workspace ID in the writer brief. In those four categories, if the writer lacks `get_input`, the driver or the CoC runs `get_input` and the brief also records the full Input UUID, workspace UUID, event id, event hash, `actor_kind`, choice id, and verifier name; the writer stops on any mismatch with its definition. Loosened assertions, widened bounds, and deleted checks stay forbidden.
-
-### Lane-owned row route
-
-Follow the [lane-owned row route](../../agents/driver.md#lane-owned-row-route) for protected mutation rows.
-
-### Protected row merge resolution
-
-Use this route only in the assigned PR worktree during a merge of `origin/main`.
-It covers whole-file conflict resolution and removal of PR-added rows files, as in [Patricia PR 8707](https://github.com/bettergroupinc/patricia-monorepo/pull/8707).
-Require `MERGE_HEAD` to name the single commit at `origin/main`.
-Stop and report the conflict to the driver if `origin/main` advances during the merge.
-Refuse this route in a repository with Git replacement refs.
-Use the CoC's CI, testing and tooling standing grant. Keep the local commit grant and all refusal and publication rules.
-
-1. Require the driver's complete before-resolution index record for this merge.
-   Bind the writer brief to both merge parents.
-   Limit the writer brief to paths that match the [protected-path filter](references/pipeline.md#protected-path-filter).
-   Name each exact repository-relative path and its approved action.
-   Name the source commit for each checkout. Keep resolution pending if the record or brief is missing or mismatched.
-2. For a conflicted file, run `git checkout origin/main -- <path>` to take `origin/main:<path>`.
-   Use `git checkout <full-merge-base-sha> -- <path>` only when that exact path has the same blob ID at the merge base and `origin/main`.
-   Resolve the full SHA with `git merge-base HEAD origin/main`. Send every other base restore through the existing lane-owned row route.
-   For a file the PR added, run `git rm -- <path>` only if main and the merge base both lack the path.
-   Preserve every protected path from the second parent. Stop if the index already omits one before a removal.
-   Run one literal command per file from the repository root. Use `git -C <absolute-root>` to name the root explicitly.
-3. Compare `git hash-object <path>` and the staged blob ID with the blob ID of `origin/main:<path>`.
-   Match the staged mode to the mode at the same path in `origin/main`.
-   For a removal, confirm the path is absent from the worktree and the index.
-   Stop on a mismatch. Do not read or print row contents under this route.
-4. Verify that the staged resolution preserves all protected paths from the second parent. Use Git metadata with rename detection off.
-   Commit the resolution in the merge commit. Give the driver the merge SHA, both parent SHAs, and the path and ID or absence evidence.
-5. Follow the [driver evidence requirements](references/pipeline.md#9-push-and-pr) for one independent Sol review of the merge commit.
-   Give the reviewer the [checklist below](#protected-row-merge-review) in the brief.
-   Require a passing CI anchor guard at the exact pushed head. Use the existing draft and publication gates.
-
-This route needs zero per-row anchor CI failures, replacement row IDs, field bindings, or row-tool runs.
-Apply the lane-owned row routes to all other protected row edits, including edits after the merge commit.
-
-### Protected row merge review
-
-Dispatch only an independent `ship:reviewer--sol` for this review. Choose a reviewer who differs from the PR author and writer.
-Use only the driver's content-free Git evidence. This review grants zero protected reads or tool permissions.
-
-- Require the second parent to match the verified remote main commit used for the merge.
-- Match the before-resolution record and writer brief to the merge commit's two parents.
-- Check the capture and filter commands against the [protected-path filter](references/pipeline.md#protected-path-filter).
-  Match each protected count to the number of supplied entries. Require nonnegative integer counts and a total at least as large as the protected count.
-  Block if any capture uses the wrong filter or has inconsistent counts. Block if commands or counts are missing.
-- Reconcile the before-resolution index with both parent inventories by exact path.
-  Block on an omitted parent path unless the metadata establishes a clean deletion before resolution.
-  For that exception, require the merge base to contain the exact path.
-  Require the first parent to retain the exact path with its merge-base mode and object ID.
-  Require the second parent to omit that exact path.
-  Treat a rename as a loss at the old path and an addition at the new path. Block release on ambiguous evidence.
-  Require a separate review for every deletion outside this merge route.
-  Include clean deletions before resolution in that requirement.
-- Compare the complete before-resolution index with the merge commit tree by exact path.
-- Account for every added, removed, modified or resolved protected entry with a named action or a separately reviewed route.
-  Compare mode and object ID for stage 0 entries. Treat each unmerged path as a resolution, even if its final blob matches a recorded stage.
-  Match the exact path, action and expected result. Block any change that neither route covers.
-- Use the recorded index stages to identify conflicts. Parent blob differences alone supply no conflict evidence.
-- Flag a named checkout for explicit disposition when the first-parent blob differs from the merge-base blob.
-  Treat an entry missing from one of those trees as a difference. Include the path, parent and base IDs, and disposition in the evidence.
-  Record who approved the disposition under existing authority. Block release until every flagged checkout has an explicit disposition.
-- Confirm that every protected path in the second parent exists at the same path in the merge commit.
-  Keep lane-side deletions of second-parent protected paths outside this route.
-- Match each checked-out path's mode and blob ID at the merge commit to the second parent.
-- For a merge-base checkout, confirm the same blob ID at that path in the merge base.
-- For a removal, confirm the path exists in the first parent and is absent at the merge base, second parent and merge commit.
-- Block on missing or conflicting evidence. Return the verdict for the merge commit.
-
-Synthetic acceptance case: The brief names only a checkout of `tests/mutation/named.toml`.
-The merge commit changes the blob ID of `tests/mutation/extra.toml` from its stage 0 entry.
-The brief and the separate review records do not cover `tests/mutation/extra.toml`.
-Return `Verdict: blocked` for the unapproved change to `tests/mutation/extra.toml`.
-
-Synthetic acceptance case: Only the first parent contains `backend/Tests/Mutation/lane-only.toml`.
-The before-resolution index and merge commit both omit that path.
-The evidence establishes no clean deletion.
-Return `Verdict: blocked` for the unexplained loss of `backend/Tests/Mutation/lane-only.toml`.
+A protected mutation row change needs an identical mutant edit and an independent not-weaker review at the exact head.
 
 ### Same-strength adaptations
 
-Categories 1–4 retain their existing CoC-or-Chief approval routes and owner-event verification requirements.
 The same-strength route requires exact written CoC approval citing an already applicable verified owner-authority route.
-This same-strength route excludes mutation-row anchor refreshes; it cannot replace category 5 requirements.
 Existing independent council/Chief same-guarantee routes and owner-event grants remain unchanged and independently usable.
 Owner provenance follows the applicable loaded route; a CoC message alone supplies zero owner consent.
 For the same-strength route, approval names the exact files, rows or entries, permitted fields, replacement bytes, reason, approver, approval time, and evidence identity.
 For the same-strength route, the CoC reviews evidence that the adaptation preserves or strengthens the same guarantee; missing or changed evidence blocks the edit.
-Preserve assertions, behavioral bounds, and security/resource policy; the exact approved category 3 race-helper timeout replacement remains permitted.
 Preserve designated tests, pins, operators, and unrelated fields outside the exact approved permitted fields.
 Higher-priority instructions, owner provenance, effective refusals, protected holds, and tool denials remain binding; this rule overrides none of them.
 This rule grants zero protected reads, TOML search/parse, anchor extraction, execution, or writer publication authority.
