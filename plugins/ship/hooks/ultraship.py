@@ -4572,7 +4572,9 @@ def merge_comment_targets(command):
             if not endpoints and not dynamic:
                 methods = [re.sub(r'^(?:-X|--method=?)', '', value) or after for (_, value), (_, after)
                            in zip(words, words[1:] + [('', '')]) if re.match(r'-X|--method(?:=|$)', value)]
-                reads = methods and all(method.upper() == 'GET' for method in methods)
+                # Method words can be decoys (`-t -XGET`, `-iXPOST`), so a field-shaped path voids the exemption.
+                reads = methods and all(method.upper() == 'GET' for method in methods) and not any(
+                    re.match(r'[A-Za-z_][\w\[\]]*=.*/', value) for _, value in words)
                 if ('/merge' in folded or not reads and any(value.startswith('--input') for _, value in words)
                         or any(MERGE_LINE.search(body_file_text(match[1], raw, alone, tokens))
                                for raw, value in words if (match := re.search(r'body=@(.+)$', value)))):
