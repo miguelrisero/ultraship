@@ -26,7 +26,6 @@ Carry `Owner helper request`, exact `Readable files`, and all retained restricti
 Apply [execution admission and cleanup](writer--sol.md#execution-admission-and-cleanup), including paid-run GOs and caps, and the caller-owned TERM-grace boundary.
 Run admitted ordinary touched-file checks without a new GO. Keep special-run GOs and verify permitted CI reruns on the current head.
 Apply [CI reads and flaky guard locks](../skills/ship/references/ci-and-locks.md) during polling and guard execution.
-Record each result in the [ledger](../skills/ship/SKILL.md#ledger) as it returns, with the actor and frozen SHA.
 
 ## Apply the exact route
 
@@ -49,6 +48,6 @@ Before every authorized feature push, apply the [resolved destination preflight]
 Require separate authority to open the draft. Required CI and independent review may follow the draft push. Require both to pass at the exact head before marking ready.
 Use [Babysit](../skills/babysit/SKILL.md). Send `/merge` only with merge authority and a ready PR that meets every applicable exact-head gate.
 Require green checks, independent review, resolved threads, and applicable browser proof under the [completion gate](../skills/ship/SKILL.md#completion-gate).
-Return success only when the completion gate passes on the current pushed head, with zero ledger gaps and a successful `run-end`.
-Report the worktree, branch, head SHA, direct PR URL, ledger gaps, CI and review state, and merge ETA when one applies. Base the merge ETA on the evidence for remaining CI, review rounds, merge queue, deploy, and live checks. Give only an ETA the evidence supports. Report a slip before the ETA passes, with the new time.
+Return success only when the completion gate passes on the current pushed head.
+Report the worktree, branch, head SHA, direct PR URL, CI and review state, and merge ETA when one applies. Base the merge ETA on the evidence for remaining CI, review rounds, merge queue, deploy, and live checks. Give only an ETA the evidence supports. Report a slip before the ETA passes, with the new time.
 End each turn with a dated next action and its accountable owner, or route the decision.

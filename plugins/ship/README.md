@@ -1,6 +1,6 @@
 # ship
 
-Ship one task to a ready-for-review pull request. Every review runs at a frozen SHA, every result goes into a ledger, and the run ends only when the ledger has no gaps.
+Ship one task to a ready-for-review pull request. Every review runs at a frozen SHA. The run ends only when required CI is green at the head, an independent review covers that head, and every review thread is dispositioned.
 
 ```text
 /ship:ship <task>            full pipeline
@@ -13,7 +13,7 @@ Ship one task to a ready-for-review pull request. Every review runs at a frozen 
 
 ## Pipeline
 
-1. Guard the branch and open the ledger run.
+1. Guard the branch.
 2. Plan slices and premises with falsifiers.
 3. Write each slice, test it, and review it.
 4. High panel on the frozen branch.
@@ -57,8 +57,6 @@ Non-Claude models need a gateway. See [`docs/setup-shunt.md`](../../docs/setup-s
 | Row re-anchor gate | PreToolUse `Bash`, every caller | Admits only the exact isolated `row_reanchor.py` command for a writer with a matching driver-written admission record. |
 | Row merge gate | PreToolUse `Bash`, writers | Checks recognized `git checkout` and `git rm` forms when the shell text names a protected path. |
 | Research budget | PreToolUse discovery tools | Denies the 41st discovery call of a researcher |
-| Ledger owed | SubagentStop, Stop | Retains pending evidence; blocks once per canonical owed state; accounts each result against its agent ID |
-| Compact handoff | SessionStart `compact` | Prints the re-read instruction and the open ledger run |
 
 The ship hooks need Claude Code 2.1.295 or later.
 
@@ -71,18 +69,6 @@ The hook sees these tools: `Agent`, `Task`, `Bash`, `Edit`, `Write`, `NotebookEd
 An exception inside the `pre` hook denies every tool call for every caller. A process failure blocks every tool the PreToolUse hooks see. This includes missing `python3`, syntax or import errors, timeouts, and bad exit codes. Input that fails JSON parsing or contains a value other than an object denies the call.
 
 Hook state lives in `${XDG_STATE_HOME:-~/.local/state}/ultraship`.
-
-The hook issues one grant for one exact `account`, `account-auto`, or `correct-binding` call from the main session or driver. Run the command alone on one line with the literal script and pending paths. Copy the pending path from Stop. The grant store uses the OS account home. The CLI consumes the grant before it reads accounting evidence and uses the hook's evidence directory.
-
-Grants expire after 15 minutes. An identical call while a grant is live reuses it and keeps its issue time. The hook issues the grant before the permission prompt. A later denial can leave the grant usable for an identical invocation until expiry. The grant protects calls that control arguments and environment variables. It provides no isolation from arbitrary code that runs as the same OS user.
-
-A checkout with its Git directory inside the checkout uses `<common-git-dir>/ship/ledger/<branch>.tsv`. The resolver uses the managed workspace root under `.bettercoding-workspaces/<workspace>/`. Other linked checkouts use the immediate parent. The resolver preserves a sole local snapshot or import record, including one in the immediate parent. If two homes contain local evidence, set `SHIP_LEDGER_DIR` to the intended home. With zero local evidence, a common Git directory inside the workspace uses the common-directory default. An external common Git directory selects `<workspace>/.scratch/ship-ledgers/<canonical-checkout-sha256>/<branch>.tsv`. The resolver canonicalizes roots and rejects symlink escapes. Ambiguous layouts require an absolute `SHIP_LEDGER_DIR`.
-
-The first local resolution imports the same-branch legacy TSV byte-for-byte, including its open run and all evidence. A sidecar `.import.json` records the canonical legacy path and SHA256. Cooperating first users share an exclusive local import lock. Readers and writers then use the local ledger exclusively. The legacy ledger remains frozen history. Import errors preserve the source and require resolution.
-
-The sole driver must hold run custody and retire old legacy writers before import. Old writers can race the snapshot read. Local locking covers cooperating importers only. Import requires legacy read permission and local directory write permission. It grants zero legacy write permission. CLI commands, completion checks, Stop, and compact share the resolver. Stop retains exact pending evidence through access failures, missing runs, and failed appends. Notifications bind to the ledger path and run-start identity when ledger access succeeds. Stop accepts accounting from that run after successful closure. Persistent hook-state receipts consume each accounting row once across Stop cycles and sessions. Each notification has a fresh ID, including repeat notifications from the same agent. Receipt publication precedes pending-evidence clearing. Legacy notifications require one unambiguous time-containing run; ambiguous evidence stays pending.
-
-Set `SHIP_LEDGER_DIR` to an absolute permitted directory for an explicit home, for example `export SHIP_LEDGER_DIR="$PWD/../.scratch/ship-ledgers"`. Export it for ledger commands and hooks. The directory directly contains the branch TSV; branch filenames replace `/` with `__`. Empty and relative values raise an error. The override selects its home without legacy import.
 
 ## Count source at a commit
 

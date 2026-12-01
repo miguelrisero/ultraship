@@ -206,18 +206,6 @@ class PreciseMatcherTests(unittest.TestCase):
             with self.subTest(glob=glob):
                 self.assertEqual(self.reviewer_grep(glob=glob).get('permissionDecision'), 'deny')
 
-    def test_grant_refusal_after_checks_prints_one_document(self):
-        output = io.StringIO()
-        event = {'cwd': str(self.cwd), 'session_id': 'precise', 'agent_type': '', 'tool_name': 'Bash',
-                 'tool_input': {'command': 'ls ~/.local/state/ultraship/'}}
-        with (patch.object(ultraship, 'pre_output', return_value={'hookEventName': 'PreToolUse',
-                                                                  'additionalContext': 'S2: x'}),
-              patch.object(ultraship, 'issue_' + 'account_grant', side_effect=lambda _: ultraship.deny('refused')),
-              redirect_stdout(output), redirect_stderr(io.StringIO())):
-            with self.assertRaises(SystemExit):
-                ultraship.guarded_pre(event)
-        self.assertEqual(json.loads(output.getvalue())['hookSpecificOutput']['permissionDecision'], 'deny')
-
     def reviewer_grep(self, **fields):
         return self.decide(agent_type='ship:reviewer--sol', tool='Grep',
                            tool_input={'pattern': 'needle', 'path': str(self.cwd / 'repo'), **fields})

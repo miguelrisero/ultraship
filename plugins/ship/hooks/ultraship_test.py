@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Self-check for hooks/ultraship.py and skills/ship/scripts/ledger.py. Run with a workspace-local TMPDIR."""
+"""Self-check for hooks/ultraship.py. Run with a workspace-local TMPDIR."""
 from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import importlib.util
@@ -11,9 +11,7 @@ import pwd
 import re
 import subprocess
 import tempfile
-import uuid
 import unittest
-from threading import Barrier, Thread
 from types import SimpleNamespace
 from unittest.mock import patch
 import shlex
@@ -21,7 +19,6 @@ import sys
 from pathlib import Path
 
 HOOK = Path(__file__).resolve().parent / 'ultraship.py'
-LEDGER = HOOK.parents[1] / 'skills/ship/scripts/ledger.py'
 
 
 def run(args, payload=None, cwd=None, env=None, check=False):
@@ -225,78 +222,6 @@ with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory(dir=HOOK.
     assert denied(hook('pre', researcher, env))
     assert not denied(hook('pre', {**researcher, 'agent_id': 'r2'}, env))
 
-    repo = Path(tmp, 'repo')
-    repo.mkdir()
-    git = lambda *a: subprocess.run(['git', '-C', str(repo), *a], check=True, capture_output=True)
-    git('init', '-q', '-b', 'feat/x')
-    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '--allow-empty', '-m', 'init')
-    head = git('rev-parse', 'HEAD').stdout.decode().strip()
-    ledger = lambda *a: run([sys.executable, str(LEDGER), *a], cwd=repo)
-
-    assert 'ship/ledger/feat__x.tsv' in ledger('path').stdout
-    session = {'session_id': 's1', 'cwd': str(repo)}
-    owed = Path(tmp, 'ultraship/owed/s1.tsv')
-    hook('subagent-stop', {**session, 'agent_type': 'ship:reviewer--sol'}, env)
-    assert not owed.exists() or owed.read_text() == ''
-    assert hook('stop', session, env) == ''
-
-    result = {'id': 'no-run', 'ledger': ledger('path').stdout.strip(), 'run': None}
-    owed.parent.mkdir(parents=True, exist_ok=True)
-    owed.write_text(f'{int(time.time())}\tship:reviewer--sol\t{repo}\t{json.dumps(result)}\n')
-    assert hook('stop', session, env) == ''
-    assert owed.read_text() == ''
-
-    assert ledger('append', 'slices', 'a', 'sha', 'pass').returncode != 0
-    assert ledger('run-start', 'light', 'run-1', '/b/board.md').returncode == 0
-    assert ledger('run-start', 'light', 'run-2').returncode != 0
-    assert ledger('gaps').returncode == 1
-    assert 'refusing' in ledger('run-end').stderr
-
-    assert 'Open ship run: run-1' in hook('compact', session, env)
-    provenance = {'agent_id': 'reviewer-terminal-1',
-                  'agent_transcript_path': str(Path(tmp, 'unopened-transcript.jsonl'))}
-    hook('subagent-stop', {**session, 'agent_type': 'ship:reviewer--sol', **provenance}, env)
-    result = json.loads(owed.read_text().split('\t')[3])
-    assert {key: result.get(key) for key in provenance} == provenance
-    assert uuid.UUID(result['id']).version == 4 and result['id'] != provenance['agent_id']
-    assert result['run'] is not None and result['ledger'] == ledger('path').stdout.strip()
-    assert set(result) == {'id', 'v', 'ledger', 'run', 'stopped_at_ns', *provenance}
-    assert result['stopped_at_ns'] // 1_000_000_000 == int(owed.read_text().split('\t')[0])
-    assert not Path(provenance['agent_transcript_path']).exists()
-    hook('subagent-stop', {**session, 'agent_type': 'ship:writer--sol'}, env)
-    blocked = hook('stop', session, env)
-    assert blocked['decision'] == 'block' and 'reviewer--sol' in blocked['reason']
-    assert 'ship:reviewer--sol@reviewer-terminal-1' in blocked['reason']
-    assert hook('stop', session, env) == ''
-    assert ledger('append', 'deep-review', 'ship:reviewer--sol@reviewer-terminal-1', head, 'pass').returncode == 0
-    assert hook('stop', session, env) == ''
-
-    metadata_cases = [({}, {}), *[({key: value}, {key: value}) for key, value in provenance.items()]]
-    metadata_cases.extend(({'agent_id': value, 'agent_transcript_path': value}, {})
-                          for value in (None, '', ' \t\n', 7, False, [], {}))
-    for metadata, expected in metadata_cases:
-        hook('subagent-stop', {**session, 'agent_type': 'ship:reviewer--sol', **metadata}, env)
-        result = json.loads(owed.read_text().split('\t')[3])
-        assert {key: result[key] for key in provenance if key in result} == expected, metadata
-        assert set(result) == {'id', 'v', 'ledger', 'run', 'stopped_at_ns', *expected}, metadata
-        assert result['run'] is not None
-        assert hook('stop', session, env)['decision'] == 'block'
-        named = 'ship:reviewer--sol' + (f"@{expected['agent_id']}" if 'agent_id' in expected else '')
-        assert ledger('append', 'deep-review', named, head, 'pass').returncode == 0
-        assert hook('stop', session, env) == ''
-
-    hook('subagent-stop', {**session, 'agent_type': 'ship:reviewer--opus'}, env)
-    for step in ['slices', 'simplify', 'deep-review', 'fix-read', 'pr', 'babysit', 'gate']:
-        assert ledger('append', step, 'ship:reviewer--opus', head, 'pass').returncode == 0
-    assert hook('stop', session, env) == ''
-    assert ledger('gaps').returncode == 0
-    assert ledger('run-end').returncode == 0
-    assert 'no open run' in ledger('status').stdout
-    assert 'Open ship run' not in hook('compact', session, env)
-    hook('subagent-stop', {**session, 'agent_type': 'ship:reviewer--sol'}, env)
-    assert owed.read_text() == ''
-    assert hook('stop', session, env) == ''
-
 print('ultraship hooks: ok')
 
 
@@ -424,8 +349,6 @@ class AccountGrantTests(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, {'HOME': temporary, 'XDG_STATE_HOME': str(self.state)}))
         self.enterContext(patch.object(ultraship, 'STATE', self.state / 'ultraship'))
         self.enterContext(patch.object(pwd, 'getpwuid', return_value=SimpleNamespace(pw_dir=temporary)))
-        self.ledger = ultraship.load_ledger()
-        self.enterContext(patch.object(ultraship, 'load_ledger', return_value=self.ledger))
 
     def assert_custody_denial(self, event, reason):
         output = io.StringIO()
@@ -447,326 +370,6 @@ class AccountGrantTests(unittest.TestCase):
         self.assertIn('unparsed shell syntax rule: unfinished shell quote', decision['permissionDecisionReason'])
         self.assert_account_command_allowed('pwd -P', caller=caller)
 
-    def prepare_owed(self, event):
-        pending = ultraship.owed_file(event)
-        pending.parent.mkdir(parents=True, exist_ok=True)
-        pending.touch(exist_ok=True)
-        return pending
-
-    def consume(self, words):
-        with self.ledger.consume_grant(words[1], words[2:]):
-            pass
-
-    def own_account_event(self):
-        os.environ.pop('XDG_STATE_HOME', None)
-        state = Path(os.environ['HOME']) / '.local/state/ultraship'
-        self.enterContext(patch.object(ultraship, 'STATE', state))
-        self.prepare_owed({'session_id': 'session-context'})
-        self.account_words = ['python3', str(LEDGER), 'account', str(state / 'owed/session-context.tsv'),
-                              '12345678-1234-1234-1234-123456789abc', 'slice-review',
-                              'ship:reviewer--sol@reviewer-a', 'abcdef1', 'pass', 'reviewed context, [P2] nit']
-        return {'session_id': 'session-context', 'agent_type': '', 'tool_name': 'Bash',
-                'tool_input': {'command': shlex.join(self.account_words)}}
-
-    def test_own_account_call_allows_main_and_driver(self):
-        event = self.own_account_event()
-        for caller in ('', 'ship:driver', 'driver', 'ship:driver--sol'):
-            for ledger in (str(LEDGER), '"' + str(LEDGER) + '"'):
-                command = shlex.join(self.account_words).replace(str(LEDGER), ledger, 1)
-                with self.subTest(caller=caller, ledger=ledger):
-                    output = io.StringIO()
-                    with redirect_stdout(output), redirect_stderr(io.StringIO()):
-                        self.assertIsNone(ultraship.guarded_pre(
-                            {'cwd': str(self.cwd), **event, 'agent_type': caller,
-                             'tool_input': {'command': command}}))
-                    self.assertEqual(output.getvalue(), '')
-                    self.consume(shlex.split(command))
-
-        for evidence in ('"reviewed context, [P2] nit"', r"'Reviewer'\''s [P2] context'"):
-            command = shlex.join(self.account_words[:-1]) + ' ' + evidence
-            with self.subTest(evidence=evidence):
-                output = io.StringIO()
-                with redirect_stdout(output), redirect_stderr(io.StringIO()):
-                    self.assertIsNone(ultraship.guarded_pre(
-                        {'cwd': str(self.cwd), **event, 'tool_input': {'command': command}}))
-                self.assertEqual(output.getvalue(), '')
-                self.consume(shlex.split(command))
-
-    def test_own_account_call_allows_literal_hook_name_in_evidence(self):
-        event = self.own_account_event()
-        words = [*self.account_words[:-1], "Reviewer's finding in ultraship.py: $HOME/hooks/*"]
-        self.assert_account_command_allowed(shlex.join(words), session_id=event['session_id'])
-        self.consume(words)
-
-    def test_missing_owed_file_has_no_stop_block(self):
-        event = self.own_account_event()
-        pending = Path(self.account_words[3])
-        pending.unlink()
-        with redirect_stdout(io.StringIO()) as output:
-            ultraship.stop(event)
-        self.assertEqual(output.getvalue(), '')
-        pending.touch()
-        with patch.object(Path, 'open', side_effect=FileNotFoundError), redirect_stdout(io.StringIO()) as output:
-            ultraship.stop(event)
-        self.assertEqual(output.getvalue(), '')
-
-    def test_account_auto_reissues_an_exact_grant_for_a_replaced_owed_inode(self):
-        event = self.own_account_event()
-        words = [*self.account_words[:2], 'account-auto', self.account_words[3]]
-        command = shlex.join(words)
-        self.assert_account_command_allowed(command, session_id=event['session_id'])
-        pending = Path(words[3])
-        pending.rename(pending.with_suffix('.retained'))
-        pending.touch()
-        with self.assertRaisesRegex(ValueError, 'requires a fresh grant'):
-            self.consume(words)
-        self.assert_account_command_allowed(command, session_id=event['session_id'])
-        self.consume(words)
-
-    def test_account_auto_names_each_grant_issuance_failure(self):
-        event = self.own_account_event()
-        words = [*self.account_words[:2], 'account-auto', self.account_words[3]]
-        event['tool_input']['command'] = shlex.join(words)
-        pending = Path(words[3])
-        for target, field, effect, reason in (
-            (ultraship, 'load_ledger', ImportError, 'The ship hook could not load its ledger. Check the loaded Ship installation.'),
-            (self.ledger, '__file__', None, 'The accounting command does not match the loaded ledger or session. Copy the exact Stop command.'),
-            (self.ledger, 'evidence_root', PermissionError, 'The accounting state directory is unavailable or unsafe. Ask the driver to check its custody.'),
-            (self.ledger, 'owed_status', FileNotFoundError, 'This session has no owed file. There is nothing to account.'),
-            (self.ledger, 'owed_status', ValueError, 'The owed file is unavailable or unsafe. Ask the driver to check its custody.'),
-            (self.ledger.pwd, 'getpwuid', KeyError, 'The accounting grant directory is unavailable or unsafe. Ask the driver to check its custody.'),
-            (self.ledger, 'read_grant', ValueError, 'The retained accounting grant is unreadable or unsafe. Ask the driver to check its custody.'),
-            (self.ledger, 'publish_at', OSError, 'The ship hook could not save the accounting grant. Ask the driver to check storage access.'),
-        ):
-            with self.subTest(reason=reason):
-                change = (patch.object(target, field, side_effect=effect) if effect
-                          else patch.object(target, field, str(self.cwd / 'different-ledger.py')))
-                if effect is None:
-                    Path(self.cwd / 'different-ledger.py').touch()
-                with change:
-                    self.assert_custody_denial(event, reason)
-        pending.unlink()
-        for _ in range(2):
-            self.assert_custody_denial(event, 'This session has no owed file. There is nothing to account.')
-        with patch.object(ultraship, 'STATE', self.state / 'ultraship'):
-            missing = [*words[:3], str(ultraship.owed_file(event))]
-            self.assert_custody_denial({**event, 'tool_input': {'command': shlex.join(missing)}},
-                                     'This session has no owed file. There is nothing to account.')
-        self.prepare_owed(event)
-        self.assert_account_command_allowed(shlex.join(words), session_id=event['session_id'])
-        self.consume(words)
-
-    def test_account_auto_names_a_conflicting_live_grant(self):
-        event = self.own_account_event()
-        words = [*self.account_words[:2], 'account-auto', self.account_words[3]]
-        event['tool_input']['command'] = shlex.join(words)
-        with patch.object(self.ledger.time, 'time_ns', return_value=10_000_000_000) as clock:
-            self.assert_account_command_allowed(shlex.join(self.account_words), session_id=event['session_id'])
-            clock.return_value += 10_000_000_000
-            for _ in range(2):
-                self.assert_custody_denial(event, 'A different accounting grant expires in 890 seconds. '
-                                         'Wait for it to expire or finish its command.')
-            self.consume(self.account_words)
-            self.assert_account_command_allowed(shlex.join(words), session_id=event['session_id'])
-            self.consume(words)
-
-    def test_account_auto_reuses_only_the_same_sessions_exact_grant(self):
-        event = self.own_account_event()
-        event['session_id'] = 'session/context'
-        pending = self.prepare_owed(event)
-        words = [*self.account_words[:2], 'account-auto', str(pending)]
-        command = shlex.join(words)
-        event['tool_input']['command'] = command
-        with patch.object(self.ledger.time, 'time_ns', return_value=10_000_000_000) as clock:
-            self.assert_account_command_allowed(command, session_id=event['session_id'])
-            record, = self.ledger.grant_store().iterdir()
-            original = record.read_bytes()
-            clock.return_value += 30_000_000_000
-            self.assert_account_command_allowed(command, session_id=event['session_id'])
-            # Slash and underscore can sanitize to the same filename.
-            self.assert_custody_denial({**event, 'session_id': 'session_context'},
-                                     'A different accounting grant expires in 870 seconds. '
-                                     'Wait for it to expire or finish its command.')
-            self.assertEqual(record.read_bytes(), original)
-            clock.return_value = 9_000_000_000
-            self.assert_custody_denial(event, 'The accounting grant has a future issue time. Ask the driver to check the clock.')
-            clock.return_value = 40_000_000_000
-            self.consume(words)
-
-    def test_grant_issuance_failure_removes_temporary_record(self):
-        event = self.own_account_event()
-        with patch.object(self.ledger.os, 'fsync', side_effect=OSError):
-            self.assert_custody_denial(event, 'The ship hook could not save the accounting grant. '
-                                     'Ask the driver to check storage access.')
-        self.assertFalse(any(self.ledger.grant_store().iterdir()))
-        with self.assertRaisesRegex(ValueError, 'requires a fresh grant'):
-            self.consume(self.account_words)
-
-    def test_grant_refuses_mismatch_expiry_replay_and_failed_consume(self):
-        event = self.own_account_event()
-        words = self.account_words
-        with patch.object(self.ledger.time, 'time_ns', return_value=10_000_000_000) as clock:
-            self.assert_account_command_allowed(shlex.join(words), session_id=event['session_id'])
-            with self.assertRaisesRegex(ValueError, 'requires a fresh grant'):
-                self.consume([*words[:-1], 'different evidence'])
-            with patch.object(self.ledger.os, 'unlink', side_effect=PermissionError):
-                with self.assertRaisesRegex(ValueError, 'requires a fresh grant'):
-                    self.consume(words)
-            clock.return_value += 899_999_999_999
-            self.consume(words)
-            with self.assertRaisesRegex(ValueError, 'requires a fresh grant'):
-                self.consume(words)
-            self.assert_account_command_allowed(shlex.join(words), session_id=event['session_id'])
-            clock.return_value += 900_000_000_000
-            with self.assertRaisesRegex(ValueError, 'requires a fresh grant'):
-                self.consume(words)
-            self.assert_account_command_allowed(shlex.join(words), session_id=event['session_id'])
-            self.consume(words)
-
-    def test_grant_refuses_replacement_and_second_claimant(self):
-        event = self.own_account_event()
-        words = self.account_words
-        refusal = 'A different accounting grant expires in 1 second. Wait for it to expire or finish its command.'
-        with patch.object(self.ledger.time, 'time_ns', return_value=10_000_000_000) as clock:
-            self.assert_account_command_allowed(shlex.join(words), session_id=event['session_id'])
-            record, = self.ledger.grant_store().iterdir()
-            issued = record.read_bytes()
-            clock.return_value += 899_999_999_999
-            self.assert_account_command_allowed(shlex.join(words), session_id=event['session_id'])
-            self.assertEqual(record.read_bytes(), issued)
-            self.assert_custody_denial({**event, 'tool_input': {'command': shlex.join(
-                [*words[:-1], 'different evidence'])}}, refusal)
-            barrier = Barrier(2, timeout=5)
-            outcomes = []
-
-            def claim():
-                barrier.wait()
-                try:
-                    self.consume(words)
-                    outcomes.append('consumed')
-                except ValueError:
-                    outcomes.append('refused')
-
-            claimants = [Thread(target=claim) for _ in range(2)]
-            for claimant in claimants:
-                claimant.start()
-            for claimant in claimants:
-                claimant.join()
-            self.assertEqual(sorted(outcomes), ['consumed', 'refused'])
-            with self.assertRaisesRegex(ValueError, 'requires a fresh grant'):
-                self.consume(words)
-
-    def test_grant_refuses_malformed_and_linked_records(self):
-        event = self.own_account_event()
-        words = self.account_words
-        self.assert_account_command_allowed(shlex.join(words), session_id=event['session_id'])
-        record, = self.ledger.grant_store().iterdir()
-        retained = record.with_suffix('.retained')
-        os.link(record, retained)
-        with self.assertRaisesRegex(ValueError, 'requires a fresh grant'):
-            self.consume(words)
-        record.unlink()
-        record.symlink_to(retained)
-        with self.assertRaisesRegex(ValueError, 'requires a fresh grant'):
-            self.consume(words)
-        record.unlink()
-        retained.rename(record)
-        record.write_bytes(b'{broken')
-        with self.assertRaisesRegex(ValueError, 'requires a fresh grant'):
-            self.consume(words)
-
-    def test_grant_refuses_a_symlinked_store_component(self):
-        event = self.own_account_event()
-        words = self.account_words
-        self.assert_account_command_allowed(shlex.join(words), session_id=event['session_id'])
-        store = self.ledger.grant_store()
-        retained = store.rename(store.with_name('retained'))
-        store.symlink_to(retained, target_is_directory=True)
-        with self.assertRaisesRegex(ValueError, 'requires a fresh grant'):
-            self.consume(words)
-        self.assert_custody_denial(event, 'The accounting grant directory is unavailable or unsafe. Ask the driver to check its custody.')
-
-    def test_denied_hook_emits_no_grant(self):
-        event = self.own_account_event()
-        with patch.object(ultraship, 'pre_output', side_effect=RuntimeError):
-            self.assert_custody_denial(event, ultraship.PRE_FAILED)
-        with self.assertRaisesRegex(ValueError, 'requires a fresh grant'):
-            self.consume(self.account_words)
-
-    def test_stop_account_diagnostic_admits_quoted_paths(self):
-        event = self.own_account_event()
-        home = Path(os.environ['HOME']) / 'home with text'
-        state = home / '.local/state/ultraship'
-        script = self.cwd / 'plugin with space/ledger.py'
-        script.parent.mkdir()
-        script.touch()
-        with patch.dict(os.environ, {'HOME': str(home)}), \
-                patch.object(ultraship, 'STATE', state), \
-                patch.object(ultraship, 'ledger_script', return_value=script), \
-                patch.object(self.ledger, '__file__', str(script)), \
-                patch.object(ultraship, 'account', side_effect=ValueError('synthetic missing review')):
-            pending = self.prepare_owed(event)
-            pending.write_text('100\tship:reviewer--sol\t' + str(self.cwd) + '\t' +
-                               json.dumps({'id': self.account_words[4], 'v': 2}) + '\n')
-            output = io.StringIO()
-            with redirect_stdout(output):
-                ultraship.stop(event)
-            diagnostic = json.loads(output.getvalue())
-            self.assertEqual(diagnostic['decision'], 'block')
-            commands = re.findall(r'`([^`]* account [^`]*)`', diagnostic['reason'])
-            self.assertEqual(len(commands), 1)
-            command = commands[0]
-            for placeholder, value in zip(('<result-id>', '<step>', '<agent>', '<sha>', '<verdict>', '<evidence>'),
-                                          self.account_words[4:]):
-                command = command.replace(placeholder, value)
-            output = io.StringIO()
-            with redirect_stdout(output), redirect_stderr(io.StringIO()):
-                self.assertIsNone(ultraship.guarded_pre(
-                    {'cwd': str(self.cwd), **event, 'tool_input': {'command': command}}))
-            self.assertEqual(output.getvalue(), '')
-
-            self.consume(shlex.split(command))
-            self.assertNotIn(' account-auto ', diagnostic['reason'])
-            auto = shlex.join(['python3', str(script), 'account-auto', str(pending)])
-            for caller in ('', 'ship:driver--sol'):
-                with self.subTest(caller=caller):
-                    output = io.StringIO()
-                    with redirect_stdout(output), redirect_stderr(io.StringIO()):
-                        ultraship.guarded_pre({'cwd': str(self.cwd), **event, 'agent_type': caller,
-                                               'tool_input': {'command': auto}})
-                    self.assertEqual(output.getvalue(), '')
-                    self.consume(shlex.split(auto))
-
-    def test_stop_account_auto_line_passes(self):
-        event = self.own_account_event()
-        event['session_id'] = '67a62f05-978d-412a-97db-3073378bcd29'
-        line = shlex.join(['python3', str(ultraship.ledger_script()), 'account-auto', str(self.prepare_owed(event))])
-        for caller in ('', 'ship:driver', 'ship:driver--sol'):
-            with self.subTest(caller=caller):
-                self.assert_account_command_allowed(line, caller=caller, session_id=event['session_id'])
-                self.consume(shlex.split(line))
-
-    def test_fail_unparsed_own_driver_call_passes(self):
-        event = self.own_account_event()
-        driver = {**event, 'agent_type': 'ship:driver--sol'}
-        prefix = [*self.account_words[:2], 'account-auto']
-        owed = str(ultraship.owed_file(driver))
-        words = [*prefix, '--fail-unparsed', owed]
-        command = shlex.join(words)
-        with redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()):
-            self.assertIsNone(ultraship.guarded_pre(
-                {'cwd': str(self.cwd), **driver, 'tool_input': {'command': command}}))
-        self.assertEqual(output.getvalue(), '')
-
-    def test_correct_binding_own_command_passes(self):
-        event = {'session_id': 's1', 'tool_name': 'Bash'}
-        self.enterContext(patch.object(ultraship, 'STATE', self.state / 'ultraship'))
-        words = ['python3', str(LEDGER), 'correct-binding', str(self.prepare_owed(event)),
-                 '12345678-1234-1234-1234-123456789abc', '12', 'review row']
-        command = shlex.join(words)
-        self.assert_account_command_allowed(command, session_id=event['session_id'])
-        self.consume(words)
-
     def assert_account_command_allowed(self, command, caller='ship:driver--sol', **event):
         with redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()):
             try:
@@ -775,19 +378,6 @@ class AccountGrantTests(unittest.TestCase):
             except SystemExit:
                 self.fail(output.getvalue())
         self.assertEqual(output.getvalue(), '')
-
-    def test_own_account_call_admits_its_void_result(self):
-        event = self.own_account_event()
-        words = [*self.account_words[:2], 'account-void', *self.account_words[3:5]]
-        self.assert_account_command_allowed(shlex.join(words), session_id=event['session_id'])
-        self.consume(words)
-
-    def test_own_account_call_admits_patch_accounting_with_an_absolute_patch(self):
-        event = self.own_account_event()
-        words = ['python3', str(LEDGER), 'account-patch', self.account_words[3], self.account_words[4],
-                 str(self.cwd / 'frozen.patch')]
-        self.assert_account_command_allowed(shlex.join(words), session_id=event['session_id'])
-        self.consume(words)
 
     def test_state_folder_literal_paths_follow_the_caller_rule(self):
         folder = '~/.local/state/ultraship/row-reanchor'

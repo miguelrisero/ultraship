@@ -65,8 +65,6 @@ Apply [CI reads and flaky guard locks](../ship/references/ci-and-locks.md) durin
    python3 "${CLAUDE_SKILL_DIR}/scripts/thread_reply.py" resolve <PR-URL> <thread-id>
    ```
 
-7. **Record.** Append `babysit` to the ledger with the head SHA and verdict `round-<n>`.
-
 ## Better Review
 
 - The bot login is `betterreview`. Resolve its threads yourself; the bot does not resolve them.
@@ -107,5 +105,4 @@ When `gh pr view --json mergeStateStatus` reports `BEHIND` or `DIRTY`, merge cur
 ## Done
 
 Require passing pre-command CI, an empty `threads.sh` result, and successful Better Review on the exact head where its workflow exists. Apply the queue check rule above for checks that start after `/merge`.
-Append `babysit` with verdict `pass` for those babysit checks.
 If this run returned a ready PR to draft, obtain independent review on the new head. Restore ready status only with authority after the [readiness gates](../ship/SKILL.md#completion-gate) pass. If another Ship step, authority, or evidence is pending, give the driver the exact head and pending ready transition. Report the PR as draft until GitHub confirms ready status.

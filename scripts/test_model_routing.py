@@ -306,24 +306,6 @@ class ModelRoutingTests(unittest.TestCase):
         self.assertIn('Report Ship `1.15.58` as the required plugin version and Chief `1.8.9` as its paired version.', check)
         self.assertIn('Use the `ship:verifier--astra` fallback only when the exact Opus route is registered but unavailable.', check)
 
-    def test_ledger_keeps_historical_seat_names_and_agent_ids(self):
-        spec = importlib.util.spec_from_file_location(
-            'ledger', ROOT / 'plugins/ship/skills/ship/scripts/ledger.py')
-        ledger = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(ledger)
-        with tempfile.TemporaryDirectory() as tmp:
-            path = Path(tmp) / 'run.tsv'
-            historical = ('1\tpanel-final\tship:reviewer--fable@r1\tsha\tpass\tevidence\n'
-                          '2\tverify\tship:verifier--fable@v1\tsha\tpass\tevidence\n')
-            path.write_text(historical)
-            ledger.append(path, 'panel-final', 'ship:reviewer--opus-panel@r2', 'sha', 'pass', 'evidence')
-            ledger.append(path, 'verify', 'ship:verifier--opus@v2', 'sha', 'pass', 'evidence')
-            self.assertEqual([ledger.agent_key(row[2]) for row in ledger.rows(path)], [
-                ('ship:reviewer--fable', 'r1'), ('ship:verifier--fable', 'v1'),
-                ('ship:reviewer--opus-panel', 'r2'), ('ship:verifier--opus', 'v2'),
-            ])
-            self.assertTrue(path.read_text().startswith(historical))
-
     def test_sol_validator_requires_explicit_xhigh_and_rejects_retired_models(self):
         cases = (
             ('gpt-6.2-sol', 'xhigh', []),

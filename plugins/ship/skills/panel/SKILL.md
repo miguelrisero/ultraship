@@ -63,4 +63,3 @@ Read `${CLAUDE_SKILL_DIR}/references/synthesis.md` and return its report contrac
 - A failed, empty, or refused seat is missing. A missing required seat makes the verdict `provisional`.
 - Never invent a missing response or claim a full panel when a seat is missing.
 - A panel gives advice. Implementation, commits, and publication need their own authority.
-- In a ship run, the driver appends the verdict to the ledger before it acts on it.

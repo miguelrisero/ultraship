@@ -27,7 +27,7 @@ Then set up the tools the agents use:
        ├─ /ship:review simplify + /ship:review (Opus)
        ├─ one fix batch, one fix read
        ├─ push, PR, /ship:babysit (CI + Better Review)
-       └─ completion gate + ledger run-end
+       └─ completion gate
   └─ verify, land, tear down worktrees
 ```
 
@@ -65,7 +65,7 @@ Reviewer and researcher Sonnet fallbacks run `claude-sonnet-5-5` at effort high.
 The mutation-command brief boundary ships in ship `1.4.8` and chief `1.3.7`.
 Dispatch briefs keep mutation-check, anchor-check, and selector execution commands in the admitted battery STATIC part at the frozen head.
 
-- Every review runs at a frozen SHA, and every result gets a ledger row.
+- Every review runs at a frozen SHA.
 - Writers never push, run `/merge` or `gh pr merge`, deploy, publish, or release; commit grants permit local base-branch merges into their own lane branch.
 - Writers follow the brief's verification rule. When the brief bans tests, writers run no test runner and never bypass Git hooks.
 - Writer Python `-c` code needs a literal interpreter and a whole quoted code word. Inert code qualifies, including resolved file edits with `-I`; literal Git reads require `-I`. A file write requires read-only or syntax-only surrounding commands. Python script paths and `-m` modules retain their command scan.
@@ -73,7 +73,7 @@ Dispatch briefs keep mutation-check, anchor-check, and selector execution comman
 - Literal one-line `cd`, `find`, `grep`, and `ls` chains joined by ` && ` admit read-only searches containing publication words. Only `ls` paths may contain unquoted globs.
 - Agents keep their pinned model. A hook denies per-call overrides.
 - Researchers get 40 discovery calls per assignment.
-- Done means required CI is green on the head, zero review threads are open, and the ledger has no gaps.
+- Done means required CI is green on the head, an independent review covers that head, and zero review threads are open.
 
 ## Develop
 
