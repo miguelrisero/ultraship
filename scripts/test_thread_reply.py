@@ -1362,6 +1362,7 @@ class HookTests(unittest.TestCase):
             Path(folder, 'cli.py').write_text("import argparse, subprocess\nparser = argparse.ArgumentParser()\n"
                                               "parser.add_argument('-f')\n" + read)
             Path(folder, 'big.json').write_text('[' + '0,' * (1 << 20) + '0]')
+            Path(folder, 'big.log').write_text('line\n' * (1 << 19))
             Path(folder, 'wrapped.sh').write_text('gh api repos/o/r/git/refs \\\n  -f sha=abc\n')
             Path(folder, 'tool.dat').write_text('#' * (1 << 21) + '\n' + write)
             # The store guard keeps its own wrapper set.
@@ -1410,9 +1411,18 @@ class HookTests(unittest.TestCase):
                             "cat > .scratch/pr.md <<'EOF'\nRun gh api with -X POST to fix the mutation rows.\nEOF",
                             "gh pr comment 7 --body-file - <<'EOF'\npython3 remote_commit.py\nEOF",
                             'echo $((1 << 4))', 'bash trap.sh', 'python3 cli.py',
-                            'python3 -m json.tool big.json'):
+                            'python3 -m json.tool big.json',
+                            # Inline code holds the script position, so the large file after it is data.
+                            "python3 -c 'import sys' big.json", "perl -ne 'print' big.log",
+                            # A `<<` after a closed `$((` starts a heredoc whose body is not shell.
+                            "total=$((a + b)); cat > .scratch/walk.py <<'EOF'\nnode = ast.parse(source)\nEOF"):
                 with self.subTest(command=command):
                     self.assertIsNone(ultraship.script_api_write(command, folder))
+            # The repository's own tests hold gh api write strings as data.
+            for command in ('python3 plugins/ship/hooks/ultraship_test.py',
+                            'python3 -m unittest scripts/test_thread_reply.py'):
+                with self.subTest(command=command):
+                    self.assertIsNone(ultraship.script_api_write(command, str(ROOT)))
 
     @patch.dict(os.environ, {'CLAUDE_SKILL_DIR': str(HELPER.parent.parent)})
     def test_admit_forms_for_main_and_driver(self):
