@@ -4554,9 +4554,11 @@ def merge_comment_targets(command):
             endpoints = {(match[1] or '', (re.search(r'repos/([^/]+/[^/]+)/(?:issues|pulls)/', value) or [0, None])[1])
                          for _, value in words if (match := API_COMMENTS.search(value))}
             if any(re.search(r'(?:^|/)graphql(?:[/?#]|$)', value, re.I) for _, value in words):
-                # A hidden query or a posting mutation with a variable or file field can post `/merge`.
-                hidden = any(re.search(r'[$`]', outside_single_quotes(raw).split('=')[0])
-                             or re.match(r'query=@|--input', value) for raw, value in words)
+                # A hidden query, a hidden endpoint or a posting mutation with a variable or file field can post
+                # `/merge`. Only a field with a literal name other than `query` may carry a variable.
+                hidden = any(re.match(r'query=@|--input', value) or (
+                    expands(raw) or re.search(r'%|\.\.|//', value) and not re.match(r'\w+=', value))
+                    and not re.match(r'(?!query=)[A-Za-z_]\w*=', value) for raw, value in words)
                 posts = 'mutation' in folded and re.search(r'comment|reply|body|review(?!thread)', folded)
                 if (endpoints or '/merge' in folded or hidden
                         or posts and (dynamic or any('=@' in value for _, value in words))):

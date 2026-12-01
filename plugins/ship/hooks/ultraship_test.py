@@ -487,6 +487,10 @@ class MergeCommentGateTests(unittest.TestCase):
                         "gh api /graphql -f query='mutation{addComment(input:{subjectId:\"x\",body:\"/merge\"})}'",
                         "gh api -q.b graphql -f query='mutation{addComment(input:{body:\"/merge\"})}'",
                         'gh api REPOS/O/R/ISSUES/7/COMMENTS -f body=/merge',
+                        f'gh api -H graphql repos/o/r/issues/7/c%6fmments -F body=@{body}',
+                        f'gh api -H graphql $EP -F body=@{body}',
+                        f'gh api graphql -f query="$(cat {body})"',
+                        'gh api graphql -f "$K"=x',
                         'gh api repos/o/r/pulls/7/merge-notes -f body=/merge',
                         "gh api graphql -f query='mutation($b:String!){addComment(input:{body:$b})}' -f b=\"$B\""):
             with self.subTest(command=command):
@@ -501,7 +505,8 @@ class MergeCommentGateTests(unittest.TestCase):
                         'gh api repos/{owner}/{repo}/pulls/7/comments', 'gh api repos/o/r/pulls/$N/comments',
                         "gh api graphql -f query='query{viewer{login}}'",
                         "gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id})"
-                        "{thread{isResolved}}}' -f id=\"$THREAD\""):
+                        "{thread{isResolved}}}' -f id=\"$THREAD\"",
+                        "gh api graphql -f query='query{node(id:\"x\"){...on PullRequest{number}}}'"):
             with self.subTest(command=command):
                 self.calls.clear()
                 self.assertEqual(self.pre(command), {})
