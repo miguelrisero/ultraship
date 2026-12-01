@@ -4751,7 +4751,7 @@ def script_api_write(command, cwd):
     return None
 
 
-# shortcut: scripts run without an interpreter word or through a variable path, relative script paths after an earlier `cd`, files a scanned script imports or runs, gh aliases and extensions, command words built from variables or globs, opaque non-gh URLs, inline interpreter code such as python3 -c or node -e that runs gh, and shell runners that build gh from escapes or expansions escape this scan; upgrade to a GitHub token the driver cannot use for review-thread writes.
+# shortcut: scripts run without an interpreter word or through a variable path, relative script paths after an earlier `cd`, files a scanned script imports or runs, gh aliases and extensions, command words built from variables or globs, opaque non-gh URLs, inline interpreter code such as python3 -c or node -e that runs gh, shell runners that build gh from escapes or expansions, and heredoc bodies where a `#` comment or a quote lexes differently from bash and hides an interpreter word escape this scan; upgrade to a GitHub token the driver cannot use for review-thread writes.
 def review_thread_denial(command, data_mode=False, *, outer=True):
     if read_only_shell(command) or literal_search_shell(command):
         return None
