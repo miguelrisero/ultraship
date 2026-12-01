@@ -4698,18 +4698,20 @@ def thread_write_hard(command):
 SCRIPT_SCAN_BYTES = 1 << 20
 
 
-def script_api_write(command, cwd):
+def script_api_write(command, cwd, *, nested=False):
     """Return a write reason when an interpreter in the command runs a local script whose text shows a GitHub API write."""
     try:
         shell, bodies, unclosed = heredoc_parts(command.replace('\\\n', ''))
     except ValueError:
         return 'script scan could not parse command'
-    if unclosed:
+    # Inside a body, an unclosed heredoc is prose such as a commit message that quotes `<<'PY'`; the outer body
+    # text still gets the GitHub API write check below.
+    if unclosed and not nested:
         return 'script scan could not parse command'
     # Any heredoc can reach an interpreter, for example through `cat <<'EOF' | bash`, so every body is scanned:
     # as shell text for scripts run by path, and as plain text for a GitHub API write.
     for text in bodies:
-        reason = script_api_write(text, cwd) or thread_write_hard(re.sub(r'[,()\[\]]', ' ', text))
+        reason = script_api_write(text, cwd, nested=True) or thread_write_hard(re.sub(r'[,()\[\]]', ' ', text))
         if reason:
             return f'{reason} in heredoc'
     try:
