@@ -10,13 +10,13 @@ WATCH = ROOT / 'plugins/ship/skills/ship/scripts/watch-checks.sh'
 
 
 class WatchChecksTests(unittest.TestCase):
-    def watch(self, classic='build', rules='', rows='pass\tbuild\thttps://example.com/run', ignore=''):
+    def watch(self, classic='build', rules='', rows='pass\tbuild\thttps://example.com/run', ignore='', state=''):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             gh = directory / 'gh'
             gh.write_text('''#!/bin/sh
 case "$1 $2" in
-  'pr view') printf 'example/repo\\tmain\\n' ;;
+  'pr view') case "$*" in *mergeable*) printf '%s\\n' "$STATE" ;; *) printf 'example/repo\\tmain\\n' ;; esac ;;
   'pr checks') printf '%s\\n' "$ROWS" ;;
   'api repos/example/repo/branches/main/protection/required_status_checks')
     [ "$CLASSIC" != ERROR ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
@@ -31,7 +31,7 @@ esac
 ''')
             gh.chmod(0o755)
             env = {**os.environ, 'PATH': f'{directory}{os.pathsep}{os.environ["PATH"]}',
-                   'CLASSIC': classic, 'RULES': rules, 'ROWS': rows, 'WATCH_CHECKS_IGNORE': ignore}
+                   'CLASSIC': classic, 'RULES': rules, 'ROWS': rows, 'WATCH_CHECKS_IGNORE': ignore, 'STATE': state}
             return subprocess.run(['bash', str(WATCH), '7349', '0', '0'],
                                   env=env, capture_output=True, text=True, timeout=10)
 
@@ -73,6 +73,11 @@ esac
         result = self.watch(classic='Merge Queue Gate', ignore='Merge Queue Gate')
         self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
         self.assertIn('WATCH_CHECKS_IGNORE removed every required context', result.stdout)
+
+    def test_conflicted_pr_stops_the_wait(self):
+        result = self.watch(rows='', state='CONFLICTING DIRTY')
+        self.assertEqual(result.returncode, 5, result.stdout + result.stderr)
+        self.assertIn('branch conflicts with main; CI will not start', result.stdout)
 
     def test_skipped_required_context_counts_as_done(self):
         result = self.watch(rows='skipping\tbuild\turl')
