@@ -10,13 +10,14 @@ WATCH = ROOT / 'plugins/ship/skills/ship/scripts/watch-checks.sh'
 
 
 class WatchChecksTests(unittest.TestCase):
-    def watch(self, classic='build', rules='', rows='pass\tbuild\thttps://example.com/run', ignore=''):
+    def watch(self, classic='build', rules='', rows='pass\tbuild\thttps://example.com/run', ignore='',
+              view='example/repo\tmain', events='', runs=''):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             gh = directory / 'gh'
             gh.write_text('''#!/bin/sh
 case "$1 $2" in
-  'pr view') printf 'example/repo\\tmain\\n' ;;
+  'pr view') printf '%s\\n' "$VIEW" ;;
   'pr checks') printf '%s\\n' "$ROWS" ;;
   'api repos/example/repo/branches/main/protection/required_status_checks')
     [ "$CLASSIC" != ERROR ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
@@ -26,12 +27,16 @@ case "$1 $2" in
     [ "$RULES" != ERROR ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
     [ "$RULES" != NOTPROTECTED ] || { echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1; }
     printf '%s\\n' "$RULES" ;;
+  'api repos/example/repo/issues/7349/events') printf '%s\\n' "$EVENTS" ;;
+  'api repos/example/repo/actions/runs/'*)
+    printf '%s\\n' "$RUNS" | awk -v id="${2##*/}" '$1 == id {print $2 "\\t" $3; found = 1} END {exit !found}' ;;
   *) echo "unexpected gh call: $*" >&2; exit 99 ;;
 esac
 ''')
             gh.chmod(0o755)
             env = {**os.environ, 'PATH': f'{directory}{os.pathsep}{os.environ["PATH"]}',
-                   'CLASSIC': classic, 'RULES': rules, 'ROWS': rows, 'WATCH_CHECKS_IGNORE': ignore}
+                   'CLASSIC': classic, 'RULES': rules, 'ROWS': rows, 'WATCH_CHECKS_IGNORE': ignore,
+                   'VIEW': view, 'EVENTS': events, 'RUNS': runs}
             return subprocess.run(['bash', str(WATCH), '7349', '0', '0'],
                                   env=env, capture_output=True, text=True, timeout=10)
 
@@ -78,6 +83,21 @@ esac
             with self.subTest(bucket=bucket):
                 result = self.watch(rows=f'{bucket}\tbuild\turl')
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+
+    def test_ready_pr_ignores_a_green_run_from_the_draft_period(self):
+        rows = 'pass\tbuild\thttps://github.com/example/repo/actions/runs/111/job/5'
+        ready = 'example/repo\tmain\tHEAD\tfalse\t7349'
+        for name, view, runs, expected in (
+                ('draft-era run', ready, '111 HEAD 2026-11-30T09:00:00Z', 3),
+                ('other head', ready, '111 OLD 2026-11-30T11:00:00Z', 3),
+                ('run lookup fails', ready, '', 3),
+                ('ready run', ready, '111 HEAD 2026-11-30T10:00:00Z', 0),
+                ('draft PR', 'example/repo\tmain\tHEAD\ttrue\t7349', '111 HEAD 2026-11-30T09:00:00Z', 0)):
+            with self.subTest(name=name):
+                result = self.watch(rows=rows, view=view, events='2026-11-30T10:00:00Z', runs=runs)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                if expected == 3:
+                    self.assertIn('pending\tbuild', result.stdout)
 
 
 if __name__ == '__main__':
