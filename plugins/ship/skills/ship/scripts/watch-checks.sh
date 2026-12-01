@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Wait for the required checks on a PR. Exit 0 when all pass, 1 on a failure,
 # 2 when no required check starts within the start timeout, 3 on the overall timeout,
-# 4 when the base branch's required contexts cannot be determined.
+# 4 when the base branch's required contexts cannot be determined, 5 when the PR branch conflicts,
+# so CI cannot start.
 # Usage: watch-checks.sh <PR URL or number> [start-timeout-seconds] [timeout-seconds]
 # WATCH_CHECKS_IGNORE: exact context names, one per line; empty by default.
 # Example: WATCH_CHECKS_IGNORE="Merge Queue Gate" watch-checks.sh 123
@@ -52,9 +53,17 @@ fi
 required="$(while IFS= read -r name; do
   if ! grep -Fxq -- "$name" <<<"${WATCH_CHECKS_IGNORE:-}"; then printf '%s\n' "$name"; fi
 done <<<"$required")"
-[ -n "$required" ] || exit 0
+if [ -z "$required" ]; then
+  echo "cannot determine required contexts for $repo base $base: WATCH_CHECKS_IGNORE removed every required context"
+  exit 4
+fi
 
 while :; do
+  state="$(gh pr view "$pr" --json mergeable,mergeStateStatus --jq '.mergeable + " " + .mergeStateStatus' 2>/dev/null || true)"
+  if grep -qE 'CONFLICTING|DIRTY' <<<"$state"; then
+    echo "branch conflicts with $(printf '%b' "${base//%/\\x}"); CI will not start"
+    exit 5
+  fi
   rows="$(gh pr checks "$pr" --required --json bucket,name,link --jq '.[] | [.bucket, .name, .link] | @tsv' 2>/dev/null || true)"
   rows="$(while IFS=$'\t' read -r bucket name link; do
     if [ -n "$name" ] && grep -Fxq -- "$name" <<<"$required"; then

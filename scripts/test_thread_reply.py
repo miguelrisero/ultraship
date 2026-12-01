@@ -1881,13 +1881,20 @@ class HookTests(unittest.TestCase):
             self.assertIn('Writers never push', self.guard_text(result))
 
     def test_top_level_pr_comment_with_literal_body_file_keeps_role_limits(self):
-        command = 'gh pr comment 7 --body-file .scratch/reconciliation.md'
-        for caller in ('', 'ship:driver'):
-            with self.subTest(caller=caller):
-                self.assertEqual(self.decision(command, caller), {})
-        result = self.decision(command, 'ship:writer--sol')
-        self.assert_guarded(result)
-        self.assertIn('Writers never push', self.guard_text(result))
+        with tempfile.TemporaryDirectory() as directory:
+            body = Path(directory, 'reconciliation.md')
+            body.write_text('Reconciled the review threads.\n')
+            command = f'gh pr comment 7 --body-file {body}'
+            for caller in ('', 'ship:driver'):
+                with self.subTest(caller=caller):
+                    self.assertEqual(self.decision(command, caller), {})
+            result = self.decision(command, 'ship:writer--sol')
+            self.assert_guarded(result)
+            self.assertIn('Writers never push', self.guard_text(result))
+        with self.subTest(form='relative body file'):
+            result = self.decision('gh pr comment 7 --body-file .scratch/reconciliation.md', 'ship:driver')
+            self.assert_guarded(result)
+            self.assertIn('`--body-file <absolute path>`', self.guard_text(result))
 
     def test_pr_body_file_edit_keeps_compound_thread_writes_refused(self):
         edit = 'gh pr edit 7 --body-file .scratch/resolveReviewThread.md'
