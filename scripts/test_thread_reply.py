@@ -1363,6 +1363,19 @@ class HookTests(unittest.TestCase):
                                               "parser.add_argument('-f')\n" + read)
             Path(folder, 'big.json').write_text('[' + '0,' * (1 << 20) + '0]')
             Path(folder, 'wrapped.sh').write_text('gh api repos/o/r/git/refs \\\n  -f sha=abc\n')
+            Path(folder, 'tool.dat').write_text('#' * (1 << 21) + '\n' + write)
+            # The store guard keeps its own wrapper set.
+            self.assertEqual(ultraship.COMMAND_WRAPPERS, frozenset(
+                {'env', 'command', 'builtin', 'nice', 'nohup', 'time', 'timeout', 'stdbuf', 'exec'}))
+            for command, rule in (
+                    # Quoted `$((` text must not hide a heredoc fed to an interpreter.
+                    ("echo \"$((\"; python3 - <<'EOF'; echo \"))\"\n" + write + 'EOF', 'gh api write'),
+                    (f'echo $((1 << 4))\npython3 {folder}/remote_commit.py', 'script scan could not parse command'),
+                    # A large file in the script position fails closed whatever its suffix.
+                    ('python3 tool.dat', 'script too large to scan'),
+                    ('python3 -W ignore tool.dat big.json', 'script too large to scan')):
+                with self.subTest(command=command):
+                    self.assertIn(rule, ultraship.script_api_write(command, folder) or '')
             for caller in ('', 'ship:driver', 'ship:writer--opus'):
                 for command, rule in ((f'python3 -I {folder}/remote_commit.py o/r main', 'gh api write'),
                                       ('python3 remote_commit.py o/r main', 'gh api write'),
