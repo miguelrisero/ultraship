@@ -28,7 +28,8 @@ if [ -z "$repo" ] || [ -z "$base" ]; then
   echo "cannot determine required contexts: PR base is missing"
   exit 4
 fi
-# Read both protection sources once; polling stays on GraphQL.
+# Read both protection sources once. Each poll reads the checks once through GraphQL; on a ready PR it also reads
+# each green Actions run once through REST.
 err="$(mktemp)"
 trap 'rm -f "$err"' EXIT
 # Only a 404 for absent classic protection means an empty classic set; every other error is unknown.
@@ -54,28 +55,41 @@ required="$(while IFS= read -r name; do
 done <<<"$required")"
 [ -n "$required" ] || exit 0
 
-# A ready PR's green Actions run counts only when it ran on the head after the latest ready_for_review event;
-# a draft run can skip jobs. No event means the PR was never a draft. A failed lookup keeps the row pending.
+# Ship pushes only to a draft PR, and some workflows start no run on ready_for_review. So on a ready PR, a green
+# row from an Actions run on the head counts when the run was created at or after the latest ready_for_review
+# event, or skipped no job. A re-run keeps created_at and replays the draft payload; run_started_at moves.
+# No event means the PR was never a draft. A failed lookup keeps the row pending.
 ready=
 if [ "$draft" != true ] && ! ready="$(gh api "repos/$repo/issues/$number/events" --paginate \
     --jq '.[] | select(.event == "ready_for_review") | .created_at' 2>/dev/null | tail -n 1)"; then
   ready=ERROR
 fi
-current_run() {
-  local run sha started
+run_counts() {
+  local run sha created skipped
   [ "$ready" != ERROR ] || return 1
-  run="$(gh api "repos/$repo/actions/runs/$1" --jq '[.head_sha, .run_started_at] | @tsv' 2>/dev/null </dev/null)" || return 1
-  IFS=$'\t' read -r sha started <<<"$run"
-  [ -n "$head" ] && [ "$sha" = "$head" ] && [ -n "$started" ] && { [ -z "$ready" ] || [[ ! "$started" < "$ready" ]]; }
+  run="$(gh api "repos/$repo/actions/runs/$1" --jq '[.head_sha, .created_at] | @tsv' 2>/dev/null </dev/null)" || return 1
+  IFS=$'\t' read -r sha created <<<"$run"
+  [ -n "$head" ] && [ "$sha" = "$head" ] && [ -n "$created" ] || return 1
+  if [ -z "$ready" ] || [[ ! "$created" < "$ready" ]]; then
+    return 0
+  fi
+  skipped="$(gh api "repos/$repo/actions/runs/$1/jobs?filter=latest" --paginate \
+    --jq '.jobs[] | select(.conclusion == "skipped") | .name' 2>/dev/null </dev/null)" || return 1
+  [ -z "$skipped" ]
 }
 
 while :; do
   rows="$(gh pr checks "$pr" --required --json bucket,name,link --jq '.[] | [.bucket, .name, .link] | @tsv' 2>/dev/null || true)"
-  rows="$(while IFS=$'\t' read -r bucket name link; do
+  # Each run is read at most once per poll.
+  rows="$(declare -A verdict=()
+  while IFS=$'\t' read -r bucket name link; do
     if [ -n "$name" ] && grep -Fxq -- "$name" <<<"$required"; then
-      if [ "$draft" != true ] && [[ "$bucket" =~ ^(pass|skipping)$ && "$link" =~ /actions/runs/([0-9]+) ]] \
-          && ! current_run "${BASH_REMATCH[1]}"; then
-        bucket=pending
+      if [ "$draft" != true ] && [[ "$bucket" =~ ^(pass|skipping)$ && "$link" =~ /actions/runs/([0-9]+) ]]; then
+        run="${BASH_REMATCH[1]}"
+        if [ -z "${verdict[$run]:-}" ]; then
+          if run_counts "$run"; then verdict[$run]=pass; else verdict[$run]=pending; fi
+        fi
+        [ "${verdict[$run]}" = pass ] || bucket=pending
       fi
       printf '%s\t%s\t%s\n' "$bucket" "$name" "$link"
     fi

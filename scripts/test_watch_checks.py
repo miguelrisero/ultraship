@@ -11,7 +11,7 @@ WATCH = ROOT / 'plugins/ship/skills/ship/scripts/watch-checks.sh'
 
 class WatchChecksTests(unittest.TestCase):
     def watch(self, classic='build', rules='', rows='pass\tbuild\thttps://example.com/run', ignore='',
-              view='example/repo\tmain', events='', runs=''):
+              view='example/repo\tmain', events='', runs='', skipped=''):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             gh = directory / 'gh'
@@ -27,18 +27,28 @@ case "$1 $2" in
     [ "$RULES" != ERROR ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
     [ "$RULES" != NOTPROTECTED ] || { echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1; }
     printf '%s\\n' "$RULES" ;;
-  'api repos/example/repo/issues/7349/events') printf '%s\\n' "$EVENTS" ;;
+  'api repos/example/repo/issues/7349/events') [ "$EVENTS" != ERROR ] || exit 1; printf '%s\\n' "$EVENTS" ;;
+  'api repos/example/repo/actions/runs/'*'/jobs?filter=latest')
+    id="${2%/jobs*}"
+    printf '%s\\n' "$SKIPPED" | awk -v id="${id##*/}" '$1 == id {print $2}' ;;
   'api repos/example/repo/actions/runs/'*)
-    printf '%s\\n' "$RUNS" | awk -v id="${2##*/}" '$1 == id {print $2 "\\t" $3; found = 1} END {exit !found}' ;;
+    printf 'run %s\\n' "${2##*/}" >> "$CALLS"
+    # RUNS rows: id head_sha created_at run_started_at; print the field the jq filter asks for.
+    case "$*" in *run_started_at*) field=4 ;; *) field=3 ;; esac
+    printf '%s\\n' "$RUNS" | awk -v id="${2##*/}" -v f="$field" '$1 == id {print $2 "\\t" $f; found = 1} END {exit !found}' ;;
   *) echo "unexpected gh call: $*" >&2; exit 99 ;;
 esac
 ''')
             gh.chmod(0o755)
             env = {**os.environ, 'PATH': f'{directory}{os.pathsep}{os.environ["PATH"]}',
                    'CLASSIC': classic, 'RULES': rules, 'ROWS': rows, 'WATCH_CHECKS_IGNORE': ignore,
-                   'VIEW': view, 'EVENTS': events, 'RUNS': runs}
-            return subprocess.run(['bash', str(WATCH), '7349', '0', '0'],
-                                  env=env, capture_output=True, text=True, timeout=10)
+                   'VIEW': view, 'EVENTS': events, 'RUNS': runs, 'SKIPPED': skipped,
+                   'CALLS': str(directory / 'calls')}
+            result = subprocess.run(['bash', str(WATCH), '7349', '0', '0'],
+                                    env=env, capture_output=True, text=True, timeout=10)
+            calls = directory / 'calls'
+            result.run_reads = calls.read_text().splitlines() if calls.exists() else []
+            return result
 
     def test_missing_required_aggregate_stays_pending(self):
         result = self.watch(classic='build\nci-gate · required aggregate')
@@ -84,20 +94,37 @@ esac
                 result = self.watch(rows=f'{bucket}\tbuild\turl')
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
 
-    def test_ready_pr_ignores_a_green_run_from_the_draft_period(self):
-        rows = 'pass\tbuild\thttps://github.com/example/repo/actions/runs/111/job/5'
+    def test_ready_pr_counts_a_draft_run_only_when_it_skipped_no_job(self):
+        rows = 'pass\tci-gate\thttps://github.com/example/repo/actions/runs/111/job/5'
         ready = 'example/repo\tmain\tHEAD\tfalse\t7349'
-        for name, view, runs, expected in (
-                ('draft-era run', ready, '111 HEAD 2026-11-30T09:00:00Z', 3),
-                ('other head', ready, '111 OLD 2026-11-30T11:00:00Z', 3),
-                ('run lookup fails', ready, '', 3),
-                ('ready run', ready, '111 HEAD 2026-11-30T10:00:00Z', 0),
-                ('draft PR', 'example/repo\tmain\tHEAD\ttrue\t7349', '111 HEAD 2026-11-30T09:00:00Z', 0)):
+        event = '2026-11-30T10:00:00Z'
+        draft_run = '111 HEAD 2026-11-30T09:00:00Z 2026-11-30T09:00:00Z'
+        for name, view, events, runs, skipped, expected in (
+                ('draft run skipped integration', ready, event, draft_run, '111 integration', 3),
+                ('draft run skipped no job', ready, event, draft_run, '', 0),
+                ('re-run of a draft run', ready, event, '111 HEAD 2026-11-30T09:00:00Z 2026-11-30T11:00:00Z',
+                 '111 integration', 3),
+                ('events lookup fails', ready, 'ERROR', '111 HEAD 2026-11-30T11:00:00Z 2026-11-30T11:00:00Z', '', 3),
+                ('never a draft', ready, '', draft_run, '111 integration', 0),
+                ('other head', ready, event, '111 OLD 2026-11-30T11:00:00Z 2026-11-30T11:00:00Z', '', 3),
+                ('run lookup fails', ready, event, '', '', 3),
+                ('run created after ready', ready, event, '111 HEAD 2026-11-30T10:00:00Z 2026-11-30T10:00:00Z',
+                 '111 integration', 0),
+                ('draft PR', 'example/repo\tmain\tHEAD\ttrue\t7349', event, draft_run, '111 integration', 0)):
             with self.subTest(name=name):
-                result = self.watch(rows=rows, view=view, events='2026-11-30T10:00:00Z', runs=runs)
+                result = self.watch(classic='ci-gate', rows=rows, view=view, events=events, runs=runs,
+                                    skipped=skipped)
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
                 if expected == 3:
-                    self.assertIn('pending\tbuild', result.stdout)
+                    self.assertIn('pending\tci-gate', result.stdout)
+
+    def test_rows_from_one_run_read_that_run_once_per_poll(self):
+        link = 'https://github.com/example/repo/actions/runs/111/job/'
+        result = self.watch(classic='build\nci-gate', rows=f'pass\tbuild\t{link}5\npass\tci-gate\t{link}6',
+                            view='example/repo\tmain\tHEAD\tfalse\t7349', events='2026-11-30T10:00:00Z',
+                            runs='111 HEAD 2026-11-30T09:00:00Z 2026-11-30T09:00:00Z')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.run_reads, ['run 111'])
 
 
 if __name__ == '__main__':
