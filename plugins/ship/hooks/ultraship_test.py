@@ -491,6 +491,8 @@ class MergeCommentGateTests(unittest.TestCase):
                         f'gh api -H graphql $EP -F body=@{body}',
                         f'gh api graphql -f query="$(cat {body})"',
                         'gh api graphql -f "$K"=x',
+                        "bash <<'EOF'\ngh pr comment 7 --repo o/r --body /merge\nEOF",
+                        "echo 'gh pr comment 7 --repo o/r --body /merge' | bash",
                         'gh api repos/o/r/pulls/7/merge-notes -f body=/merge',
                         "gh api graphql -f query='mutation($b:String!){addComment(input:{body:$b})}' -f b=\"$B\""):
             with self.subTest(command=command):
@@ -506,7 +508,9 @@ class MergeCommentGateTests(unittest.TestCase):
                         "gh api graphql -f query='query{viewer{login}}'",
                         "gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id})"
                         "{thread{isResolved}}}' -f id=\"$THREAD\"",
-                        "gh api graphql -f query='query{node(id:\"x\"){...on PullRequest{number}}}'"):
+                        "gh api graphql -f query='query{node(id:\"x\"){...on PullRequest{number}}}'",
+                        "gh api repos/o/r/pulls/7/comments/9/replies -f body='Fixed in https://github.com/o/r/commit/a1.'",
+                        "gh api repos/o/r/pulls/7/comments/9/replies -f body='Done... 95%'"):
             with self.subTest(command=command):
                 self.calls.clear()
                 self.assertEqual(self.pre(command), {})

@@ -4549,16 +4549,22 @@ def merge_comment_targets(command):
             # `gh api` options are not modeled: every word of the call counts, so a hidden endpoint or field
             # fails closed.
             words = [(raw, value) for raw, value, _, _ in tokens[index + 1:position]]
-            # An encoded or dot-segment path can hide a comments endpoint too.
-            dynamic = any(expands(raw) or re.search(r'%|\.\.|//', value) for raw, value in words)
+            field_at = {at + 1 for at, (_, value) in enumerate(words)
+                        if value in ('-f', '-F', '--field', '--raw-field')}
+            # A word the shell can change, or an encoded or dot-segment path, can hide an endpoint. Only a
+            # field value and an option word are no path.
+            hides = [expands(raw) or at not in field_at and not value.startswith('-')
+                     and bool(re.search(r'%|\.\.|//', re.sub(r'^https?://[^/]+', '', value)))
+                     for at, (raw, value) in enumerate(words)]
+            dynamic = any(hides)
             endpoints = {(match[1] or '', (re.search(r'repos/([^/]+/[^/]+)/(?:issues|pulls)/', value) or [0, None])[1])
                          for _, value in words if (match := API_COMMENTS.search(value))}
             if any(re.search(r'(?:^|/)graphql(?:[/?#]|$)', value, re.I) for _, value in words):
                 # A hidden query, a hidden endpoint or a posting mutation with a variable or file field can post
                 # `/merge`. Only a field with a literal name other than `query` may carry a variable.
-                hidden = any(re.match(r'query=@|--input', value) or (
-                    expands(raw) or re.search(r'%|\.\.|//', value) and not re.match(r'\w+=', value))
-                    and not re.match(r'(?!query=)[A-Za-z_]\w*=', value) for raw, value in words)
+                hidden = any(re.match(r'query=@|--input', value) or hide and not (
+                    at in field_at and re.match(r'(?!query=)[A-Za-z_]\w*=', value))
+                    for at, ((_, value), hide) in enumerate(zip(words, hides)))
                 posts = 'mutation' in folded and re.search(r'comment|reply|body|review(?!thread)', folded)
                 if (endpoints or '/merge' in folded or hidden
                         or posts and (dynamic or any('=@' in value for _, value in words))):
@@ -4600,6 +4606,11 @@ def merge_comment_targets(command):
         # An inline body with an expansion, an editor or a prompt is unknown; the command text then decides.
         if any(MERGE_LINE.search(text) if text is not None else '/merge' in folded for text in texts or [None]):
             targets.append((pr, repo))
+    # A shell or interpreter can read `gh` calls from stdin, a heredoc or a quoted script the scan cannot see.
+    if not targets and '/merge' in folded and any(
+            os.path.basename(value) in SHELL_INTERPRETERS | set(INLINE_INTERPRETERS) | {'source', '.'}
+            for _, value, _, _ in tokens):
+        raise ValueError('/merge in a script')
     return targets
 
 
