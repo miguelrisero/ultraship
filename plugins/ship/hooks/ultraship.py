@@ -5210,7 +5210,7 @@ def pgrep_wait_loop(text, looping=False):
                 for option_raw, option, _, _ in tokens[index + 1:]:
                     if option_raw in {';', '&', '|', '(', ')', '`', '\n'}:
                         break
-                    if re.fullmatch(r'-[A-Za-z]*f[A-Za-z]*|--full', option):
+                    if re.fullmatch(r'-[acilnovwxAHLe]*f[A-Za-z]*|--full', option):
                         return True
             elif ('$(' in raw or '`' in raw) and any(
                     pgrep_wait_loop(body, inside) for body in shell_substitution_bodies(raw)):

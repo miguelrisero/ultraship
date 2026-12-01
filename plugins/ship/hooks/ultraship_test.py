@@ -338,11 +338,14 @@ class CompoundReadHookTests(unittest.TestCase):
                         'while true; do pgrep -af x || break; sleep 5; done',
                         'while [ -n "$(pgrep -f x)" ]; do sleep 5; done'):
             with self.subTest(command=command):
-                self.assert_refused(command, 'wait for CI with `skills/ship/scripts/watch-checks.sh`')
+                for reason in ('`tail --pid=<pid> -f /dev/null`', 'wait for CI with `skills/ship/scripts/watch-checks.sh`',
+                               'Rule: pgrep wait loop.'):
+                    self.assert_refused(command, reason)
 
     def test_lone_pgrep_full_and_plain_pgrep_loop_are_allowed(self):
         for command in ('pgrep -f battery.sh', 'while pgrep battery; do sleep 5; done',
-                        'while true; do sleep 5; done; pgrep -f x'):
+                        'while true; do sleep 5; done; pgrep -f x',
+                        'while pgrep -Gstaff node; do sleep 5; done', 'while pgrep -Fpidfile; do sleep 5; done'):
             with self.subTest(command=command):
                 self.assertEqual(self.pre(command), {})
 
