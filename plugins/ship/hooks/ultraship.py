@@ -5670,8 +5670,11 @@ def receipt_custody(data, *, exact_forms=True, verified_cd=None):
                     return False
                 cursor += 1
                 while cursor < len(words) and words[cursor].startswith('-'):
-                    if words[cursor] == '-C' and cursor + 1 < len(words):
+                    # `--work-tree` selects the folder to read, as `-C` does.
+                    if words[cursor] in {'-C', '--work-tree'} and cursor + 1 < len(words):
                         cursor += 2
+                    elif words[cursor].startswith('--work-tree='):
+                        cursor += 1
                     elif words[cursor] == '-c' and cursor + 1 < len(words) and re.fullmatch(allowed_config, words[cursor + 1]):
                         cursor += 2
                     elif words[cursor] in {'--no-pager', '--no-optional-locks'}:
@@ -5697,12 +5700,13 @@ def receipt_custody(data, *, exact_forms=True, verified_cd=None):
                 return (words[cursor:cursor + 1] and words[cursor] in {'ls-remote', 'rev-parse', 'status', 'diff', 'show', 'log'}
                         and not any(runs_program_or_writes(word) for word in words[cursor:]))
 
-            def reads_only(part, ending):
+            def reads_only(part, ending, copies=frozenset()):
                 # `df` and a read-only Git command write nothing, so an ancestor path operand is data there.
+                # `copies` holds the starts of `>` tokens in `N>&M`, which copies a descriptor and opens no file.
                 parts = list(shell_without_redirections(part))
                 words = [word for _, word, _, _ in parts]
                 first = next((word for word in words if not SHELL_ASSIGNMENT.match(word)), '')
-                return not any(raw_word == '>' for raw_word, _, _, _ in part) and (
+                return not any(raw_word == '>' and start not in copies for raw_word, _, start, _ in part) and (
                     first == 'df' or read_only_git(words, [raw for raw, _, _, _ in parts], ending))
 
             comment = pr_comment_body_removed(raw)
@@ -5979,9 +5983,14 @@ def receipt_custody(data, *, exact_forms=True, verified_cd=None):
                                                 for raw_word, word, start, _ in tokens))
                     data_segment, listing, recursive, opaque, reader, segment = [], [], [], [], [], []
                     git_values, file_values, slash_separators = set(), set(), set()
+                    copies = {tokens[index][2] for index in range(len(tokens) - 2)
+                              if tokens[index][0] == '>' and tokens[index + 1][0] == '&'
+                              and tokens[index][3] == tokens[index + 1][2] == tokens[index + 1][3] - 1
+                              and tokens[index + 1][3] == tokens[index + 2][2]
+                              and re.fullmatch(r'[0-9]+|-', tokens[index + 2][0])}
                     for token in [*tokens, ('\n', '\n', 0, 0)]:
                         if token[0] in {';', '&', '|', '(', ')', '`', '\n'}:
-                            data_segment += [reads_only(segment, token[0])] * len(segment) + [False]
+                            data_segment += [reads_only(segment, token[0], copies)] * len(segment) + [False]
                             first, wrapped = '', False
                             for _, word, _, _ in shell_without_redirections(segment):
                                 if SHELL_ASSIGNMENT.match(word) or word in SHELL_COMMAND_PREFIXES:

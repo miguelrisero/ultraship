@@ -1658,6 +1658,20 @@ class ReceiptCustodyTests(unittest.TestCase):
                         'cd "$(echo ~/.local/state/ultra)ship"; cp /tmp/a.json row-reanchor/'):
             self.assert_helper_denied(command, ultraship.STATE_FOLDER_CUSTODY)
 
+    def test_read_only_git_passes_when_the_state_folder_is_inside_the_working_folder(self):
+        # CI keeps TMPDIR, and so the fixture state folder, inside the working folder.
+        state = self.cwd / '.scratch/state'
+        os.environ['XDG_STATE_HOME'] = str(state)
+        self.enterContext(patch.object(ultraship, 'STATE', state / 'ultraship'))
+        for command in ('git -C . status', 'git -C . status 2>&1', 'git --work-tree=. status', 'git --work-tree . status'):
+            with self.subTest(command=command):
+                self.assert_account_command_allowed(command, caller='ship:writer--sol')
+        # A redirect that opens a file still makes the parent operand a write.
+        for command in ('git -C . status > out.txt', 'git -C . status >&out.txt'):
+            with self.subTest(command=command):
+                self.assert_custody_denial({'agent_type': 'ship:writer--sol', 'tool_name': 'Bash',
+                                            'tool_input': {'command': command}})
+
     def test_record_folder_parent_copy_denies_a_helper_agent_under_any_state_root(self):
         # The store operand checks cover a state root with no `.local/state` text.
         self.assert_helper_denied(f'cp -r /tmp/row-reanchor {ultraship.STATE}/', ultraship.RECEIPT_CUSTODY)
