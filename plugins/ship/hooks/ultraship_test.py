@@ -1663,11 +1663,12 @@ class ReceiptCustodyTests(unittest.TestCase):
         state = self.cwd / '.scratch/state'
         os.environ['XDG_STATE_HOME'] = str(state)
         self.enterContext(patch.object(ultraship, 'STATE', state / 'ultraship'))
-        for command in ('git -C . status', 'git -C . status 2>&1', 'git --work-tree=. status', 'git --work-tree . status'):
+        for command in ('git -C . status', 'git -C . status 2>&1'):
             with self.subTest(command=command):
                 self.assert_account_command_allowed(command, caller='ship:writer--sol')
-        # A redirect that opens a file still makes the parent operand a write.
-        for command in ('git -C . status > out.txt', 'git -C . status >&out.txt'):
+        # A redirect that opens a file, or `--work-tree`, still makes the parent operand a write.
+        for command in ('git -C . status > out.txt', 'git -C . status >&out.txt',
+                        'git --work-tree=. status', 'git --work-tree . status'):
             with self.subTest(command=command):
                 self.assert_custody_denial({'agent_type': 'ship:writer--sol', 'tool_name': 'Bash',
                                             'tool_input': {'command': command}})
@@ -2205,7 +2206,8 @@ class WriterGitHubGuardTests(unittest.TestCase):
                         'git clone --config core.pager=cat https://example.com/o/r.git',
                         'git rev-parse --git-dir', 'ls r.git', "echo '{a/b,c}'"):
             with self.subTest(command=command):
-                self.assertFalse(denied(hook('pre', {**self.writer, 'tool_input': {'command': command}}, self.env)))
+                self.assertFalse(denied(hook('pre', {**self.writer, 'cwd': str(self.work),
+                                                     'tool_input': {'command': command}}, self.env)))
 
     def test_writer_git_component_shapes_are_denied(self):
         for command in ('git status; git arbitrary-write .git/config',
@@ -2262,7 +2264,8 @@ class WriterGitHubGuardTests(unittest.TestCase):
     def test_writer_current_worktree_selectors_are_admitted(self):
         for command in ('git --work-tree=. status', 'git --work-tree . status'):
             with self.subTest(command=command):
-                self.assertFalse(denied(hook('pre', {**self.writer, 'tool_input': {'command': command}}, self.env)))
+                self.assertFalse(denied(hook('pre', {**self.writer, 'cwd': str(self.work),
+                                                     'tool_input': {'command': command}}, self.env)))
 
     def test_writer_attached_quoted_command_operands_are_denied(self):
         for command in ("env -S'gh pr merge 1'", "env -iS'gh pr merge 1'",
@@ -2461,8 +2464,11 @@ class WriterGitHubGuardTests(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.repo = Path(self.temporary.name)
         self.env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_')}
-        self.env.update(HOME=str(self.repo), XDG_STATE_HOME=str(self.repo),
+        self.env.update(HOME=str(self.repo), XDG_STATE_HOME=str(self.repo / 'state'),
                         GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
+        # A real worktree sits beside the state folder; the runner cwd holds it when TMPDIR is in the checkout.
+        self.work = self.repo / 'work'
+        self.work.mkdir()
         self.writer = {'agent_type': 'ship:writer--sol', 'tool_name': 'Bash'}
 
     def test_writer_plain_commit_message_text_is_admitted(self):

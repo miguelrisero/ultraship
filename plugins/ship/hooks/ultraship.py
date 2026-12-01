@@ -5670,11 +5670,8 @@ def receipt_custody(data, *, exact_forms=True, verified_cd=None):
                     return False
                 cursor += 1
                 while cursor < len(words) and words[cursor].startswith('-'):
-                    # `--work-tree` selects the folder to read, as `-C` does.
-                    if words[cursor] in {'-C', '--work-tree'} and cursor + 1 < len(words):
+                    if words[cursor] == '-C' and cursor + 1 < len(words):
                         cursor += 2
-                    elif words[cursor].startswith('--work-tree='):
-                        cursor += 1
                     elif words[cursor] == '-c' and cursor + 1 < len(words) and re.fullmatch(allowed_config, words[cursor + 1]):
                         cursor += 2
                     elif words[cursor] in {'--no-pager', '--no-optional-locks'}:
