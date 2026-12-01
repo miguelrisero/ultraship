@@ -5334,6 +5334,31 @@ def writer_runtime_program(command):
         if any((unresolved_program(raw_word, word) or re.search(r'[*?]|[^\[]\[', word))
                for raw_word, word, start, _ in executable if start in positions):
             return True
+        # A wrapper or launcher runs the next program word, so that word needs the same proof.
+        segment = []
+        for token in [*executable, ('\n', '\n', -1, -1)]:
+            if token[0] not in {';', '&', '|', '(', ')', '`', '\n'}:
+                segment.append(token)
+                continue
+            consumer, wrapped = shell_segment_command(segment, positions)
+            programs = [consumer] if wrapped and consumer else []
+            if wrapped and not consumer:
+                # The wrapper scan stopped, so any word after the wrapper may be the program.
+                programs = [word for word in segment if not SHELL_ASSIGNMENT.match(word[0])][1:]
+            name = os.path.basename(consumer[1]) if consumer else ''
+            if name in {'xargs', 'parallel'}:
+                cursor = segment.index(consumer) + 1
+                while cursor < len(segment) and segment[cursor][1].startswith('-'):
+                    cursor += 2 if segment[cursor][1] in WRAPPERS['xargs'] else 1
+                programs += segment[cursor:cursor + 1]
+            elif name == 'find':
+                programs += [segment[index + 1] for index in range(segment.index(consumer), len(segment) - 1)
+                             if segment[index][1] in {'-exec', '-execdir', '-ok', '-okdir'}]
+            if any(program[0] not in {'[', '[[', '{', '}'} and (
+                    unresolved_shell_word(program[0]) or re.search(r'[*?]|[^\[]\[', program[1]))
+                   for program in programs):
+                return True
+            segment = []
         for index, (name_raw, name, _, _) in enumerate(executable):
             interpreter = interpreter_name(name)
             base = os.path.basename(name)
@@ -5374,6 +5399,59 @@ def writer_runtime_program(command):
         search_data = {token[2] for index, token in enumerate(tokens) if grep_data_token(tokens, index)}
         pending.extend(token[1] for token in nested_shell_strings(tokens, text)
                        if not (token[2] in search_data and unresolved_shell_word(token[1])))
+    return False
+
+
+def writer_plugin_path(command, cwd):
+    """Return True when a writer command may change a path in this plugin or in ~/.claude."""
+    if read_only_shell(command) or literal_search_shell(command):
+        return False
+    roots = (Path(__file__).resolve().parents[1], (Path.home() / '.claude').resolve())
+    base = Path(cwd or os.getcwd())
+
+    def protected(word):
+        expanded = os.path.expandvars(os.path.expanduser(word))
+        # A folder built at run time cannot resolve, so its literal part decides.
+        if re.search(r'[$`]', expanded):
+            return bool(re.search(r'\.claude(?:/|$)|ultraship\.py', expanded))
+        return bool(expanded) and any((base / expanded).resolve().is_relative_to(root) for root in roots)
+
+    # A heredoc body is file text; the other writer checks scan a body that can run code.
+    pending, seen = [command], set()
+    while pending:
+        source = pending.pop()
+        if source in seen:
+            continue
+        seen.add(source)
+        text = shell_without_heredoc_bodies(source, require_complete=True)
+        tokens = shell_raw_words(text, require_complete=True)
+        if nested_work_exceeded(tokens, seen):
+            return True
+        positions = shell_command_positions(tokens)
+        kept = list(shell_without_redirections(tokens))
+        starts = {token[2] for token in kept}
+        # A redirect target is written.
+        if any(token[2] not in starts and token[0] not in {'<', '>', '&', '|'} and protected(token[1])
+               for token in tokens):
+            return True
+        segment = []
+        for token in [*kept, ('\n', '\n', -1, -1)]:
+            if token[0] not in {';', '&', '|', '(', ')', '`', '\n'}:
+                segment.append(token)
+                continue
+            consumer, _ = shell_segment_command(segment, positions)
+            name = os.path.basename(consumer[1]) if consumer else ''
+            reads = name in READ_ONLY_COMMANDS and not (
+                name == 'sed' and any(re.match(r'-[^-]*i|--in-place', word[1]) for word in segment))
+            operands = segment[segment.index(consumer) + 1:] if consumer else []
+            script = next((word for word in operands if not word[1].startswith('-')), None)
+            runs = consumer and (interpreter_name(consumer[1]) or name in SHELL_INTERPRETERS)
+            # Running a plugin program or script, or reading a file with a read-only command, changes nothing.
+            if any(protected(word[1]) and word is not consumer and not reads and not (runs and word is script)
+                   for word in segment):
+                return True
+            segment = []
+        pending.extend(token[1] for token in nested_shell_strings(tokens, text))
     return False
 
 
@@ -5496,6 +5574,9 @@ def checks(data):
                     deny(reason)
                 if writer_runtime_program(command):
                     deny(classifier_reason + ' Rule: run-time program rule. Name each program as literal text.')
+                if writer_plugin_path(command, data.get('cwd')):
+                    deny('Writers do not change the installed plugin or harness files. Return this step to your driver. '
+                         'Rule: plugin and harness path rule.')
                 if not names_gh and github_reason:
                     deny(publication_reason + ' Rule: writer GitHub read-only rule: ' + github_reason)
             except Exception:

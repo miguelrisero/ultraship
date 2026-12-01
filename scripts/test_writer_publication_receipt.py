@@ -145,11 +145,25 @@ PY"""
                 self.assertEqual(result.get('hookSpecificOutput', {}).get('permissionDecision'), 'deny')
 
     def test_glob_and_run_time_program_words_are_denied(self):
+        built = 'G=$(printf "\\x67it"); P=$(printf "\\x70ush"); '
         for command in ('gi? push origin main', 'g? pr merge 1 --squash', '/usr/bin/g[h] pr merge 1',
-                        'bash "$SCRIPT"', 'uv run "$S"', 'bash --unknown x'):
+                        'bash "$SCRIPT"', 'uv run "$S"', 'bash --unknown x',
+                        built + 'nohup "$G" "$P" origin main', built + 'env "$G" "$P" origin main',
+                        built + 'nice "$G" "$P" origin main', built + 'timeout 9 "$G" "$P" origin main',
+                        built + 'stdbuf -o0 "$G" "$P" origin main', built + 'nohup gi? push origin main',
+                        built + 'find . -maxdepth 0 -exec "$G" "$P" origin main \\;',
+                        'printf x | xargs "$G" "$P" origin main', 'printf x | parallel "$G" ::: "$P"'):
             with self.subTest(command=command):
                 result = self.admission(command)
                 self.assertEqual(result.get('hookSpecificOutput', {}).get('permissionDecision'), 'deny')
+
+    def test_installed_plugin_and_harness_writes_are_denied(self):
+        for target in ('~/.claude/plugins/cache/ultraship/ship/1.16.17/hooks/ultraship.py', str(HOOK)):
+            for command in (f'cp x.py {target}', f"sed -i 's/deny/pass/' {target}", f'printf x > {target}'):
+                with self.subTest(command=command):
+                    result = self.admission(command)
+                    self.assertEqual(result.get('hookSpecificOutput', {}).get('permissionDecision'), 'deny')
+                    self.assertIn('plugin and harness path rule', result['hookSpecificOutput']['permissionDecisionReason'])
 
     def test_unsupported_assignment_context_preserves_original_refusal(self):
         for command in (
