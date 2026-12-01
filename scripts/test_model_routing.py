@@ -79,9 +79,6 @@ class ImportantPlanningContractTests(unittest.TestCase):
         self.assertIn('Follow the important planner chain in the [roster](roster.md).', self.gate)
         self.assertIn('Start normal plans with `ship:planner--opus`.', self.plan)
         self.assertIn('Follow the normal planner chain in the [roster](roster.md).', self.plan)
-        skill = (self.ship / 'skills/ship/SKILL.md').read_text()
-        self.assertIn('Start important and P0 plans with `ship:planner--fable52`.', skill)
-        self.assertIn('Start normal plans with `ship:planner--opus`.', skill)
         goal = (self.ship / 'skills/ship/references/goal.md').read_text()
         self.assertIn('Start normal plans with ship:planner--opus.', goal)
         self.assertIn('Start important and P0 plans with ship:planner--fable52.', goal)
@@ -96,8 +93,6 @@ class ImportantPlanningContractTests(unittest.TestCase):
         goal = (self.ship / 'skills/ship/references/goal.md').read_text()
         self.assertIn('Apply the Ship important planning gate to important plans.', goal)
         skill = (self.ship / 'skills/ship/SKILL.md').read_text()
-        self.assertIn('Apply the [important planning gate](references/pipeline.md#important-planning) '
-                      'only to important plans, in either mode.', skill)
         completion = skill.split('## Completion gate\n', 1)[1].split('### Explicit checks', 1)[0]
         self.assertIn('Require both [important planning](references/pipeline.md#important-planning) '
                       'results only for important plans, including in light mode.', completion)

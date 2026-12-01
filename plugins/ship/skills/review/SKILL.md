@@ -34,34 +34,13 @@ Read [scope and coverage](references/review.md) before dispatch.
 Exclude generated and vendored content. A failed scope command is a blocked review; an empty scope permits an empty findings array.
 For a remote target, supply file content from its reviewed SHA. Never verify remote hunks against unrelated local files.
 Record a scoped content fingerprint alongside HEAD, including staged, unstaged, and relevant untracked content.
-HEAD alone cannot identify uncommitted work.
 
 ## Dispatch
 
-Every initial, verification, and replacement brief lists permitted paths and exclusions.
-Require this field and these sentences verbatim in every brief:
-
-```text
-Readable files: <exact absolute paths or directories in backticks that the agent may read, including every path its brief, route or agent definition requires; every other path is out of scope>
-After a hook refusal, retry in another form when the refusal reason is fixed or the new form meets the rule the refusal names. You may always ask your superior for permission to run the refused command.
-Never print a key value; never post outside bettergroupinc and miguelrisero.
-Never chain a glob listing into a write command.
-```
+Apply the [reviewer search rules](../ship/references/pipeline.md#reviewer-search-rules) to every initial, verification, and replacement brief.
+Copy the `Readable files` field and safety sentences of the [brief safety block](../ship/references/owner-decisions.md#helper-standing-request) verbatim into every brief.
 A reviewer reports a refused call as blocked scope and continues other permitted scope.
 [Loaded instructions and refusals](../ship/references/owner-decisions.md#loaded-instructions-and-refusals) sets the retry rule and the ask-your-superior rule.
-
-Scope every search call to the permitted paths.
-Exclude `tests/mutation/`, generated and vendored content, and any other brief exclusions.
-Reviewers use Grep, Glob, and Read with exact absolute paths.
-An exact absolute path has no `~`, `.` or `..` segment, repeated or trailing `/`, symlink, surrounding whitespace, or Unicode that is not in NFC form.
-A directory path has no trailing `/`: `/abs/repo/backend/api/services`, not `/abs/repo/backend/api/services/`.
-When a hook refusal says to report the blocked scope, reviewers report that call as blocked scope in the verdict.
-Reviewers may retry that call in another form when the new form meets the rule the refusal names, or ask the coordinator for permission or a new brief.
-Reviewers use LSP hover and documentSymbol on one file only.
-Reviewers use no MCP (`mcp__`) tools.
-Reviewers search only directories that contain no `tests/mutation/` directory.
-Report a failed or empty scoped search to the coordinator; never widen the search scope.
-An explicit repository-root path does not authorize broader discovery.
 
 - For broad discovery, use `ship:researcher--luna`.
 - Split the diff into bounded slices. Give each slice to a `ship:reviewer--opus` seat with the scope, SHA, evidence, reference path, and read-only boundary. Cover every applicable lens; combine related lenses.
@@ -69,7 +48,6 @@ An explicit repository-root path does not authorize broader discovery.
 - Send all candidates, with their evidence, to one `ship:reviewer--sol` verification pass. It returns `CONFIRMED`, `PLAUSIBLE`, or `REFUTED` for each, per the verification rules in the reference.
 - Record requested agents, substitutions, and unavailable seats.
 - Copy [security review triage](../ship/references/pipeline.md#security-review-triage) into each seat and verification brief.
-- Require flaky-risk findings with file, line, and mechanism, or explicit none with inspected scope, in each seat and verification brief.
 
 Consolidate duplicate mechanisms. Before reporting, confirm that the reviewed SHA and diff fingerprint still match. Refresh affected evidence when they differ.
 

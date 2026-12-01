@@ -13,21 +13,7 @@ Ship one task to a ready-for-review pull request. Every review runs at a frozen 
 
 ## Pipeline
 
-1. Guard the branch.
-2. Plan slices and premises with falsifiers.
-3. Write each slice, test it, and review it.
-4. High panel on the frozen branch.
-5. Simplify and deep review, in parallel.
-6. Select findings.
-7. One fix batch and one fix read.
-8. Final panel.
-9. Merge main, run full checks, push, open the PR.
-10. Babysit CI and Better Review to green.
-11. Closing pass over the commits since the last review.
-12. Completion gate.
-13. Handoff.
-
-Light mode runs steps 1, 3, 5, 7, 9, 10, and 12. Detail: [`skills/ship/references/pipeline.md`](skills/ship/references/pipeline.md).
+[`skills/ship/references/pipeline.md`](skills/ship/references/pipeline.md) lists the 13 steps and the light-mode subset.
 
 ## Agents
 
@@ -36,13 +22,6 @@ For verification with Chief:
 
 1. Upgrade Chief to `1.8.9` and Ship to `1.15.58` together.
 2. Start a fresh session with both plugins loaded.
-
-- Writer: `gpt-6.2-sol` at xhigh effort, then `writer--opus` on `claude-opus-5-5` at xhigh.
-- Normal plans: `claude-opus-5-5`, then `gpt-6.2-sol`. Both run at xhigh effort.
-- Important and P0 plans: `claude-fable-5-2`, then `gpt-6.2-sol`, then `claude-opus-5-5`. All run at xhigh effort.
-- Reviewers: `gpt-6.2-sol` at xhigh, `claude-opus-5-5`, `gpt-6.2-astra` and `gpt-6-luna`.
-- Opt-in Fable 5.2 seats: `writer--fable52` and `reviewer--fable52` run `claude-fable-5-2`. Dispatch them only when the brief or the owner names Fable 5.2.
-- Read-only agents get read, LSP, and web tools only. Planners and researchers also get fff tools. Reviewers, triage and verifiers use no MCP (`mcp__`) tools, and their LSP use is hover and documentSymbol only.
 
 Non-Claude models need a gateway. See [`docs/setup-shunt.md`](../../docs/setup-shunt.md).
 

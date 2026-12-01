@@ -23,7 +23,7 @@ class ApprovedTestAdaptationsTests(unittest.TestCase):
         ):
             text = (ROOT / name).read_text()
             policy = text
-            if Path(name).name == 'driver--sol.md':
+            if Path(name).name.startswith('driver'):
                 self.assertIn('Apply [Same-strength adaptations](../skills/ship/SKILL.md#same-strength-adaptations).', text)
                 policy = section((SHIP / 'skills/ship/SKILL.md').read_text(), '### Same-strength adaptations')
             for phrase in (
