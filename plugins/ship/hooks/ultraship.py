@@ -1145,31 +1145,41 @@ def shell_raw_words(text, *, require_complete=False):
     return words
 
 
-def shell_without_heredoc_bodies(command, *, require_complete=False):
-    """Keep headers and following shell commands, without interpreting data as shell words."""
-    lines, kept, pending = command.splitlines(keepends=True), [], []
-    if (lines and re.fullmatch(r'[ \t]*(?:cd +[\w./-]+ +&& +)?git +commit(?: +(?:-[a-zA-Z]|--[\w-]+))* +'
-                              r'(?:-m +"\$\(cat[ \t]*|-F +- +)<<-?[ \t]*(?:\'[A-Za-z0-9_]+\'|"[A-Za-z0-9_]+")\n', lines[0])
-            and not process_heredoc_denial(command)):
-        return ''
+def heredoc_parts(command, *, require_complete=False):
+    """Split shell text into the text outside heredoc bodies, each body, and whether a body never closes."""
+    lines, kept, bodies, pending = command.splitlines(keepends=True), [], [], []
     quoted_lines = literal_quotes_removed(command).splitlines(keepends=True)
     width = '*' if require_complete else '+'
     operator = rf'''(?<!<)<<(?!<)(-?)[ \t]*('[^'\n]{width}'|"[^"\n]{width}"|\\?[^\s<>;&|()'"`]+)'''
     for index, line in enumerate(lines):
         if pending:
-            delimiter, tabs, quoted = pending[0]
+            delimiter, tabs, quoted, body = pending[0]
             if (line.lstrip('\t') if tabs else line).removesuffix('\n') == delimiter:
-                pending.pop(0)
+                bodies.append(''.join(pending.pop(0)[3]))
                 if not pending:
                     quoted_lines[index + 1:] = literal_quotes_removed(''.join(lines[index + 1:])).splitlines(keepends=True)
+            else:
+                body.append(line)
             continue
         kept.append(line)
         for match in re.finditer(operator, line):
             if quoted_lines[index][match.start():match.start() + 2] == '<<':
-                pending.append((shlex.split(match[2])[0], bool(match[1]), match[2][0] in '\'"\\'))
-    if require_complete and pending:
+                pending.append((shlex.split(match[2])[0], bool(match[1]), match[2][0] in '\'"\\', []))
+    bodies.extend(''.join(entry[3]) for entry in pending)
+    return ''.join(kept), bodies, bool(pending)
+
+
+def shell_without_heredoc_bodies(command, *, require_complete=False):
+    """Keep headers and following shell commands, without interpreting data as shell words."""
+    lines = command.splitlines(keepends=True)
+    if (lines and re.fullmatch(r'[ \t]*(?:cd +[\w./-]+ +&& +)?git +commit(?: +(?:-[a-zA-Z]|--[\w-]+))* +'
+                              r'(?:-m +"\$\(cat[ \t]*|-F +- +)<<-?[ \t]*(?:\'[A-Za-z0-9_]+\'|"[A-Za-z0-9_]+")\n', lines[0])
+            and not process_heredoc_denial(command)):
+        return ''
+    kept, _, unclosed = heredoc_parts(command, require_complete=require_complete)
+    if require_complete and unclosed:
         raise ValueError('unterminated heredoc')
-    return ''.join(kept)
+    return kept
 
 
 SHELL_INTERPRETERS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'csh', 'tcsh', 'mksh', 'yash', 'rbash', 'ash'}
@@ -4688,53 +4698,37 @@ def thread_write_hard(command):
 SCRIPT_SCAN_BYTES = 1 << 20
 
 
-def heredoc_bodies(command):
-    """Yield the header line and body text of each heredoc in shell text, including an unterminated one."""
-    operator = r'''(?<!<)<<(?!<)(-?)[ \t]*('[^'\n]+'|"[^"\n]+"|\\?[^\s<>;&|()'"`]+)'''
-    pending = []
-    for line in command.splitlines(keepends=True):
-        if pending:
-            delimiter, tabs, header, body = pending[0]
-            if (line.lstrip('\t') if tabs else line).removesuffix('\n') == delimiter:
-                pending.pop(0)
-                yield header, ''.join(body)
-            else:
-                body.append(line)
-            continue
-        for match in re.finditer(operator, line):
-            pending.append((re.sub(r'''['"\\]''', '', match[2]), bool(match[1]), line, []))
-    for _, _, header, body in pending:
-        yield header, ''.join(body)
-
-
-def interpreter_kinds(text):
-    """Return 'shell' and 'code' for the shell and other interpreter words that the text names."""
-    words = re.split(r'''[\s;&|()<>'"`]+''', text)
-    return ({'shell'} if any(os.path.basename(word) in SHELL_INTERPRETERS for word in words) else set()) | (
-        {'code'} if any(interpreter_name(word) for word in words) else set())
-
-
-def script_api_write(command, cwd):
+def script_api_write(command, cwd, *, body=False):
     """Return a write reason when an interpreter in the command runs a local script whose text shows a GitHub API write."""
-    shell = command.replace('\\\n', '')
-    # A heredoc that a header line feeds to an interpreter is code: a shell body gets this whole scan, other code
-    # gets the script-file check. Bodies for other programs stay data.
-    for header, body in heredoc_bodies(shell):
-        kinds = interpreter_kinds(header)
-        reason = ((script_api_write(body, cwd) if 'shell' in kinds else None)
-                  or (thread_write_hard(re.sub(r'[,()\[\]]', ' ', body)) if kinds else None))
-        if reason:
-            return reason
+    # A body line is scanned alone: a nested heredoc's lines are already lines of the outer body.
     try:
-        # Heredoc bodies are read above; an apostrophe in one must not read as an open quote here.
-        shell = shell_without_heredoc_bodies(shell)
+        shell, bodies, unclosed = (command, [], False) if body else heredoc_parts(command.replace('\\\n', ''))
+    except ValueError:
+        return 'script scan could not parse command'
+    if unclosed:
+        return 'script scan could not parse command'
+    # Any heredoc can reach an interpreter, for example through `cat <<'EOF' | bash`, so every body is scanned:
+    # each line for scripts run by path, and the whole text for a GitHub API write.
+    for text in bodies:
+        for line in text.splitlines():
+            reason = script_api_write(line, cwd, body=True)
+            if reason:
+                return reason
+        reason = thread_write_hard(re.sub(r'[,()\[\]]', ' ', text))
+        if reason:
+            return f'{reason} in heredoc'
+    try:
         lexer = shlex.shlex(shell, posix=True, punctuation_chars=';&|\n()<>')
         lexer.whitespace = ' \t\r'
         lexer.whitespace_split = True
         lexer.commenters = ''
         words = list(lexer)
     except ValueError:
-        return 'script scan could not parse command' if interpreter_kinds(shell) else None
+        # A heredoc line can be prose, such as a commit message with an apostrophe; only a command line refuses.
+        if body or not any(interpreter_name(word) or os.path.basename(word) in SHELL_INTERPRETERS
+                           for word in re.split(r'''[\s;&|()<>'"`]+''', shell)):
+            return None
+        return 'script scan could not parse command'
     helper = Path(__file__).resolve().parent.parent / 'skills/babysit/scripts/thread_reply.py'
     running = False
     for word in words:
@@ -4763,7 +4757,7 @@ def script_api_write(command, cwd):
     return None
 
 
-# shortcut: scripts run without an interpreter word or through a variable path, files a scanned script imports or runs, gh aliases and extensions, command words built from variables or globs, opaque non-gh URLs, inline interpreter code such as python3 -c or node -e that runs gh, and shell runners that build gh from escapes or expansions escape this scan; upgrade to a GitHub token the driver cannot use for review-thread writes.
+# shortcut: scripts run without an interpreter word or through a variable path, relative script paths after an earlier `cd`, heredoc lines that do not parse as shell words, files a scanned script imports or runs, gh aliases and extensions, command words built from variables or globs, opaque non-gh URLs, inline interpreter code such as python3 -c or node -e that runs gh, and shell runners that build gh from escapes or expansions escape this scan; upgrade to a GitHub token the driver cannot use for review-thread writes.
 def review_thread_denial(command, data_mode=False, *, outer=True):
     if read_only_shell(command) or literal_search_shell(command):
         return None

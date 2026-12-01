@@ -1365,14 +1365,16 @@ class HookTests(unittest.TestCase):
                                       ('python3 -W ignore remote_commit.py', 'gh api write'),
                                       ('python3 "remote_commit.py', 'script scan could not parse command'),
                                       ('python3 large.py', 'script too large to scan'),
-                                      (f"bash <<'EOF'\npython3 {folder}/remote_commit.py\nEOF", 'gh api write')):
+                                      (f"bash <<'EOF'\npython3 {folder}/remote_commit.py\nEOF", 'gh api write'),
+                                      (f"cat <<'EOF' | bash\npython3 {folder}/remote_commit.py\nEOF", 'gh api write'),
+                                      ("cat <<'EOF'\npython3 x.py", 'script scan could not parse command')):
                     with self.subTest(caller=caller, command=command):
                         denial = self.decision(command, caller, cwd=folder)
                         self.assert_guarded(denial)
                         if caller != 'ship:writer--opus':
                             self.assertIn(rule, denial['permissionDecisionReason'])
                 for command in (f'python3 -I {folder}/read_blob.py', 'python3 read_blob.py',
-                                f"cat > notes.txt <<'EOF'\nit's python3 {folder}/remote_commit.py\nEOF"):
+                                "git commit -q -F - <<'EOF'\nfix(ship): keep python3 notes for bash users\nEOF"):
                     with self.subTest(caller=caller, command=command):
                         self.assertEqual(self.decision(command, caller, cwd=folder), {})
 
