@@ -5242,6 +5242,60 @@ def writer_row_merge_denial(command, cwd):
     return reason
 
 
+def program_operand(base, interpreter, arguments):
+    """Return the program kind, the operand index, and the attached operand offset."""
+    if arguments[:1] in (['--version'], ['--help']):
+        return 'none', len(arguments), 0
+    if interpreter in {'python', 'pypy', 'pypy3'}:
+        kind, _, operand, offset = python_program(arguments)
+        return kind, operand, offset
+    runner = base in {'uv', 'uvx'}
+    if runner:
+        value_options = {'--directory', '--project', '--with', '--with-editable', '--with-requirements',
+                         '--python', '-p', '--env-file', '--config-file', '--cache-dir', '--from'}
+        switches = {'--frozen', '--locked', '--no-sync', '--isolated', '--script', '-s', '--quiet',
+                    '-q', '--verbose', '-v', '--offline', '--no-project', '--no-config'}
+    elif base in SHELL_INTERPRETERS:
+        value_options = {'-o', '-O', '--rcfile', '--init-file'}
+        switches = {'--noprofile', '--norc', '--posix', '--restricted', '--login', '--verbose'}
+    else:
+        value_options, switches = set(), set()
+    cursor = 0
+    while cursor < len(arguments):
+        option = arguments[cursor]
+        if runner and base == 'uv' and option == 'run':
+            cursor += 1
+            continue
+        if option == '--':
+            return 'script', cursor + 1, 0
+        if option == '-' or not option.startswith('-'):
+            if interpreter and option in INLINE_INTERPRETERS[interpreter][2]:
+                return 'c', cursor + 1, 0
+            return 'script', cursor, 0
+        flag, equals, _ = option.partition('=')
+        if flag in value_options:
+            cursor += 1 if equals else 2
+            if cursor > len(arguments):
+                return 'unknown', cursor, 0
+            continue
+        if option in switches:
+            cursor += 1
+            continue
+        if base in SHELL_INTERPRETERS and re.fullmatch(r'-[abefhiklmnprtuvxBCEHPTc]+', option):
+            if 'c' in option:
+                return 'c', cursor + 1, 0
+            cursor += 1
+            continue
+        if interpreter:
+            short, long, _ = INLINE_INTERPRETERS[interpreter]
+            if flag in long:
+                return ('c', cursor, len(flag) + 1) if equals else ('c', cursor + 1, 0)
+            if len(option) >= 2 and option[1] in short:
+                return ('c', cursor, 2) if len(option) > 2 else ('c', cursor + 1, 0)
+        return 'unknown', cursor, 0
+    return 'stdin', cursor, 0
+
+
 def writer_runtime_program(command):
     """Return True when a program word is built at run time, so the push scan cannot read it."""
     # A value bound once to plain `git rev-parse` or `git status` output may run; any other use of the name drops it.
@@ -5262,58 +5316,6 @@ def writer_runtime_program(command):
         if bound and (bound[1] or bound[2]) in git_bound:
             return False
         return code or any(char in os.path.basename(raw_word) for char in '$`*?[{')
-
-    def program_operand(base, interpreter, arguments):
-        if arguments[:1] in (['--version'], ['--help']):
-            return 'none', len(arguments), 0
-        if interpreter in {'python', 'pypy', 'pypy3'}:
-            kind, _, operand, offset = python_program(arguments)
-            return kind, operand, offset
-        runner = base in {'uv', 'uvx'}
-        if runner:
-            value_options = {'--directory', '--project', '--with', '--with-editable', '--with-requirements',
-                             '--python', '-p', '--env-file', '--config-file', '--cache-dir', '--from'}
-            switches = {'--frozen', '--locked', '--no-sync', '--isolated', '--script', '-s', '--quiet',
-                        '-q', '--verbose', '-v', '--offline', '--no-project', '--no-config'}
-        elif base in SHELL_INTERPRETERS:
-            value_options = {'-o', '-O', '--rcfile', '--init-file'}
-            switches = {'--noprofile', '--norc', '--posix', '--restricted', '--login', '--verbose'}
-        else:
-            value_options, switches = set(), set()
-        cursor = 0
-        while cursor < len(arguments):
-            option = arguments[cursor]
-            if runner and base == 'uv' and option == 'run':
-                cursor += 1
-                continue
-            if option == '--':
-                return 'script', cursor + 1, 0
-            if option == '-' or not option.startswith('-'):
-                if interpreter and option in INLINE_INTERPRETERS[interpreter][2]:
-                    return 'c', cursor + 1, 0
-                return 'script', cursor, 0
-            flag, equals, _ = option.partition('=')
-            if flag in value_options:
-                cursor += 1 if equals else 2
-                if cursor > len(arguments):
-                    return 'unknown', cursor, 0
-                continue
-            if option in switches:
-                cursor += 1
-                continue
-            if base in SHELL_INTERPRETERS and re.fullmatch(r'-[abefhiklmnprtuvxBCEHPTc]+', option):
-                if 'c' in option:
-                    return 'c', cursor + 1, 0
-                cursor += 1
-                continue
-            if interpreter:
-                short, long, _ = INLINE_INTERPRETERS[interpreter]
-                if flag in long:
-                    return ('c', cursor, len(flag) + 1) if equals else ('c', cursor + 1, 0)
-                if len(option) >= 2 and option[1] in short:
-                    return ('c', cursor, 2) if len(option) > 2 else ('c', cursor + 1, 0)
-            return 'unknown', cursor, 0
-        return 'stdin', cursor, 0
 
     find_actions = {'-delete', '-exec', '-execdir', '-ok', '-okdir', '-fprint', '-fprint0', '-fprintf', '-fls'}
     pending, seen = [joined], set()
@@ -5408,13 +5410,53 @@ def writer_plugin_path(command, cwd):
         return False
     roots = (Path(__file__).resolve().parents[1], (Path.home() / '.claude').resolve())
     base = Path(cwd or os.getcwd())
+    joined = command.replace('\\\n', '')
 
-    def protected(word):
-        expanded = os.path.expandvars(os.path.expanduser(word))
-        # A folder built at run time cannot resolve, so its literal part decides.
-        if re.search(r'[$`]', expanded):
-            return bool(re.search(r'\.claude(?:/|$)|ultraship\.py', expanded))
-        return bool(expanded) and any((base / expanded).resolve().is_relative_to(root) for root in roots)
+    def binding(name):
+        """Return the value of a name the command never binds, its one literal binding, or None."""
+        rest = re.sub(rf'\$\{{?{name}(?!\w)', '', joined)
+        literal = rf'(?<![\w$-]){name}=("[^"$`\\]*"|\'[^\']*\'|[^\s;&|()<>$`\'"\\]*)(?=[\s;&|()]|$)'
+        values = re.findall(literal, rest)
+        # Single-quoted text cannot bind a name.
+        others = re.sub(literal, '', rest)
+        others = ''.join("''" if single else span for span, single in single_quoted_spans(others) or [(others, False)])
+        if re.search(rf'(?<![\w$-]){name}(?!\w)', others):
+            return None
+        if not values:
+            return os.environ.get(name, '')
+        return values[0].strip('\'"') if len(values) == 1 else None
+
+    def expanded(raw):
+        """Return the word with every known value filled in, or None when a run-time value can change it."""
+        # A date and the repository top folder are never a protected path, as main admits.
+        text = re.sub(r"\$\(date(?:[ \t]+(?:\+[^\s$`()|;&<>'\"\\{},*?\[]*|'\+[^']*'|-u|-I\w*"
+                      r"|-d[ \t]*(?:'[^']*'|[^\s$`()|;&<>'\"\\{},*?\[-][^\s$`()|;&<>'\"\\{},*?\[]*)))*[ \t]*\)",
+                      'D', raw).replace('$(git rev-parse --show-toplevel)', 'D')
+        parts = []
+        for span, single in single_quoted_spans(text) or [(text, False)]:
+            if single:
+                parts.append(span[1:-1])
+                continue
+            if '`' in span or '$(' in span or re.search(r'\$(?![A-Za-z_{])|\$\{(?![A-Za-z_]\w*\})', span):
+                return None
+            values = {name: binding(name) for name in re.findall(r'\$\{?([A-Za-z_]\w*)', span)}
+            if None in values.values():
+                return None
+            parts.append(re.sub(r'\$\{?([A-Za-z_]\w*)\}?', lambda use: values[use[1]], span).replace('"', ''))
+        return ''.join(parts).replace('\\', '')
+
+    def protected(raw, runtime=True):
+        """Return True for a protected path; a run-time value returns `runtime`."""
+        value = expanded(raw)
+        if value is None:
+            return runtime
+        # An option value or a sed `w` file can sit inside a longer word.
+        for piece in re.split(r'[\s=:;]+', value):
+            starts = [0] + [index for index, char in enumerate(piece) if char in '/~' and index]
+            if any(piece and (base / os.path.expanduser(piece[start:])).resolve().is_relative_to(root)
+                   for start in starts for root in roots):
+                return True
+        return False
 
     # A heredoc body is file text; the other writer checks scan a body that can run code.
     pending, seen = [command], set()
@@ -5430,26 +5472,58 @@ def writer_plugin_path(command, cwd):
         positions = shell_command_positions(tokens)
         kept = list(shell_without_redirections(tokens))
         starts = {token[2] for token in kept}
-        # A redirect target is written.
-        if any(token[2] not in starts and token[0] not in {'<', '>', '&', '|'} and protected(token[1])
-               for token in tokens):
-            return True
-        segment = []
+        # An output redirect target is written.
+        for index, token in enumerate(tokens):
+            if token[2] in starts or token[0] in {'<', '>', '&', '|'}:
+                continue
+            cursor = index
+            while cursor and tokens[cursor - 1][0] in {'<', '>', '&', '|'} and tokens[cursor - 1][2] not in starts:
+                cursor -= 1
+            if '>' in [operator[0] for operator in tokens[cursor:index]] and protected(token[0]):
+                return True
+        moved, segment = False, []
         for token in [*kept, ('\n', '\n', -1, -1)]:
             if token[0] not in {';', '&', '|', '(', ')', '`', '\n'}:
                 segment.append(token)
                 continue
             consumer, _ = shell_segment_command(segment, positions)
             name = os.path.basename(consumer[1]) if consumer else ''
-            reads = name in READ_ONLY_COMMANDS and not (
-                name == 'sed' and any(re.match(r'-[^-]*i|--in-place', word[1]) for word in segment))
             operands = segment[segment.index(consumer) + 1:] if consumer else []
-            script = next((word for word in operands if not word[1].startswith('-')), None)
-            runs = consumer and (interpreter_name(consumer[1]) or name in SHELL_INTERPRETERS)
-            # Running a plugin program or script, or reading a file with a read-only command, changes nothing.
-            if any(protected(word[1]) and word is not consumer and not reads and not (runs and word is script)
-                   for word in segment):
+            values = [word[1] for word in operands]
+            # Only `sed -n 'N,Mp' file` reads; any other sed script can write a file or run a command.
+            reads = (name in READ_ONLY_COMMANDS - {'sed'} or name == 'sed' and len(values) >= 2 and values[0] == '-n'
+                     and re.fullmatch(r'[0-9]+(?:,[0-9]+)?p', values[1])
+                     and all(not value.startswith('-') for value in values[2:]))
+            # These commands take values, never a file they write.
+            data = name in {'printf', 'test', '[', '[[', 'wait', 'exit', 'return', 'read', 'set', 'shift', 'sleep',
+                            'kill', ':', 'true', 'false', 'case', 'for', 'select', 'eval', 'trap', 'unset'}
+            script = None
+            interpreter = interpreter_name(consumer[1]) if consumer else None
+            if interpreter or name in SHELL_INTERPRETERS | {'uv', 'uvx'}:
+                kind, operand, offset = program_operand(name, interpreter, values)
+                # `-` and `-s` read the program from stdin, so no operand is the script.
+                # Inline code is a nested command, which this scan reads on its own.
+                if (kind == 'script' and operand < len(values) and values[operand] != '-'
+                        and not any(re.fullmatch(r'-[A-Za-z]*s[A-Za-z]*', value) for value in values[:operand])
+                        or kind == 'c' and name in SHELL_INTERPRETERS and not offset and operand < len(values)):
+                    script = operands[operand]
+            follows = list(zip([('', '', -1, -1), *operands], operands))
+            message = [word for previous, word in follows if name == 'git' and previous[1] in {'-m', '--message'}]
+            directory = [word[0] for previous, word in follows if previous[1] in {'-C', '--chdir'}]
+            directory += [word[0].split('=', 1)[1] for word in operands if word[1].startswith('--chdir=')]
+            # A run-time folder change can point a later relative path at a protected file.
+            if (moved or any(expanded(raw) is None for raw in directory)) and not (reads or data):
                 return True
+            for word in segment:
+                if SHELL_ASSIGNMENT.match(word[0]) and (
+                        not consumer or segment.index(word) < segment.index(consumer)
+                        or name in {'export', 'declare', 'local', 'readonly', 'typeset'}):
+                    if protected(word[0].split('=', 1)[1], runtime=False):
+                        return True
+                # Running a plugin program or script, or reading a file with a read-only command, changes nothing.
+                elif not (word is consumer or reads or data or word is script or word in message) and protected(word[0]):
+                    return True
+            moved = moved or name in {'cd', 'pushd'} and any(expanded(word[0]) is None for word in operands)
             segment = []
         pending.extend(token[1] for token in nested_shell_strings(tokens, text))
     return False
