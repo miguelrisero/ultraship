@@ -5047,7 +5047,8 @@ MERGE_LINE = re.compile(r'(?im)^[\s\ufeff]*/merge(?:\s|$)')
 MERGE_WAIT = (' Wait until the PR is ready and its required checks are green, then post `/merge` again.'
               ' Post an ordinary reply with `--body-file <absolute path>` while CI is pending.')
 MERGE_UNPARSED = ('the hook could not parse the PR number and repository of a `/merge` comment. '
-                  'Name the PR by URL, or add `--repo`, and post the comment again.')
+                  'Name the PR by URL, or add `--repo`, and post the comment again. '
+                  'Post an ordinary reply with `--body-file <absolute path>`.')
 COMMENT_WRITERS = (['pr', 'comment'], ['issue', 'comment'], ['pr', 'review'])
 COMMENT_OPTIONS = {'--body': 'b', '--body-file': 'F', '--repo': 'R'}
 

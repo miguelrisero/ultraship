@@ -41,7 +41,7 @@ assert not ultraship.git_push('git ' + '-Cc ' * 200 + 'status')
 assert ultraship.git_push('git ' + '-Cc ' * 200 + 'push')
 assert time.monotonic() - started < 0.1
 
-with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory(dir=HOOK.parents[3]) as symlink_tmp:
+with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR') or HOOK.parents[3]) as symlink_tmp:
     env = {**os.environ, 'XDG_STATE_HOME': tmp, 'HOME': tmp}
     writer = {'agent_type': 'ship:writer--sol', 'agent_id': 'w1', 'tool_name': 'Bash'}
     cat_append = ('cd /workspace/repo && cat >> backend/api/tests/integration/test_approval_expiry.py <<\'EOF\'\n'
