@@ -1323,6 +1323,139 @@ class HookTests(unittest.TestCase):
                 if not caller:
                     self.assertIn('If the brief names no superior, report it here.', reason)
 
+    def test_git_data_api_writes_are_refused_and_reads_pass(self):
+        writes = ('gh api -X POST repos/o/r/git/blobs -f content=x -f encoding=utf-8',
+                  'gh api repos/o/r/git/trees -f base_tree=abc',
+                  'gh api --method POST repos/o/r/git/commits --input c.json',
+                  'gh api repos/o/r/git/refs -f ref=refs/heads/x -f sha=abc',
+                  'gh api -X PATCH repos/o/r/git/refs/heads/x -f sha=abc',
+                  'gh api -X PATCH repos/{owner}/{repo}/git/refs/heads/x -f sha=abc')
+        thread_rule = ' Rule: gh api write outside the helper.'
+        expected = {'': (thread_rule, 'Report the blocked step and named rule to the superior named in your brief.'),
+                    'ship:driver': (thread_rule, 'Report the blocked step and named rule to your chief.')}
+        for caller in ('', 'ship:driver', 'ship:writer--opus'):
+            for command in writes:
+                with self.subTest(caller=caller, command=command):
+                    denial = self.decision(command, caller)
+                    self.assert_guarded(denial)
+                    texts = expected.get(caller) or (
+                        (' Rule: writer GitHub read-only rule: Writers may run only read-only gh commands.',)
+                        if '{owner}' in command else
+                        (' Rule: writer GitHub read-only rule: Writers cannot send mutating GitHub API requests; '
+                         'use a REST GET.',))
+                    for text in texts:
+                        self.assertIn(text, denial['permissionDecisionReason'])
+            for command in ('gh api repos/o/r/git/blobs/abc', 'gh api -X GET repos/o/r/git/trees/abc -f recursive=1'):
+                with self.subTest(caller=caller, command=command):
+                    self.assertEqual(self.decision(command, caller), {})
+
+    def test_script_run_by_interpreter_path_is_scanned_for_api_writes(self):
+        write = ('import subprocess\nREPO = "o/r"\n'
+                 'subprocess.run(["gh", "api", f"repos/{REPO}/git/blobs", "--method", "POST", "--input", "-"],\n'
+                 '               input=b"{}", check=True)\n')
+        read = 'import subprocess\nsubprocess.run(["gh", "api", "repos/o/r/git/blobs/abc"], check=True)\n'
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, 'remote_commit.py').write_text(write)
+            Path(folder, 'read_blob.py').write_text(read)
+            Path(folder, 'large.py').write_text(read + '#' * (1 << 20))
+            Path(folder, 'trap.sh').write_text("tmp=$(mktemp)\ntrap 'rm -f \"$tmp\"' EXIT\ngh api repos/o/r/pulls/7\n")
+            Path(folder, 'cli.py').write_text("import argparse, subprocess\nparser = argparse.ArgumentParser()\n"
+                                              "parser.add_argument('-f')\n" + read)
+            Path(folder, 'big.json').write_text('[' + '0,' * (1 << 20) + '0]')
+            Path(folder, 'big.log').write_text('line\n' * (1 << 19))
+            Path(folder, 'wrapped.sh').write_text('gh api repos/o/r/git/refs \\\n  -f sha=abc\n')
+            Path(folder, 'tool.dat').write_text('#' * (1 << 21) + '\n' + write)
+            Path(folder, 'test_commit.py').write_text(write)
+            Path(folder, 'ignore').write_text('x = 1\n')
+            # The store guard keeps its own wrapper set.
+            self.assertEqual(ultraship.COMMAND_WRAPPERS, frozenset(
+                {'env', 'command', 'builtin', 'nice', 'nohup', 'time', 'timeout', 'stdbuf', 'exec'}))
+            for command, rule in (
+                    # Quoted `$((` text must not hide a heredoc fed to an interpreter.
+                    ("echo \"$((\"; python3 - <<'EOF'; echo \"))\"\n" + write + 'EOF', 'gh api write'),
+                    (f'echo $((1 << 4))\npython3 {folder}/remote_commit.py', 'script scan could not parse command'),
+                    # A large file in the script position fails closed whatever its suffix.
+                    ('python3 tool.dat', 'script too large to scan'),
+                    ('python3 -W ignore tool.dat big.json', 'script too large to scan'),
+                    # An inline-code option after the first file operand is a script argument.
+                    ('python3 tool.dat -c x', 'script too large to scan'),
+                    # perl -p takes no code, so the file is the script.
+                    ('perl -p tool.dat', 'script too large to scan'),
+                    # The `<<` inside an unclosed nested `$((` is a shift, so the "body" is shell.
+                    ('x=$(( (a+(b)) << 2 ))\npython3 remote_commit.py\n2', 'gh api write'),
+                    # Any arithmetic context before the `<<` fails closed: the "body" is shell.
+                    ('x=$(( $((1)) << 2 ))\npython3 remote_commit.py\n2', 'gh api write'),
+                    ('(( y = 1 << 2 ))\npython3 remote_commit.py\n2', 'gh api write'),
+                    ('x=$[ 1 << 2 ]\npython3 remote_commit.py\n2', 'gh api write'),
+                    # Even after a closed `$((`, the body is scanned as shell; its `node` line fails closed.
+                    ("total=$((a + b)); cat > .scratch/walk.py <<'EOF'\nnode = ast.parse(source)\nEOF",
+                     'script scan could not parse command'),
+                    # An option with an attached or separate value is not inline code.
+                    ('python3 -Xc tool.dat', 'script too large to scan'),
+                    ('perl -Mre tool.dat', 'script too large to scan'),
+                    ('ruby -rtime tool.dat', 'script too large to scan'),
+                    ('python3 -W ignore tool.dat', 'script too large to scan'),
+                    ('pypy3 -m remote_commit', 'gh api write'),
+                    ('pypy3 --jit off -m remote_commit', 'gh api write'),
+                    ('lua -ltable tool.dat', 'script too large to scan'),
+                    ("lua -e '' tool.dat", 'script too large to scan'),
+                    ('php -dxr tool.dat', 'script too large to scan'),
+                    ('echo ${x:0:1<<2}\npython3 remote_commit.py\n2}', 'gh api write'),
+                    ('a[1<<2]=x\npython3 remote_commit.py\n2]=x', 'gh api write'),
+                    # A closer before the opener cannot rebalance the check.
+                    ('{ :; }; echo ${x:0:1<<2}\npython3 remote_commit.py\n2}', 'gh api write'),
+                    ('echo ]; a[1<<2]=x\npython3 remote_commit.py\n2]=x', 'gh api write'),
+                    # An untracked file with a test name is still scanned.
+                    ('python3 test_commit.py', 'gh api write')):
+                with self.subTest(command=command):
+                    self.assertIn(rule, ultraship.script_api_write(command, folder) or '')
+            for caller in ('', 'ship:driver', 'ship:writer--opus'):
+                for command, rule in ((f'python3 -I {folder}/remote_commit.py o/r main', 'gh api write'),
+                                      ('python3 remote_commit.py o/r main', 'gh api write'),
+                                      ('python3 -X dev -u ./remote_commit.py', 'gh api write'),
+                                      ('python3 -W ignore remote_commit.py', 'gh api write'),
+                                      ('A=1 env -i nice -n 5 timeout 9 python3 remote_commit.py', 'gh api write'),
+                                      ('uv run python3 remote_commit.py', 'gh api write'),
+                                      ('python3 -m remote_commit', 'gh api write'),
+                                      ('bash wrapped.sh', 'gh api write'),
+                                      (f"bash -c 'python3 -I {folder}/remote_commit.py'", 'gh api write'),
+                                      ('python3 "remote_commit.py', 'script scan could not parse command'),
+                                      ('python3 large.py', 'script too large to scan'),
+                                      (f"bash <<'EOF'\npython3 {folder}/remote_commit.py\nEOF", 'gh api write'),
+                                      (f"cat <<'EOF' | bash\npython3 {folder}/remote_commit.py\nEOF", 'gh api write'),
+                                      ("cat <<'EOF' | bash\npython3 x.py", 'script scan could not parse command'),
+                                      ("cat <<'EOF' | bash\npython3 \"remote_commit.py\nEOF",
+                                       'script scan could not parse command')):
+                    with self.subTest(caller=caller, command=command):
+                        denial = self.decision(command, caller, cwd=folder)
+                        self.assert_guarded(denial)
+                        reason = denial['permissionDecisionReason']
+                        # The custody check refuses text it cannot read before the script scan gets to it.
+                        if caller != 'ship:writer--opus' and ultraship.CUSTODY_UNRESOLVED not in reason:
+                            self.assertIn(rule, reason)
+                for command in (f'python3 -I {folder}/read_blob.py', 'python3 read_blob.py',
+                                "git commit -q -F - <<'EOF'\nfix(ship): keep python3 notes for bash users\nEOF"):
+                    with self.subTest(caller=caller, command=command):
+                        self.assertEqual(self.decision(command, caller, cwd=folder), {})
+            # Text that only mentions an interpreter, or feeds a heredoc to a non-interpreter, is never scanned.
+            for command in ('grep -n python3 scripts/test_thread_reply.py', 'rg -t sh mutation file',
+                            "git commit -m \"$(cat <<'EOF'\nfix(graph): don't drop the last node\nEOF\n)\"",
+                            "cat > .scratch/pr.md <<'EOF'\nRun gh api with -X POST to fix the mutation rows.\nEOF",
+                            "gh pr comment 7 --body-file - <<'EOF'\npython3 remote_commit.py\nEOF",
+                            'echo $((1 << 4))', 'bash trap.sh', 'python3 cli.py',
+                            'python3 -m json.tool big.json',
+                            # Inline code holds the script position, so the large file after it is data.
+                            "python3 -c 'import sys' big.json", "perl -ne 'print' big.log",
+                            # A quoted `$((` is text, so the heredoc body is data.
+                            "echo '$(('; cat > .scratch/walk.py <<'EOF'\nnode = ast.parse(source)\nEOF"):
+                with self.subTest(command=command):
+                    self.assertIsNone(ultraship.script_api_write(command, folder))
+            # The repository's own tests hold gh api write strings as data.
+            for command in ('python3 plugins/ship/hooks/ultraship_test.py',
+                            'python3 -m unittest scripts/test_thread_reply.py'):
+                with self.subTest(command=command):
+                    self.assertIsNone(ultraship.script_api_write(command, str(ROOT)))
+
     @patch.dict(os.environ, {'CLAUDE_SKILL_DIR': str(HELPER.parent.parent)})
     def test_admit_forms_for_main_and_driver(self):
         for agent_type in ('', 'ship:driver'):

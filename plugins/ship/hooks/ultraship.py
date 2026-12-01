@@ -1145,31 +1145,42 @@ def shell_raw_words(text, *, require_complete=False):
     return words
 
 
-def shell_without_heredoc_bodies(command, *, require_complete=False):
-    """Keep headers and following shell commands, without interpreting data as shell words."""
-    lines, kept, pending = command.splitlines(keepends=True), [], []
-    if (lines and re.fullmatch(r'[ \t]*(?:cd +[\w./-]+ +&& +)?git +commit(?: +(?:-[a-zA-Z]|--[\w-]+))* +'
-                              r'(?:-m +"\$\(cat[ \t]*|-F +- +)<<-?[ \t]*(?:\'[A-Za-z0-9_]+\'|"[A-Za-z0-9_]+")\n', lines[0])
-            and not process_heredoc_denial(command)):
-        return ''
+def heredoc_parts(command, *, require_complete=False):
+    """Split shell text into the text outside heredoc bodies, each (header line, operator offset, body), and
+    whether a body never closes."""
+    lines, kept, bodies, pending = command.splitlines(keepends=True), [], [], []
     quoted_lines = literal_quotes_removed(command).splitlines(keepends=True)
     width = '*' if require_complete else '+'
     operator = rf'''(?<!<)<<(?!<)(-?)[ \t]*('[^'\n]{width}'|"[^"\n]{width}"|\\?[^\s<>;&|()'"`]+)'''
     for index, line in enumerate(lines):
         if pending:
-            delimiter, tabs, quoted = pending[0]
+            delimiter, tabs, body, header, offset = pending[0]
             if (line.lstrip('\t') if tabs else line).removesuffix('\n') == delimiter:
-                pending.pop(0)
+                bodies.append((header, offset, ''.join(pending.pop(0)[2])))
                 if not pending:
                     quoted_lines[index + 1:] = literal_quotes_removed(''.join(lines[index + 1:])).splitlines(keepends=True)
+            else:
+                body.append(line)
             continue
         kept.append(line)
         for match in re.finditer(operator, line):
             if quoted_lines[index][match.start():match.start() + 2] == '<<':
-                pending.append((shlex.split(match[2])[0], bool(match[1]), match[2][0] in '\'"\\'))
-    if require_complete and pending:
+                pending.append((shlex.split(match[2])[0], bool(match[1]), [], line, match.start()))
+    bodies.extend((header, offset, ''.join(body)) for _, _, body, header, offset in pending)
+    return ''.join(kept), bodies, bool(pending)
+
+
+def shell_without_heredoc_bodies(command, *, require_complete=False):
+    """Keep headers and following shell commands, without interpreting data as shell words."""
+    lines = command.splitlines(keepends=True)
+    if (lines and re.fullmatch(r'[ \t]*(?:cd +[\w./-]+ +&& +)?git +commit(?: +(?:-[a-zA-Z]|--[\w-]+))* +'
+                              r'(?:-m +"\$\(cat[ \t]*|-F +- +)<<-?[ \t]*(?:\'[A-Za-z0-9_]+\'|"[A-Za-z0-9_]+")\n', lines[0])
+            and not process_heredoc_denial(command)):
+        return ''
+    kept, _, unclosed = heredoc_parts(command, require_complete=require_complete)
+    if require_complete and unclosed:
         raise ValueError('unterminated heredoc')
-    return ''.join(kept)
+    return kept
 
 
 SHELL_INTERPRETERS = {'sh', 'bash', 'zsh', 'dash', 'ksh', 'fish', 'csh', 'tcsh', 'mksh', 'yash', 'rbash', 'ash'}
@@ -1586,10 +1597,11 @@ def python_program(arguments):
             return ('script' if cursor + 1 < len(arguments) else 'stdin', flags, cursor + 1, 0)
         if option == '-' or not option.startswith('-'):
             return ('stdin' if option == '-' else 'script', flags, cursor, 0)
-        if option == '--check-hash-based-pycs':
+        # PyPy's `--jit ARG` takes a value and keeps reading options; CPython rejects it.
+        if option in ('--check-hash-based-pycs', '--jit'):
             cursor += 2
             continue
-        if option.startswith('--check-hash-based-pycs='):
+        if option.startswith(('--check-hash-based-pycs=', '--jit=')):
             cursor += 1
             continue
         if option.startswith('--'):
@@ -4684,7 +4696,177 @@ def thread_write_hard(command):
     return None
 
 
-# shortcut: script files run by path, gh aliases and extensions, command words built from variables or globs, opaque non-gh URLs, files written by Write/Edit then run, interpreter scripts such as python3 -c or node -e that run gh, and shell runners that build gh from escapes or expansions escape this scan; upgrade to a GitHub token the driver cannot use for review-thread writes.
+SCRIPT_SCAN_BYTES = 1 << 20
+SCRIPT_SUFFIXES = ('.py', '.sh', '.bash', '.zsh', '.js', '.mjs', '.cjs', '.ts', '.rb', '.pl', '.php', '.lua')
+SCRIPT_COMMAND_WRAPPERS = COMMAND_WRAPPERS | SHELL_COMMAND_PREFIXES | {'xargs'}
+
+
+def interpreter_argv(words):
+    """Return the words from the interpreter on when the command word, after assignments and wrappers, is one."""
+    wrapped = False
+    while words and (SHELL_ASSIGNMENT.match(words[0]) or words[0] in SCRIPT_COMMAND_WRAPPERS or words[:2] == ['uv', 'run']
+                     or wrapped and re.fullmatch(r'-.*|\d+(?:\.\d+)?[smhd]?', words[0])):
+        wrapped = wrapped or not SHELL_ASSIGNMENT.match(words[0])
+        words = words[2:] if words[:2] == ['uv', 'run'] else words[1:]
+    if words and (interpreter_name(words[0]) or os.path.basename(words[0]) in SHELL_INTERPRETERS):
+        return words
+    return None
+
+
+def runs_interpreter(text):
+    """Return each interpreter command that a rough split of shell text shows in command position."""
+    parts = re.split(r'[;&|(`\n]', literal_quotes_removed(text))
+    return [argv for part in parts if (argv := interpreter_argv(re.sub(r'''['"]''', '', part).split()))]
+
+
+def script_text_write(text):
+    """Return a write reason when a gh api call in script text has a write marker in its own statement."""
+    for match in re.finditer(r'''gh[\s,'"]+api\b|api\.github\.com''', text):
+        # The statement is the bracketed list in list form, else the line and its continuation lines.
+        listed = re.search(r'''\[\s*['"]?[^'"\[\],\n]*$''', text[:match.start()])
+        if listed:
+            start, end = listed.start(), text.find(']', match.end())
+        else:
+            start, end = text.rfind('\n', 0, match.start()) + 1, match.end()
+            while (end := text.find('\n', end)) > 0 and text[end - 1] == '\\':
+                end += 1
+        reason = thread_write_hard(re.sub(r'[,()\[\]]', ' ', text[start:len(text) if end < 0 else end]))
+        if reason:
+            return reason
+    return None
+
+
+def tracked_file(path):
+    """Return True when git tracks the file in its own repository; any git error means untracked."""
+    try:
+        return subprocess.run(['git', '--no-replace-objects', '--literal-pathspecs', '-c', 'core.fsmonitor=false',
+                               '-C', str(path.parent), 'ls-files', '--error-unmatch', '--', path.name],
+                              capture_output=True, timeout=5).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def interpreter_script_write(argv, cwd):
+    """Return a write reason when an interpreter command runs a local file or -c text that shows a GitHub API write."""
+    name, shell = interpreter_name(argv[0]), os.path.basename(argv[0]) in SHELL_INTERPRETERS
+    # Each candidate file and whether it holds the script position: a module file, else the first operand file.
+    # A (None, True) entry marks inline code, a module or stdin; it holds the script position only before the
+    # first file operand, so the second loop decides the position per entry in order.
+    words, script_seen = [], False
+    short, long, _ = INLINE_INTERPRETERS.get(name, ('', set(), set()))
+    # Python and PyPy: python_program skips option values such as `-W ignore` and `-Xc`, and gives the argv
+    # index of the -c code, the -m module or the script.
+    kind, _, at, attached = python_program(argv[1:]) if name in ('python', 'pypy') else ('', '', -2, 0)
+    at += 1
+    # Only a flag cluster that ends in a code letter is inline code; an attached value such as `-Mre` is not.
+    # Lua runs the script file after its -e and -l chunks, so Lua inline code never holds the script position.
+    inline = None if kind or name in ('lua', 'luajit') else {
+        'perl': r'-[alnpsStTuUwWX]*[eE]', 'ruby': r'-[acdlnpsSUvwy]*e', 'node': r'-[ep]',
+        'nodejs': r'-[ep]'}.get(name, short and f'-[{short}]')
+    for index, word in enumerate(argv[1:], 1):
+        following = argv[index + 1] if index + 1 < len(argv) else ''
+        if word == '-' or kind == 'c' and index == at or word.split('=')[0] in long or inline and re.fullmatch(
+                inline, word):
+            words.append((None, True))
+        if shell and re.fullmatch(r'-[a-zA-Z]*c[a-zA-Z]*', word) and following:
+            words.append((None, True))
+            reason = script_api_write(following, cwd)
+            if reason:
+                return reason
+        elif kind == 'm' and index == at:
+            stem = word[attached:].replace('.', '/')
+            words += [(None, True), (stem + '.py', True), (stem + '/__main__.py', True)]
+        elif kind == 'script' and index == at:
+            words.append((word, True))
+        elif not word.startswith('-'):
+            # Every operand that is a file is read, so an option value such as `-W ignore` cannot hide the script.
+            words += [(word, None)] + ([(word + suffix, None) for suffix in ('.js', '.mjs', '.cjs')]
+                                       if name in ('node', 'nodejs') else [])
+    helper = Path(__file__).resolve().parent.parent / 'skills/babysit/scripts/thread_reply.py'
+    for word, script in words:
+        if word is None:
+            script_seen = True
+            continue
+        path = Path(cwd or os.getcwd(), os.path.expanduser(word))
+        try:
+            if not path.is_file() or path.resolve() == helper:
+                continue
+            if re.fullmatch(r'test_.*\.py|.*_test\.py', path.name) and tracked_file(path):
+                # A tracked test file holds gh api write strings as data; it still takes the script position.
+                script_seen = True
+                continue
+            with open(path, 'rb') as handle:
+                data = handle.read(SCRIPT_SCAN_BYTES + 1)
+        except OSError:
+            continue
+        if script is None:
+            script, script_seen = not script_seen, True
+        if len(data) > SCRIPT_SCAN_BYTES:
+            # A large data operand, such as the file after `-m json.tool`, is scanned only up to the limit.
+            if script or data.startswith(b'#!') or path.suffix in SCRIPT_SUFFIXES:
+                return f'script too large to scan: {word}'
+            data = data[:SCRIPT_SCAN_BYTES]
+        reason = script_text_write(data.decode('utf-8', 'replace'))
+        if reason:
+            return f'{reason} in script {word}'
+    return None
+
+
+def script_api_write(command, cwd):
+    """Return a write reason when an interpreter in command position runs a local script, heredoc body or -c text
+    that shows a GitHub API write."""
+    command = command.replace('\\\n', '')
+    try:
+        shell, bodies, unclosed = heredoc_parts(command)
+    except ValueError:
+        return 'script scan could not parse command'
+    # An unclosed body, such as the text after a `$((1 << 4))` shift, may be shell that runs an interpreter.
+    if unclosed and runs_interpreter(command):
+        return 'script scan could not parse command'
+    # A body is code only when its pipeline has an interpreter, as in `bash <<EOF` or `cat <<EOF | bash`.
+    # After an arithmetic context the `<<` may be a shift, so the "body" is shell text.
+    for header, offset, body in bodies:
+        masked = literal_quotes_removed(header)
+        fed = runs_interpreter(re.split(r';|&|\|\|', masked[:offset])[-1] + re.split(r';|&|\|\|', masked[offset:])[0])
+        # Fail closed: any unquoted `((`, `$[`, `${` or `[` before the `<<` may make it a shift, so the body is shell text.
+        shell_fed = re.search(r'\(\(|\$\[|\$\{|\[', masked[:offset]) or any(
+            os.path.basename(argv[0]) in SHELL_INTERPRETERS for argv in fed)
+        reason = shell_fed and script_api_write(body, cwd) or fed and script_text_write(body)
+        if reason:
+            return f'{reason} in heredoc'
+    try:
+        for body in shell_substitution_bodies(shell):
+            reason = script_api_write(body, cwd)
+            if reason:
+                return reason
+    except ValueError:
+        if runs_interpreter(shell):
+            return 'script scan could not parse command'
+    try:
+        chunks = [shell_raw_words(shell)]
+    except ValueError:
+        # Lex line by line; an unreadable line fails closed only when it starts with an interpreter.
+        chunks = []
+        for line in shell.splitlines():
+            try:
+                chunks.append(shell_raw_words(line))
+            except ValueError:
+                if interpreter_argv(re.sub(r'''['"]''', '', line).split()):
+                    return 'script scan could not parse command'
+    for tokens in chunks:
+        words = []
+        for raw, value, _, _ in [*shell_without_redirections(tokens), (';', ';', 0, 0)]:
+            if raw not in {';', '&', '|', '(', ')', '`', '\n'}:
+                words.append(value)
+                continue
+            argv, words = interpreter_argv(words), []
+            reason = argv and interpreter_script_write(argv, cwd)
+            if reason:
+                return reason
+    return None
+
+
+# shortcut: these shapes escape the scan: a script run without an interpreter word, through a variable or glob path, or behind a wrapper with option values such as `timeout -s KILL 5` or `sudo`; a relative path after an earlier `cd`; a file the same command writes first, or that a scanned script imports or runs; gh aliases and extensions; a write option outside the `gh api` line, its continuation lines and its bracketed list, such as an argument array or a GraphQL mutation defined apart from the call; opaque non-gh URLs; inline code such as python3 -c or node -e; for an interpreter other than Python and PyPy, a separate option value that names a file, such as `ruby -r ./x.rb`, which takes the script position ahead of a large script; a file operand, or the file of a -m module, named test_*.py or *_test.py that git tracks in its own repository, which is never read, so a test file committed with a write still runs; a heredoc whose pipeline continues on a later line; a `<<` whose quote state, arithmetic `$((` or parameter `${` opens on an earlier line; an escaped `\<` before `<<`; quotes or comments that the hook lexes differently from bash; gh built from escapes or expansions; and a write after the first SCRIPT_SCAN_BYTES of a large data operand without a script suffix or shebang. Record any further unscanned shape in this comment; the full fix is the GitHub token upgrade. Upgrade to a GitHub token the driver cannot use for review-thread writes.
 def review_thread_denial(command, data_mode=False, *, outer=True):
     if read_only_shell(command) or literal_search_shell(command):
         return None
@@ -5180,7 +5362,12 @@ def merge_comment_denial(command):
         except (OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError) as error:
             return f'the draft and CI check could not run: {type(error).__name__}.' + MERGE_WAIT
         if checks.returncode in (1, 2, 3):
-            return f'required checks are not green at {head}.' + MERGE_WAIT
+            # A draft-era run that skipped a job never turns green by waiting; pass on only the watcher's own remedy line.
+            last = (checks.stdout.splitlines() or [''])[-1]
+            remedy = (' ' + last + '.' if checks.returncode == 3 and re.fullmatch(
+                r'run [0-9]+(?:,[0-9]+)* started while the PR was a draft and skipped a job; '
+                r'start a run while the PR is ready', last) else '')
+            return f'required checks are not green at {head}.' + remedy + MERGE_WAIT
         if checks.returncode == 4 and 'WATCH_CHECKS_IGNORE removed every required context' in checks.stdout:
             return (f'the base branch of {repo} requires no check before `/merge`: Merge Queue Gate is its only '
                     'required check, and it runs after `/merge`. Waiting changes nothing. '
@@ -6867,6 +7054,12 @@ def checks(data):
                 warn('S1', f'the review-thread guard could not read this command. Rule: {reason}. Reply to and '
                            'resolve review threads only through `skills/babysit/scripts/thread_reply.py`.')
                 reason = None
+        # A custody refusal below already denies the command and names the more specific rule.
+        if not reason and grant_custody_denied not in ('hard', 'unresolved', 'runtime'):
+            try:
+                reason = script_api_write(command, data.get('cwd'))
+            except Exception as error:
+                reason = 'script scan exception: ' + type(error).__name__
         if reason:
             agent_type = data.get('agent_type') or ''
             if role(data, 'writer'):

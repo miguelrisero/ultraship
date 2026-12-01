@@ -33,21 +33,23 @@ class CIQuotaTests(unittest.TestCase):
         for forbidden in ('gh run watch', 'check-runs'):
             self.assertNotIn(forbidden, text)
         api_lines = [line for line in text.splitlines() if 'gh api' in line]
-        self.assertEqual(len(api_lines), 2)
         self.assertIn('gh api "repos/$repo/branches/$base/protection/required_status_checks"', api_lines[0])
         self.assertIn('gh api "repos/$repo/rules/branches/$base"', api_lines[1])
-        self.assertTrue(all(text.index(line) < text.index('while :; do') for line in api_lines))
 
     def test_completion_prints_names_and_links_with_one_read(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             gh = directory / 'gh'
             gh.write_text('''#!/bin/sh
+printf '%s %s\\n' "$1" "$2" >> "$CALLS"
 case "$1 $2" in
-  'pr view') printf 'example/repo\\tmain\\n' ;;
-  'pr checks') printf 'read\\n' >> "$CALLS"; printf '%s\\n' "$ROWS" ;;
+  'pr view') printf 'example/repo\\tmain\\tHEAD\\tfalse\\t123\\n' ;;
+  'pr checks') printf '%s\\n' "$ROWS" ;;
   'api repos/example/repo/branches/main/protection/required_status_checks') printf 'build\\n' ;;
   'api repos/example/repo/rules/branches/main') exit 0 ;;
+  'api repos/example/repo/issues/123/events') printf '2026-11-30T10:00:00Z\\n' ;;
+  'api repos/example/repo/actions/runs/123') printf 'HEAD\\t2026-11-30T09:00:00Z\\n' ;;
+  'api repos/example/repo/actions/runs/123/jobs?filter=latest') exit 0 ;;
   *) exit 99 ;;
 esac
 ''')
@@ -63,7 +65,15 @@ esac
                     env=env, capture_output=True, text=True, timeout=10,
                 )
                 self.assertEqual(result.returncode, expected, result.stderr)
-                self.assertEqual(calls.read_text(), 'read\n')
+                # One poll: the setup reads once, then one merge-state read, the ready events, one checks read,
+                # and the green run and its jobs once each.
+                vetted = ['api repos/example/repo/actions/runs/123',
+                          'api repos/example/repo/actions/runs/123/jobs?filter=latest'] if bucket == 'pass' else []
+                self.assertEqual(calls.read_text().splitlines(), [
+                    'pr view', 'api repos/example/repo/branches/main/protection/required_status_checks',
+                    'api repos/example/repo/rules/branches/main', 'pr view',
+                    'api repos/example/repo/issues/123/events',
+                    'pr checks', *vetted])
                 if bucket in ('pass', 'fail', 'cancel'):
                     self.assertEqual(result.stdout, row + '\n')
 

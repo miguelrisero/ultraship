@@ -20,18 +20,21 @@ timeout="${3:-5400}"
 interval=300
 waited=0
 
-if ! target="$(gh pr view "$pr" --json url,baseRefName --jq '[(.url | split("/")[3:5] | join("/")), (.baseRefName | @uri)] | @tsv')" || [ -z "$target" ]; then
+if ! target="$(gh pr view "$pr" --json url,baseRefName,headRefOid,isDraft,number --jq '[(.url | split("/")[3:5] | join("/")), (.baseRefName | @uri), .headRefOid, (.isDraft | tostring), (.number | tostring)] | @tsv')" || [ -z "$target" ]; then
   echo "cannot determine required contexts: PR base lookup failed"
   exit 4
 fi
-IFS=$'\t' read -r repo base <<<"$target"
+IFS=$'\t' read -r repo base head draft number <<<"$target"
 if [ -z "$repo" ] || [ -z "$base" ]; then
   echo "cannot determine required contexts: PR base is missing"
   exit 4
 fi
-# Read both protection sources once; polling stays on GraphQL.
+# Read both protection sources once. Each poll reads the merge state and the checks once each.
+# On a ready PR it reads the ready event list once until it succeeds. Each poll reads each green Actions run once,
+# and the jobs of a run created before that event once.
 err="$(mktemp)"
-trap 'rm -f "$err"' EXIT
+skips="$(mktemp)"
+trap 'rm -f "$err" "$skips"' EXIT
 # Only a 404 for absent classic protection means an empty classic set; every other error is unknown.
 if ! classic="$(gh api "repos/$repo/branches/$base/protection/required_status_checks" --jq '.contexts[]' 2>"$err")"; then
   if grep -q 'HTTP 404' "$err" && grep -qE 'Branch not protected|Required status checks not enabled' "$err"; then
@@ -58,15 +61,49 @@ if [ -z "$required" ]; then
   exit 4
 fi
 
+# Ship pushes only to a draft PR, and some workflows start no run on ready_for_review. So on a ready PR, a green
+# row from an Actions run on the head counts when the run was created at or after the latest ready_for_review
+# event, or skipped no job. A re-run keeps created_at and replays the draft payload; run_started_at moves.
+# No event means the PR was never a draft. A failed lookup keeps the row pending and is retried each poll.
+ready=
+[ "$draft" = true ] || ready=ERROR
+run_counts() {
+  local run sha created skipped
+  [ "$ready" != ERROR ] || return 1
+  run="$(gh api "repos/$repo/actions/runs/$1" --jq '[.head_sha, .created_at] | @tsv' 2>/dev/null </dev/null)" || return 1
+  IFS=$'\t' read -r sha created <<<"$run"
+  [ -n "$head" ] && [ "$sha" = "$head" ] && [ -n "$created" ] || return 1
+  if [ -z "$ready" ] || [[ ! "$created" < "$ready" ]]; then
+    return 0
+  fi
+  skipped="$(gh api "repos/$repo/actions/runs/$1/jobs?filter=latest" --paginate \
+    --jq '.jobs[] | select(.conclusion == "skipped") | .name' 2>/dev/null </dev/null)" || return 1
+  [ -z "$skipped" ] || { printf '%s\n' "$1" >>"$skips"; return 1; }
+}
+
 while :; do
   state="$(gh pr view "$pr" --json mergeable,mergeStateStatus --jq '.mergeable + " " + .mergeStateStatus' 2>/dev/null || true)"
   if grep -qE 'CONFLICTING|DIRTY' <<<"$state"; then
     echo "branch conflicts with $(printf '%b' "${base//%/\\x}"); CI will not start"
     exit 5
   fi
+  if [ "$ready" = ERROR ]; then
+    ready="$(gh api "repos/$repo/issues/$number/events" --paginate \
+      --jq '.[] | select(.event == "ready_for_review") | .created_at' 2>/dev/null | tail -n 1)" || ready=ERROR
+  fi
+  : >"$skips"
   rows="$(gh pr checks "$pr" --required --json bucket,name,link --jq '.[] | [.bucket, .name, .link] | @tsv' 2>/dev/null || true)"
-  rows="$(while IFS=$'\t' read -r bucket name link; do
+  # Each run is read at most once per poll.
+  rows="$(declare -A verdict=()
+  while IFS=$'\t' read -r bucket name link; do
     if [ -n "$name" ] && grep -Fxq -- "$name" <<<"$required"; then
+      if [ "$draft" != true ] && [[ "$bucket" =~ ^(pass|skipping)$ && "$link" =~ /actions/runs/([0-9]+) ]]; then
+        run="${BASH_REMATCH[1]}"
+        if [ -z "${verdict[$run]:-}" ]; then
+          if run_counts "$run"; then verdict[$run]=pass; else verdict[$run]=pending; fi
+        fi
+        [ "${verdict[$run]}" = pass ] || bucket=pending
+      fi
       printf '%s\t%s\t%s\n' "$bucket" "$name" "$link"
     fi
   done <<<"$rows")"
@@ -96,6 +133,9 @@ while :; do
   if [ "$waited" -ge "$timeout" ]; then
     printf '%s\n' "$rows"
     echo "checks still pending after ${waited}s"
+    if [ -s "$skips" ]; then
+      echo "run $(paste -sd, "$skips") started while the PR was a draft and skipped a job; start a run while the PR is ready"
+    fi
     exit 3
   fi
   sleep "$interval"

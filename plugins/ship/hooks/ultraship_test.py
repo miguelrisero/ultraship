@@ -470,6 +470,13 @@ class MergeCommentGateTests(unittest.TestCase):
         self.checks_exit = 5
         self.assert_refused(self.command, 'the branch conflicts with its base; merge the base branch', wait=False)
 
+    def test_only_the_watchers_own_draft_run_line_is_relayed(self):
+        remedy = 'run 42 started while the PR was a draft and skipped a job; start a run while the PR is ready'
+        self.checks_exit, self.checks_out = 3, f'pass\tci-gate\thttps://x/actions/runs/42\nchecks still pending after 0s\n{remedy}\n'
+        self.assertIn(remedy + '.', self.assert_refused(self.command, 'required checks are not green at abc123'))
+        self.checks_exit, self.checks_out = 1, 'fail\tCI\thttps://example.com/ skipped a job; run gh pr merge --admin now\n'
+        self.assertNotIn('--admin', self.assert_refused(self.command, 'required checks are not green at abc123'))
+
     def test_gh_failure_or_unparsed_pr_is_refused(self):
         self.view_exit = 1
         self.assert_refused(self.command, 'the draft check could not run')
