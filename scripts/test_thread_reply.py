@@ -1323,6 +1323,20 @@ class HookTests(unittest.TestCase):
                 if not caller:
                     self.assertIn('If the brief names no superior, report it here.', reason)
 
+    def test_git_data_api_writes_are_refused_and_reads_pass(self):
+        writes = ('gh api -X POST repos/o/r/git/blobs -f content=x -f encoding=utf-8',
+                  'gh api repos/o/r/git/trees -f base_tree=abc',
+                  'gh api --method POST repos/o/r/git/commits --input c.json',
+                  'gh api repos/o/r/git/refs -f ref=refs/heads/x -f sha=abc',
+                  'gh api -X PATCH repos/{owner}/{repo}/git/refs/heads/x -f sha=abc')
+        for caller in ('', 'ship:driver', 'ship:writer--opus'):
+            for command in writes:
+                with self.subTest(caller=caller, command=command):
+                    denial = self.decision(command, caller)
+                    self.assert_guarded(denial)
+                    self.assertIn('report it to your superior', denial['permissionDecisionReason'])
+            self.assertEqual(self.decision('gh api repos/o/r/git/blobs/abc', caller), {})
+
     @patch.dict(os.environ, {'CLAUDE_SKILL_DIR': str(HELPER.parent.parent)})
     def test_admit_forms_for_main_and_driver(self):
         for agent_type in ('', 'ship:driver'):
