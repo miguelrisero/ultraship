@@ -264,9 +264,9 @@ class PreInputTests(unittest.TestCase):
                     self.assertEqual(reason, (
                         'The ship hook could not read its input as a JSON object, so it denies this call. '
                         'Report the blocked scope to the driver.'))
-                    self.assertIn('Keep the work pending.', retry)
-                    self.assertIn('Retry only after you meet the rule above.', retry)
-                    self.assertIn('report the blocked step, the rule, and the next permitted action', retry)
+                    self.assertEqual(retry, 'Retry in a form that meets the rule above, or continue independent work. '
+                                     'If the step stays blocked, send one line to the role named above, '
+                                     'else to your superior.')
 
 
 class CompoundReadHookTests(unittest.TestCase):
