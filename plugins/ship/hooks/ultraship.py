@@ -5216,19 +5216,26 @@ def custody_normalized(value):
     return re.sub(r'/\.(?=/|$)', '', re.sub(r'/+', '/', value))
 
 
-RECEIPT_CUSTODY = ('This command could run, copy or change a ship hook file (hook custody rule). '
+RECEIPT_CUSTODY = ('This command could run, copy or change a ship hook file or a row admission record (custody rule). '
                    'Report the blocked scope to the driver.')
-STATE_FOLDER_CUSTODY = ('This Bash command names the hook state folder (`.local/state` or `XDG_STATE_HOME`) together with '
-                        '`$`, `{`, `}`, `*`, `?`, `[`, `]`, a backtick, `cd` or `pushd`, so it could reach the '
-                        'row-review or row-reanchor admission records, which only the driver and the main session touch '
-                        '(state folder custody rule). Name the literal path with none of these triggers, '
-                        'or report the blocked scope to the driver.')
+RUNTIME_CUSTODY = ('This command holds a word whose value the hook cannot prove before the command runs, such as '
+                   '`$_`, `~+`, a changed `HOME` or a variable bound in a form the hook cannot read (custody rule). '
+                   'Write the word as a literal path. Report the blocked scope to the driver.')
+STATE_FOLDER_CUSTODY = ('This Bash command puts `$`, `{`, `*`, `?`, `[` or a backtick in a word near the hook state '
+                        'folder (`.local/state` or `XDG_STATE_HOME`), or runs in a folder at or above an admission '
+                        'record folder, so it could reach the row-review or row-reanchor admission records, which only '
+                        'the driver and the main session touch (state folder custody rule). Name the literal path '
+                        'with none of these characters, or report the blocked scope to the driver.')
+RECORD_FOLDER_CUSTODY = ('This Bash command names the ship state folder that holds the row-review and row-reanchor '
+                         'admission records with no literal child folder, or changes directory to the state root. '
+                         'Only the driver and the main session do that (state folder custody rule). '
+                         'Name the literal child folder, or report the blocked scope to the driver.')
 CUSTODY_UNRESOLVED = ('The custody check could not resolve every word of this command. '
                       'Rewrite the command in literal form: absolute paths, no variables, functions or redirects. '
                       'Keep protected stores out of the command. Report the blocked scope to the driver.')
 CUSTODY_ADVISORY = ('the custody check could not resolve every word of this command, and no word names or runs '
                     'a ship hook file. Keep the command away from the ship hook files.')
-RECEIPT_CUSTODY_FAILED = ('The ship hook could not check refusal-receipt custody, so it denies this call. '
+RECEIPT_CUSTODY_FAILED = ('The ship hook could not finish its custody check, so it denies this call. '
                           'Report the blocked scope to the driver.')
 PRE_FAILED = ('The ship hook failed, so it denies every tool call. Its traceback is on stderr. '
               'Report the blocked scope to the driver.')
@@ -5389,8 +5396,12 @@ def receipt_custody(data, *, exact_forms=True, verified_cd=None):
             found |= {normalized(os.path.abspath(path)), normalized(os.path.realpath(path))}
         return found
 
-    # Receipt custody is gone, so the store checks the hook scan keeps from main match no path.
-    receipt_paths = grant_paths = state_paths = set()
+    # Only the driver and the main session reach the row admission records, so the store checks guard them for helpers.
+    agent_type = data.get('agent_type') or ''
+    helper = bool(agent_type) and not re.match(r'^(ship:)?driver(--|$)', agent_type)
+    receipt_paths = grant_paths = (set().union(*(resolved(str(STATE / folder)) for folder in ROW_RECORD_FOLDERS))
+                                   if helper else set())
+    state_paths = resolved(os.environ.get('XDG_STATE_HOME') or str(Path.home() / '.local/state'))
 
     def receipt_path(value, ancestors=False, state_only=False, stores=receipt_paths):
         if not isinstance(value, str) or not value:
@@ -5759,7 +5770,7 @@ def receipt_custody(data, *, exact_forms=True, verified_cd=None):
                           r'|mapfile|readarray|getopts|for|select)[ \t][^;&|\n]*?(?<![$\w{])HOME\b(?!\})'
                           r'|-v[ \t]*[\'"]?HOME\b', custody_source) or 'HOME' in printf_names) and re.search(
                     r'~|\$\{?HOME\b', custody_source):
-                return 'hard'
+                return 'runtime'
             # The shell sets these itself, so the hook's own value says nothing about the command's value.
             shell_managed = {'_', 'PWD', 'OLDPWD', 'REPLY', 'OPTARG', 'OPTIND', 'RANDOM', 'LINENO', 'SECONDS',
                              'BASHPID', 'PPID', 'DIRSTACK', 'PIPESTATUS', 'BASH_REMATCH', 'MAPFILE', 'BASH_COMMAND'}
@@ -6231,10 +6242,10 @@ def receipt_custody(data, *, exact_forms=True, verified_cd=None):
                             unknown = run_time_word(raw_word)
                             # gh uploads a `-F name=@file` field, so any expansion there could name a store file.
                             if unknown == 'hard' or word_start in file_values and re.search(r'[$`]', raw_word):
-                                return 'hard'
+                                return 'runtime'
                             verdict = verdict or unknown
                         if index and tokens[index - 1][0] in {'>', '<'} and run_time_word(raw_word) == 'hard':
-                            return 'hard'
+                            return 'runtime'
                         paths = [word]
                         attached = word.partition('=')[2]
                         if attached:
@@ -6309,13 +6320,26 @@ def receipt_custody(data, *, exact_forms=True, verified_cd=None):
             # Main denies the bare module name anywhere; an unresolved command keeps that denial.
             return 'hard' if verdict and (mentions_hook or module_word or hook_glob and writes) else verdict
 
-        # An expansion, glob or directory change near the state root could reach a row admission record.
-        state_command = normalized(path_command)
-        agent_type = data.get('agent_type') or ''
-        if (agent_type and not re.match(r'^(ship:)?driver(--|$)', agent_type)
-                and ('.local/state' in state_command or 'xdg_state_home' in state_command)
-                and (re.search(r'\b(?:cd|pushd)\b', state_command) or any(char in raw for char in '*?[]{}$`'))):
-            deny(STATE_FOLDER_CUSTODY)
+        if helper:
+            # The ship state folder with no literal child, or a directory change to the state root, holds the records.
+            if re.search(r'(?:\.local/state\}?|xdg_state_home\S*?)/ultraship(?!/?[\w.-])'
+                         r'|\b(?:cd|pushd)\s+\S*?(?:\.local/state|xdg_state_home)\}?(?:\s|$)', normalized(path_command)):
+                deny(RECORD_FOLDER_CUSTODY)
+
+            def expands_near_records(word):
+                # The shell expands from the last literal folder before the first expansion character.
+                word = re.sub(r'^\$(?:\{(HOME|XDG_STATE_HOME)\}|(HOME|XDG_STATE_HOME)(?=/|$))',
+                              lambda match: os.environ.get(match[1] or match[2], ''), word)
+                head = re.split(r'[*?\[{$`]', word, maxsplit=1)
+                return len(head) > 1 and (re.search(r'\.local/(s(?:t|[*?\[{$]|$)|[*?\[{$]|$)', word.casefold())
+                                          or 'xdg_state' in word.casefold()) and (
+                    '/' not in head[0] or receipt_path(head[0].rpartition('/')[0] or '/', ancestors=True))
+
+            # An expansion or glob near the state root, or a working folder at or above a record folder, could reach one.
+            if (any(expands_near_records(word.translate(str.maketrans('', '', "\"'\\")))
+                    for word in re.split(r'[\s;&|<>()]+', path_command) if word)
+                    or receipt_path(cwd_path, ancestors=True, state_only=True)):
+                deny(STATE_FOLDER_CUSTODY)
         # An unresolved PATH entry names no store; the call proceeds with an advisory warning.
         if re.search(r'(?:^|[\s;&|(])PATH=\S*\$\{?(?!(?:HOME|PATH)\b)\w', raw):
             warn('S2', CUSTODY_ADVISORY)
@@ -6784,8 +6808,9 @@ def checks(data):
                  ' Keep the task. Report the blocked step and named rule to ' + superior + '.'
                  + (' If the brief names no superior, report it here.' if superior == 'the superior named in your brief' else '')
                  + ' Continue independent work within your authority.')
-        if grant_custody_denied in ('hard', 'unresolved'):
-            reason = CUSTODY_UNRESOLVED if grant_custody_denied == 'unresolved' else RECEIPT_CUSTODY
+        if grant_custody_denied in ('hard', 'unresolved', 'runtime'):
+            reason = {'unresolved': CUSTODY_UNRESOLVED, 'runtime': RUNTIME_CUSTODY}.get(grant_custody_denied,
+                                                                                         RECEIPT_CUSTODY)
             deny(reason + '\nRule: custody-scope.')
         if grant_custody_denied:
             # An unresolved word proceeds with a warning only when no hidden program can hide behind it.

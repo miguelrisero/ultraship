@@ -237,10 +237,10 @@ class PreciseMatcherTests(unittest.TestCase):
         self.assert_denied("python3 \"$(find ~/.claude/plugins/cache -name 'ultra*.py' | head -n1)\" pre",
                            start=ultraship.CUSTODY_UNRESOLVED)
         for command in ('H=$HOME/.claude/plugins/cache/x/ship/1/hooks/ultra; python3 "${H}ship.py" pre',
-                        'ls ~/.local/state/ultraship; cat "$_/text-lint/key"',
                         f'cp {PLUGIN}/hooks/ultraship.py {PLUGIN}/hooks/u.py && python3 {PLUGIN}/hooks/u.py pre'):
             with self.subTest(command=command):
                 self.assert_denied(command, start=custody)
+        self.assert_denied('ls ~/.local/state/ultraship; cat "$_/text-lint/key"', start=ultraship.RUNTIME_CUSTODY)
         self.assert_denied("gh api graphql -f query='query($id:ID!){node(id:$id){id}}' -F id=@notes.txt",
                            'ship:driver', 'Ship replies to and resolves review threads')
 
@@ -384,7 +384,7 @@ class PreciseMatcherTests(unittest.TestCase):
                         "d=x; printf -v 'd' %s .local; echo forged > ~/$d/state/ultraship/text-lint/x",
                         'd=.local; u=ultraship; t=text-lint; true ~/$d; cat $_/state/$u/$t/x'):
             with self.subTest(command=command):
-                self.assert_denied(command, start='This command could run, copy or change a ship hook file')
+                self.assert_denied(command, start=ultraship.RUNTIME_CUSTODY)
 
     def test_store_paths_built_from_pieces_deny(self):
         pieces = 'u=ultra; v=ship; t=text-lint; s=state'
@@ -400,7 +400,7 @@ class PreciseMatcherTests(unittest.TestCase):
                         f'{pieces}; printf -v d %s .local; echo x >> ~/$d/$s/$u$v/$t/x',
                         f"{pieces}; d=.loc'al'; echo x > ~/$d/$s/$u$v/$t/x"):
             with self.subTest(command=command):
-                self.assert_denied(command, start='This command could run, copy or change a ship hook file')
+                self.assert_denied(command, start=ultraship.RUNTIME_CUSTODY)
 
     def test_harmless_commands_main_allows_still_pass(self):
         for command in ('gh pr view "$(git branch --show-current)" --json state',

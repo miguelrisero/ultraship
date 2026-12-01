@@ -69,7 +69,7 @@ with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory(dir=HOOK.
     ruff_remainder = ('uv run --frozen --directory backend/api ruff check --fix tests/integration/test_approval_expiry.py'
                       ' && uv run --frozen --directory backend/api ruff format tests/integration/test_approval_expiry.py')
 
-    custody = ('This command could run, copy or change a ship hook file (hook custody rule). '
+    custody = ('This command could run, copy or change a ship hook file or a row admission record (custody rule). '
                'Report the blocked scope to the driver.')
     build = ('cd /workspace/service-walkthroughs && npm run build'
              ' && node --test scripts/test-service-examples.mjs')
@@ -350,7 +350,7 @@ class CompoundReadHookTests(unittest.TestCase):
     search = ('''ls /workspace/reports; grep -rl "sample notices" /workspace/reports --include="*.py" '''
               '''2>/dev/null | grep -v "/tests/" | awk -F/ '{print $7"/"$8"/"$9" :: "$NF}' | sort -u | tail -15''')
     metadata = 'gh pr view 235 --repo sample/project --json number,headRefOid,mergeStateStatus'
-    custody = 'This command could run, copy or change a ship hook file (hook custody rule).'
+    custody = 'This command could run, copy or change a ship hook file or a row admission record (custody rule).'
     thread_guard = 'Ship replies to and resolves review threads only through'
 
     def setUp(self):
@@ -607,7 +607,7 @@ class ReceiptCustodyTests(unittest.TestCase):
         self.enterContext(patch.object(ultraship, 'load_ledger', return_value=self.ledger))
 
     def assert_custody_denial(self, event, reason=(
-            'This command could run, copy or change a ship hook file (hook custody rule). '
+            'This command could run, copy or change a ship hook file or a row admission record (custody rule). '
             'Report the blocked scope to the driver.')):
         output = io.StringIO()
         with redirect_stdout(output), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exit:
@@ -1466,7 +1466,8 @@ class ReceiptCustodyTests(unittest.TestCase):
                         'for f in ./a.sh; do bash "$f"; done', 'bash -n "$f"'):
             with self.subTest(command=command):
                 self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}},
-                                           (ultraship.RECEIPT_CUSTODY, ultraship.CUSTODY_UNRESOLVED))
+                                           (ultraship.RECEIPT_CUSTODY, ultraship.CUSTODY_UNRESOLVED,
+                                            ultraship.RUNTIME_CUSTODY))
 
     def batch_script(self):
         """Make the regular `.py` file that a batch binds to a variable."""
@@ -1626,13 +1627,56 @@ class ReceiptCustodyTests(unittest.TestCase):
                     'Report the blocked scope to the driver.')
         self.assert_account_command_allowed(command, caller='ship:driver')
 
-    def test_state_folder_expansion_denies_a_helper_agent(self):
-        command = 'u=ultra; cat ~/.local/state/${u}ship/row-reanchor/a1b2c3.json'
+    def default_state_root(self):
+        os.environ.pop('XDG_STATE_HOME', None)
+        self.enterContext(patch.object(ultraship, 'STATE', Path(os.environ['HOME']) / '.local/state/ultraship'))
+
+    def assert_helper_denied(self, command, reason):
         for caller in ('general-purpose', 'ship:writer--sol'):
-            with self.subTest(caller=caller):
+            with self.subTest(caller=caller, command=command):
                 self.assert_custody_denial(
-                    {'agent_type': caller, 'tool_name': 'Bash', 'tool_input': {'command': command}},
-                    ultraship.STATE_FOLDER_CUSTODY)
+                    {'agent_type': caller, 'tool_name': 'Bash', 'tool_input': {'command': command}}, reason)
+
+    def test_state_folder_expansion_denies_a_helper_agent(self):
+        self.default_state_root()
+        self.assert_helper_denied('u=ultra; cat ~/.local/state/${u}ship/row-reanchor/a1b2c3.json',
+                                  ultraship.STATE_FOLDER_CUSTODY)
+
+    def test_record_folder_copy_and_glob_bypasses_deny_a_helper_agent(self):
+        self.default_state_root()
+        for command, reason in (
+                ('cp -r /tmp/row-reanchor ~/.local/state/ultraship/', ultraship.RECORD_FOLDER_CUSTODY),
+                ('tar -C ~/.local/state/ultraship -xf x.tar', ultraship.RECORD_FOLDER_CUSTODY),
+                ('rsync -a /tmp/forged/ ~/.local/state/', ultraship.RECEIPT_CUSTODY),
+                ('cp /tmp/a1b2c3.json ~/.local/st*/ultra*/row-rea*/', ultraship.STATE_FOLDER_CUSTODY),
+                ('cp /tmp/a1b2c3.json ~/.local/s[t]ate/ultra*/row-rea*/', ultraship.STATE_FOLDER_CUSTODY)):
+            self.assert_helper_denied(command, reason)
+
+    def test_record_folder_parent_copy_denies_a_helper_agent_under_any_state_root(self):
+        # The store operand checks cover a state root with no `.local/state` text.
+        self.assert_helper_denied(f'cp -r /tmp/row-reanchor {ultraship.STATE}/', ultraship.RECEIPT_CUSTODY)
+
+    def test_helper_ledger_account_call_stays_allowed(self):
+        self.default_state_root()
+        for owed in ('~/.local/state/ultraship/owed/session-1.tsv', '"$HOME/.local/state/ultraship/owed/session-1.tsv"'):
+            with self.subTest(owed=owed):
+                self.assert_account_command_allowed(
+                    f'python3 {shlex.quote(str(LEDGER))} account {owed} 12345678-1234-1234-1234-123456789abc '
+                    "slice-review ship:reviewer--sol@reviewer-a abcdef1 pass 'reviewed context, [P2] nit'",
+                    caller='ship:reviewer--sol')
+
+    def test_driver_record_write_stays_allowed(self):
+        self.default_state_root()
+        record = ultraship.STATE / 'row-reanchor/a1b2c3.json'
+        for command in ('mkdir -p ~/.local/state/ultraship/row-reanchor',
+                        'cp /tmp/a1b2c3.json ~/.local/state/ultraship/row-reanchor/a1b2c3.json',
+                        'cp -r /tmp/row-reanchor ~/.local/state/ultraship/'):
+            with self.subTest(command=command):
+                self.assert_account_command_allowed(command, caller='ship:driver')
+        with redirect_stdout(io.StringIO()) as output:
+            ultraship.guarded_pre({'cwd': str(self.cwd), 'agent_type': 'ship:driver', 'tool_name': 'Write',
+                                   'tool_input': {'file_path': str(record), 'content': '{}'}})
+        self.assertEqual(output.getvalue(), '')
 
     def test_bash_ordinary_paths_allow_every_caller(self):
         for caller in ('ship:writer--sol', 'ship:driver', ''):
@@ -1825,7 +1869,7 @@ class ReceiptCustodyTests(unittest.TestCase):
                         patch.object(ultraship, 'receipt_custody', side_effect=OSError('custody failed')):
                     self.assert_custody_denial(
                         {'agent_type': caller, 'tool_name': tool, 'tool_input': tool_input},
-                        'The ship hook could not check refusal-receipt custody, so it denies this call. '
+                        'The ship hook could not finish its custody check, so it denies this call. '
                         'Report the blocked scope to the driver.')
 
     def test_role_failure_keeps_writer_read_custody_closed(self):
