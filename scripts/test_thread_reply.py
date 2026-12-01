@@ -1402,6 +1402,9 @@ class HookTests(unittest.TestCase):
                     ('php -dxr tool.dat', 'script too large to scan'),
                     ('echo ${x:0:1<<2}\npython3 remote_commit.py\n2}', 'gh api write'),
                     ('a[1<<2]=x\npython3 remote_commit.py\n2]=x', 'gh api write'),
+                    # A closer before the opener cannot rebalance the check.
+                    ('{ :; }; echo ${x:0:1<<2}\npython3 remote_commit.py\n2}', 'gh api write'),
+                    ('echo ]; a[1<<2]=x\npython3 remote_commit.py\n2]=x', 'gh api write'),
                     # An untracked file with a test name is still scanned.
                     ('python3 test_commit.py', 'gh api write')):
                 with self.subTest(command=command):

@@ -4828,10 +4828,8 @@ def script_api_write(command, cwd):
     for header, offset, body in bodies:
         masked = literal_quotes_removed(header)
         fed = runs_interpreter(re.split(r';|&|\|\|', masked[:offset])[-1] + re.split(r';|&|\|\|', masked[offset:])[0])
-        # Fail closed: any unquoted `((` or `$[`, or an unclosed `${` or `[`, before the `<<` makes the body shell text.
-        before = masked[:offset]
-        shell_fed = (re.search(r'\(\(|\$\[', before) or before.count('${') > before.count('}')
-                     or before.count('[') > before.count(']')) or any(
+        # Fail closed: any unquoted `((`, `$[`, `${` or `[` before the `<<` may make it a shift, so the body is shell text.
+        shell_fed = re.search(r'\(\(|\$\[|\$\{|\[', masked[:offset]) or any(
             os.path.basename(argv[0]) in SHELL_INTERPRETERS for argv in fed)
         reason = shell_fed and script_api_write(body, cwd) or fed and script_text_write(body)
         if reason:
@@ -5364,9 +5362,12 @@ def merge_comment_denial(command):
         except (OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError) as error:
             return f'the draft and CI check could not run: {type(error).__name__}.' + MERGE_WAIT
         if checks.returncode in (1, 2, 3):
-            # A draft-era run that skipped a job never turns green by waiting; pass the watcher's remedy on.
-            skipped = [line for line in checks.stdout.splitlines() if 'skipped a job' in line]
-            return f'required checks are not green at {head}.' + ''.join(' ' + line + '.' for line in skipped) + MERGE_WAIT
+            # A draft-era run that skipped a job never turns green by waiting; pass on only the watcher's own remedy line.
+            last = (checks.stdout.splitlines() or [''])[-1]
+            remedy = (' ' + last + '.' if checks.returncode == 3 and re.fullmatch(
+                r'run [0-9]+(?:,[0-9]+)* started while the PR was a draft and skipped a job; '
+                r'start a run while the PR is ready', last) else '')
+            return f'required checks are not green at {head}.' + remedy + MERGE_WAIT
         if checks.returncode == 4 and 'WATCH_CHECKS_IGNORE removed every required context' in checks.stdout:
             return (f'the base branch of {repo} requires no check before `/merge`: Merge Queue Gate is its only '
                     'required check, and it runs after `/merge`. Waiting changes nothing. '
