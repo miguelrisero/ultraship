@@ -4439,14 +4439,14 @@ MERGE_UNPARSED = ('the hook could not parse the PR number and repository of a `/
                   'Name the PR by URL, or add `--repo`, and post the comment again. '
                   'Post an ordinary reply with `--body-file <absolute path>`.')
 COMMENT_WRITERS = (['pr', 'comment'], ['issue', 'comment'], ['pr', 'review'])
-COMMENT_OPTIONS = {'--body': 'b', '--body-file': 'F', '--repo': 'R'}
+COMMENT_OPTIONS = {'--body': 'b', '--body-file': 'F', '--repo': 'R', '--field': 'F', '--raw-field': 'f', '--input': 'I'}
+API_COMMENTS = re.compile(r'(?:issues|pulls)/(?:([^/]*)/)?comments(?:/|$)')
 
 
 # shortcut: a text scan, so an inline body from a variable set in an earlier call passes; a same-command
 # substitution or assignment runs the check. A body file is read only in a lone command; a copy, `mv` or other
 # step runs the check instead.
-# `gh api` comment writes and brace or variable words in the `gh` subcommand also pass. Upgrade to a merge-bot
-# check on GitHub.
+# A `gh api graphql` comment mutation also passes. Upgrade to a merge-bot check on GitHub.
 def merge_comment_targets(command):
     """Return the PR word and `--repo` value of each gh comment write whose body is or can be `/merge`."""
     folded = re.sub(r'''['"\\]''', '', command).casefold()
@@ -4475,7 +4475,7 @@ def merge_comment_targets(command):
     for index, (_, word, _, _) in enumerate(tokens):
         if os.path.basename(word) != 'gh':
             continue
-        path, values, repo, options, position = [], [], None, True, index + 1
+        path, raws, values, repo, options, position = [], [], [], None, True, index + 1
         while position < len(tokens):
             raw, value, _, end = tokens[position]
             position += 1
@@ -4490,6 +4490,9 @@ def merge_comment_targets(command):
                 continue  # A file descriptor number before a redirect.
             if options and value == '--':
                 options = False
+            elif options and value.startswith('-') and re.search(
+                    r'[{}]', re.sub(r'''\'[^']*\'|"(?:\\.|[^"\\])*"''', '', raw)):
+                values.append(('b', raw, '/merge'))  # Brace expansion can build any option, such as `--{body,x}=`.
             elif options and value.startswith('--'):
                 name, equals, argument = value.partition('=')
                 if name in COMMENT_OPTIONS:
@@ -4500,7 +4503,7 @@ def merge_comment_targets(command):
             elif options and value.startswith('-') and value != '-':
                 # Short options group like pflag reads them: `-cb x` sets `-c` and gives `-b` the value `x`.
                 for offset in range(1, len(value)):
-                    if value[offset] in 'bFR':
+                    if value[offset] in 'bFRf':
                         argument = value[offset + 1:].removeprefix('=')
                         if not argument and position < len(tokens):
                             raw, argument = tokens[position][:2]
@@ -4509,11 +4512,35 @@ def merge_comment_targets(command):
                         break
             else:
                 path.append(value)
-        if path[:2] not in COMMENT_WRITERS:
+                raws.append(outside_single_quotes(raw))
+        api = path[:1] == ['api']
+        if api:
+            endpoint = next((match for word in path[1:] if (match := API_COMMENTS.search(word))), None)
+            # An endpoint built from a variable or substitution can be a comments path.
+            if not endpoint and not any(re.search(r'[$`]', raw) for raw in raws[1:]):
+                continue
+            pr = endpoint and endpoint[1] or ''
+            repo = endpoint and (re.search(r'repos/([^/]+/[^/]+)/(?:issues|pulls)/', endpoint.string) or [0, None])[1]
+        elif path[:2] in COMMENT_WRITERS or any(re.search(r'[{}$`]', raw) for raw in raws[:2]):
+            pr = path[2] if len(path) > 2 else ''  # A brace or variable subcommand word can expand to a comment write.
+        else:
             continue
         texts = []  # Each body, or None when the hook cannot read it.
         for kind, raw, argument in values:
             visible = outside_single_quotes(raw)
+            if api and kind in 'fF':
+                name, _, argument = argument.partition('=')
+                if name != 'body':
+                    continue
+                if kind == 'F' and argument.startswith('@'):
+                    argument = argument[1:]  # `-F body=@file` reads a file like `--body-file`.
+                else:
+                    kind = 'b'
+            elif kind == 'I' and api:
+                texts.append('/merge')  # Fail closed: `--input` sends a whole request body.
+                continue
+            elif kind in 'fI':
+                continue
             if kind == 'R':
                 repo = argument
             elif re.search(r'[{}]', re.sub(r'''\'[^']*\'|"(?:\\.|[^"\\])*"''', '', raw)):
@@ -4524,7 +4551,7 @@ def merge_comment_targets(command):
                 # Bash expands only an unquoted tilde prefix that ends at the first slash.
                 file = os.path.expanduser(argument) if re.match(r'~[A-Za-z0-9_.-]*/', raw) else argument
                 text = '/merge'  # Fail closed: only a read of a regular file that nothing else can write replaces it.
-                if (alone and [token[1] for token in tokens].count(argument) == 1
+                if (alone and sum(argument in token[1] for token in tokens) == 1
                         and not re.search(r'[$`*?[]', visible) and os.path.isabs(file) and os.path.isfile(file)
                         and not any(re.match(r'/(?:dev|proc)(?:/|$)', name)
                                     for name in (os.path.normpath(file), os.path.realpath(file)))):
@@ -4534,11 +4561,11 @@ def merge_comment_targets(command):
                     except OSError:
                         pass
                 texts.append(text)
-        if not texts and path[1] == 'review':
+        if not texts and path[1:2] == ['review']:
             continue  # A review without a body posts no comment.
         # An inline body with an expansion, an editor or a prompt is unknown; the command text then decides.
         if any(MERGE_LINE.search(text) if text is not None else '/merge' in folded for text in texts or [None]):
-            targets.append((path[2] if len(path) > 2 else '', repo))
+            targets.append((pr, repo))
     return targets
 
 
