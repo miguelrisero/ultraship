@@ -395,7 +395,8 @@ class MergeCommentGateTests(unittest.TestCase):
                 "gh pr comment 7 -R o/r 2>/dev/null -b '/merge fix: y'",
                 "gh pr comment 7 -R o/r -b '/merge fix: y' # --body ok",
                 "gh pr comment 7 -R o/r --body-file - <<'EOF'\n/merge x\nEOF",
-                "gh pr comment 7 -R o/r -b '﻿/merge fix: y'",
+                "gh pr comment 7 -R o/r -F - <<'EOF'\nThanks, fixed in the next commit.\nEOF",
+                "gh pr comment 7 -R o/r -b '\ufeff/merge fix: y'",
                 f'gh pr comment 7 -R o/r --body-file {body_file}',
                 "gh pr comment 7 -R o/r -b '/MERGE fix: y'"):
             with self.subTest(command=command):
@@ -434,7 +435,6 @@ class MergeCommentGateTests(unittest.TestCase):
         long_file.write_text('x' * 65537 + '\n/merge fix: y\n')
         for command in (
                 f'gh pr comment 7 -R o/r --body-file {long_file}',
-                "gh pr comment 7 -R o/r -F - <<'EOF'\nThanks, fixed in the next commit.\nEOF",
                 "gh pr comment 7 -R o/r -b 'Ready for review'",
                 "gh pr comment 7 -R o/r -b 'Send /merge after CI'",
                 "gh pr comment 7 -R o/r -b '/merged already'",
@@ -450,6 +450,8 @@ class MergeCommentGateTests(unittest.TestCase):
             with self.subTest(code=code):
                 self.checks_exit = code
                 self.assert_refused(self.command, 'required checks are not green at abc123')
+        self.checks_exit = 5
+        self.assert_refused(self.command, 'the branch conflicts with its base; merge the base branch', wait=False)
 
     def test_gh_failure_or_unparsed_pr_is_refused(self):
         self.view_exit = 1

@@ -61,7 +61,7 @@ fi
 while :; do
   state="$(gh pr view "$pr" --json mergeable,mergeStateStatus --jq '.mergeable + " " + .mergeStateStatus' 2>/dev/null || true)"
   if grep -qE 'CONFLICTING|DIRTY' <<<"$state"; then
-    echo "branch conflicts with main; CI will not start"
+    echo "branch conflicts with $(printf '%b' "${base//%/\\x}"); CI will not start"
     exit 5
   fi
   rows="$(gh pr checks "$pr" --required --json bucket,name,link --jq '.[] | [.bucket, .name, .link] | @tsv' 2>/dev/null || true)"

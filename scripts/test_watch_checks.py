@@ -75,9 +75,12 @@ esac
         self.assertIn('WATCH_CHECKS_IGNORE removed every required context', result.stdout)
 
     def test_conflicted_pr_stops_the_wait(self):
-        result = self.watch(rows='', state='CONFLICTING DIRTY')
-        self.assertEqual(result.returncode, 5, result.stdout + result.stderr)
-        self.assertIn('branch conflicts with main; CI will not start', result.stdout)
+        for state, conflicted in (('CONFLICTING DIRTY', True), ('MERGEABLE DIRTY', True),
+                                  ('CONFLICTING UNKNOWN', True), ('UNKNOWN UNKNOWN', False)):
+            with self.subTest(state=state):
+                result = self.watch(rows='', state=state)
+                self.assertEqual(result.returncode == 5, conflicted, result.stdout + result.stderr)
+                self.assertEqual('branch conflicts with main; CI will not start' in result.stdout, conflicted)
 
     def test_skipped_required_context_counts_as_done(self):
         result = self.watch(rows='skipping\tbuild\turl')
