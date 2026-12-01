@@ -1597,10 +1597,11 @@ def python_program(arguments):
             return ('script' if cursor + 1 < len(arguments) else 'stdin', flags, cursor + 1, 0)
         if option == '-' or not option.startswith('-'):
             return ('stdin' if option == '-' else 'script', flags, cursor, 0)
-        if option == '--check-hash-based-pycs':
+        # PyPy's `--jit ARG` takes a value and keeps reading options; CPython rejects it.
+        if option in ('--check-hash-based-pycs', '--jit'):
             cursor += 2
             continue
-        if option.startswith('--check-hash-based-pycs='):
+        if option.startswith(('--check-hash-based-pycs=', '--jit=')):
             cursor += 1
             continue
         if option.startswith('--'):
@@ -4758,8 +4759,10 @@ def interpreter_script_write(argv, cwd):
     kind, _, at, attached = python_program(argv[1:]) if name in ('python', 'pypy') else ('', '', -2, 0)
     at += 1
     # Only a flag cluster that ends in a code letter is inline code; an attached value such as `-Mre` is not.
-    inline = None if kind else {'perl': r'-[alnpsStTuUwWX]*[eE]', 'ruby': r'-[acdlnpsSUvwy]*e', 'node': r'-[ep]',
-                                'nodejs': r'-[ep]'}.get(name, short and f'-[a-zA-Z]*[{short}]')
+    # Lua runs the script file after its -e and -l chunks, so Lua inline code never holds the script position.
+    inline = None if kind or name in ('lua', 'luajit') else {
+        'perl': r'-[alnpsStTuUwWX]*[eE]', 'ruby': r'-[acdlnpsSUvwy]*e', 'node': r'-[ep]',
+        'nodejs': r'-[ep]'}.get(name, short and f'-[{short}]')
     for index, word in enumerate(argv[1:], 1):
         following = argv[index + 1] if index + 1 < len(argv) else ''
         if word == '-' or kind == 'c' and index == at or word.split('=')[0] in long or inline and re.fullmatch(
@@ -4825,8 +4828,10 @@ def script_api_write(command, cwd):
     for header, offset, body in bodies:
         masked = literal_quotes_removed(header)
         fed = runs_interpreter(re.split(r';|&|\|\|', masked[:offset])[-1] + re.split(r';|&|\|\|', masked[offset:])[0])
-        # Fail closed: any unquoted `((` or `$[` before the `<<` makes the body shell text.
-        shell_fed = re.search(r'\(\(|\$\[', masked[:offset]) or any(
+        # Fail closed: any unquoted `((` or `$[`, or an unclosed `${` or `[`, before the `<<` makes the body shell text.
+        before = masked[:offset]
+        shell_fed = (re.search(r'\(\(|\$\[', before) or before.count('${') > before.count('}')
+                     or before.count('[') > before.count(']')) or any(
             os.path.basename(argv[0]) in SHELL_INTERPRETERS for argv in fed)
         reason = shell_fed and script_api_write(body, cwd) or fed and script_text_write(body)
         if reason:
@@ -5359,7 +5364,9 @@ def merge_comment_denial(command):
         except (OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError) as error:
             return f'the draft and CI check could not run: {type(error).__name__}.' + MERGE_WAIT
         if checks.returncode in (1, 2, 3):
-            return f'required checks are not green at {head}.' + MERGE_WAIT
+            # A draft-era run that skipped a job never turns green by waiting; pass the watcher's remedy on.
+            skipped = [line for line in checks.stdout.splitlines() if 'skipped a job' in line]
+            return f'required checks are not green at {head}.' + ''.join(' ' + line + '.' for line in skipped) + MERGE_WAIT
         if checks.returncode == 4 and 'WATCH_CHECKS_IGNORE removed every required context' in checks.stdout:
             return (f'the base branch of {repo} requires no check before `/merge`: Merge Queue Gate is its only '
                     'required check, and it runs after `/merge`. Waiting changes nothing. '

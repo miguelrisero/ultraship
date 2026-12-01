@@ -1396,6 +1396,12 @@ class HookTests(unittest.TestCase):
                     ('ruby -rtime tool.dat', 'script too large to scan'),
                     ('python3 -W ignore tool.dat', 'script too large to scan'),
                     ('pypy3 -m remote_commit', 'gh api write'),
+                    ('pypy3 --jit off -m remote_commit', 'gh api write'),
+                    ('lua -ltable tool.dat', 'script too large to scan'),
+                    ("lua -e '' tool.dat", 'script too large to scan'),
+                    ('php -dxr tool.dat', 'script too large to scan'),
+                    ('echo ${x:0:1<<2}\npython3 remote_commit.py\n2}', 'gh api write'),
+                    ('a[1<<2]=x\npython3 remote_commit.py\n2]=x', 'gh api write'),
                     # An untracked file with a test name is still scanned.
                     ('python3 test_commit.py', 'gh api write')):
                 with self.subTest(command=command):
