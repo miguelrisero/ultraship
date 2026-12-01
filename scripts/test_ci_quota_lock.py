@@ -65,12 +65,14 @@ esac
                     env=env, capture_output=True, text=True, timeout=10,
                 )
                 self.assertEqual(result.returncode, expected, result.stderr)
-                # One poll: one checks read, the setup reads once, and the green run and its jobs once each.
+                # One poll: the setup reads once, then one merge-state read, the ready events, one checks read,
+                # and the green run and its jobs once each.
                 vetted = ['api repos/example/repo/actions/runs/123',
                           'api repos/example/repo/actions/runs/123/jobs?filter=latest'] if bucket == 'pass' else []
                 self.assertEqual(calls.read_text().splitlines(), [
                     'pr view', 'api repos/example/repo/branches/main/protection/required_status_checks',
-                    'api repos/example/repo/rules/branches/main', 'api repos/example/repo/issues/123/events',
+                    'api repos/example/repo/rules/branches/main', 'pr view',
+                    'api repos/example/repo/issues/123/events',
                     'pr checks', *vetted])
                 if bucket in ('pass', 'fail', 'cancel'):
                     self.assertEqual(result.stdout, row + '\n')

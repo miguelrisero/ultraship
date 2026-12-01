@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Wait for the required checks on a PR. Exit 0 when all pass, 1 on a failure,
 # 2 when no required check starts within the start timeout, 3 on the overall timeout,
-# 4 when the base branch's required contexts cannot be determined.
+# 4 when the base branch's required contexts cannot be determined, 5 when the PR branch conflicts,
+# so CI cannot start.
 # Usage: watch-checks.sh <PR URL or number> [start-timeout-seconds] [timeout-seconds]
 # WATCH_CHECKS_IGNORE: exact context names, one per line; empty by default.
 # Example: WATCH_CHECKS_IGNORE="Merge Queue Gate" watch-checks.sh 123
@@ -28,7 +29,7 @@ if [ -z "$repo" ] || [ -z "$base" ]; then
   echo "cannot determine required contexts: PR base is missing"
   exit 4
 fi
-# Read both protection sources once. Each poll reads the checks once through GraphQL.
+# Read both protection sources once. Each poll reads the merge state and the checks once each.
 # On a ready PR it reads the ready event list once until it succeeds. Each poll reads each green Actions run once,
 # and the jobs of a run created before that event once.
 err="$(mktemp)"
@@ -55,7 +56,10 @@ fi
 required="$(while IFS= read -r name; do
   if ! grep -Fxq -- "$name" <<<"${WATCH_CHECKS_IGNORE:-}"; then printf '%s\n' "$name"; fi
 done <<<"$required")"
-[ -n "$required" ] || exit 0
+if [ -z "$required" ]; then
+  echo "cannot determine required contexts for $repo base $base: WATCH_CHECKS_IGNORE removed every required context"
+  exit 4
+fi
 
 # Ship pushes only to a draft PR, and some workflows start no run on ready_for_review. So on a ready PR, a green
 # row from an Actions run on the head counts when the run was created at or after the latest ready_for_review
@@ -78,6 +82,11 @@ run_counts() {
 }
 
 while :; do
+  state="$(gh pr view "$pr" --json mergeable,mergeStateStatus --jq '.mergeable + " " + .mergeStateStatus' 2>/dev/null || true)"
+  if grep -qE 'CONFLICTING|DIRTY' <<<"$state"; then
+    echo "branch conflicts with $(printf '%b' "${base//%/\\x}"); CI will not start"
+    exit 5
+  fi
   if [ "$ready" = ERROR ]; then
     ready="$(gh api "repos/$repo/issues/$number/events" --paginate \
       --jq '.[] | select(.event == "ready_for_review") | .created_at' 2>/dev/null | tail -n 1)" || ready=ERROR

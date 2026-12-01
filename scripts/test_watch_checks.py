@@ -11,13 +11,13 @@ WATCH = ROOT / 'plugins/ship/skills/ship/scripts/watch-checks.sh'
 
 class WatchChecksTests(unittest.TestCase):
     def watch(self, classic='build', rules='', rows='pass\tbuild\thttps://example.com/run', ignore='',
-              view='example/repo\tmain', events='', runs='', skipped='', timeout='0', events_fail_once=''):
+              view='example/repo\tmain', events='', runs='', skipped='', timeout='0', events_fail_once='', state=''):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             gh = directory / 'gh'
             gh.write_text('''#!/bin/sh
 case "$1 $2" in
-  'pr view') printf '%s\\n' "$VIEW" ;;
+  'pr view') case "$*" in *mergeable*) printf '%s\\n' "$STATE" ;; *) printf '%s\\n' "$VIEW" ;; esac ;;
   'pr checks') printf '%s\\n' "$ROWS" ;;
   'api repos/example/repo/branches/main/protection/required_status_checks')
     [ "$CLASSIC" != ERROR ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
@@ -50,6 +50,7 @@ esac
                    'CLASSIC': classic, 'RULES': rules, 'ROWS': rows, 'WATCH_CHECKS_IGNORE': ignore,
                    'VIEW': view, 'EVENTS': events, 'RUNS': runs, 'SKIPPED': skipped,
                    'EVENTS_FAIL_ONCE': events_fail_once,
+                   'STATE': state,
                    'CALLS': str(directory / 'calls')}
             result = subprocess.run(['bash', str(WATCH), '7349', '0', timeout],
                                     env=env, capture_output=True, text=True, timeout=10)
@@ -90,6 +91,19 @@ esac
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         result = self.watch(classic=required, ignore='Merge Queue')
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+
+    def test_ignore_that_empties_the_required_set_fails_closed(self):
+        result = self.watch(classic='Merge Queue Gate', ignore='Merge Queue Gate')
+        self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+        self.assertIn('WATCH_CHECKS_IGNORE removed every required context', result.stdout)
+
+    def test_conflicted_pr_stops_the_wait(self):
+        for state, conflicted in (('CONFLICTING DIRTY', True), ('MERGEABLE DIRTY', True),
+                                  ('CONFLICTING UNKNOWN', True), ('UNKNOWN UNKNOWN', False)):
+            with self.subTest(state=state):
+                result = self.watch(rows='', state=state)
+                self.assertEqual(result.returncode == 5, conflicted, result.stdout + result.stderr)
+                self.assertEqual('branch conflicts with main; CI will not start' in result.stdout, conflicted)
 
     def test_skipped_required_context_counts_as_done(self):
         result = self.watch(rows='skipping\tbuild\turl')

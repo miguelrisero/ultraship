@@ -41,7 +41,7 @@ assert not ultraship.git_push('git ' + '-Cc ' * 200 + 'status')
 assert ultraship.git_push('git ' + '-Cc ' * 200 + 'push')
 assert time.monotonic() - started < 0.1
 
-with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory(dir=HOOK.parents[3]) as symlink_tmp:
+with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory(dir=os.environ.get('TMPDIR') or HOOK.parents[3]) as symlink_tmp:
     env = {**os.environ, 'XDG_STATE_HOME': tmp, 'HOME': tmp}
     writer = {'agent_type': 'ship:writer--sol', 'agent_id': 'w1', 'tool_name': 'Bash'}
     cat_append = ('cd /workspace/repo && cat >> backend/api/tests/integration/test_approval_expiry.py <<\'EOF\'\n'
@@ -264,9 +264,9 @@ class PreInputTests(unittest.TestCase):
                     self.assertEqual(reason, (
                         'The ship hook could not read its input as a JSON object, so it denies this call. '
                         'Report the blocked scope to the driver.'))
-                    self.assertIn('Keep the work pending.', retry)
-                    self.assertIn('Retry only after you meet the rule above.', retry)
-                    self.assertIn('report the blocked step, the rule, and the next permitted action', retry)
+                    self.assertEqual(retry, 'Retry in a form that meets the rule above, or continue independent work. '
+                                     'If the step stays blocked, send one line to the role named above, '
+                                     'else to your superior.')
 
 
 class CompoundReadHookTests(unittest.TestCase):
@@ -331,6 +331,177 @@ class CompoundReadHookTests(unittest.TestCase):
 
     def test_compound_search_keeps_program_checks(self):
         self.assert_refused(self.search + ' | "$program"', self.custody)
+
+    def test_pgrep_full_wait_loop_is_refused(self):
+        for command in ('while pgrep -f battery.sh; do sleep 30; done',
+                        'until ! pgrep -fl x >/dev/null; do sleep 5; done',
+                        'while true; do pgrep -af x || break; sleep 5; done',
+                        'while [ -n "$(pgrep -f x)" ]; do sleep 5; done'):
+            with self.subTest(command=command):
+                for reason in ('`tail --pid=<pid> -f /dev/null`', 'wait for CI with `skills/ship/scripts/watch-checks.sh`',
+                               'Rule: pgrep wait loop.'):
+                    self.assert_refused(command, reason)
+
+    def test_lone_pgrep_full_and_plain_pgrep_loop_are_allowed(self):
+        for command in ('pgrep -f battery.sh', 'while pgrep battery; do sleep 5; done',
+                        'while true; do sleep 5; done; pgrep -f x',
+                        'while pgrep -Gstaff node; do sleep 5; done', 'while pgrep -Fpidfile; do sleep 5; done'):
+            with self.subTest(command=command):
+                self.assertEqual(self.pre(command), {})
+
+
+class MergeCommentGateTests(unittest.TestCase):
+    """A driver `/merge` comment needs a ready PR and green required checks; `gh` and watch-checks.sh are stubbed."""
+    command = "gh pr comment https://github.com/o/r/pull/7 --body '/merge fix(x): y'"
+
+    wait = 'then post `/merge` again'
+
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.dict(os.environ, {'HOME': str(self.home), 'XDG_STATE_HOME': str(self.home / 'state')}))
+        self.enterContext(patch.object(ultraship, 'STATE', self.home / 'state/ultraship'))
+        self.view, self.view_exit, self.view_error = '{"isDraft": false, "headRefOid": "abc123"}', 0, None
+        self.checks_exit, self.checks_out = 0, ''
+        self.calls = []
+        self.enterContext(patch.object(ultraship.subprocess, 'run', side_effect=self.stub))
+
+    def stub(self, argv, **kwargs):
+        self.calls.append((argv, kwargs.get('env', {}).get('WATCH_CHECKS_IGNORE')))
+        if argv[:3] == ['gh', 'pr', 'view']:
+            if self.view_error:
+                raise self.view_error
+            return subprocess.CompletedProcess(argv, self.view_exit, self.view, '')
+        if argv[:2] == ['bash', str(ultraship.WATCH_CHECKS)]:
+            return subprocess.CompletedProcess(argv, self.checks_exit, self.checks_out, '')
+        raise AssertionError(f'unexpected process {argv}')
+
+    def pre(self, command):
+        event = {'tool_name': 'Bash', 'agent_type': 'ship:driver', 'tool_input': {'command': command}}
+        with redirect_stdout(io.StringIO()) as output:
+            try:
+                ultraship.guarded_pre(event)
+            except SystemExit as error:
+                self.assertEqual(error.code, 0)
+        return json.loads(output.getvalue() or '{}').get('hookSpecificOutput', {})
+
+    def assert_refused(self, command, reason, wait=True):
+        result = self.pre(command)
+        self.assertEqual(result.get('permissionDecision'), 'deny', result)
+        text = result['permissionDecisionReason']
+        self.assertIn(reason, text)
+        self.assertEqual(self.wait in text, wait, text)
+        return text
+
+    def test_draft_pr_is_refused(self):
+        self.view = '{"isDraft": true, "headRefOid": "abc123"}'
+        self.assert_refused(self.command, 'o/r#7 is a draft')
+        self.assertEqual([argv[0] for argv, _ in self.calls], ['gh'])
+
+    def test_every_comment_form_on_a_draft_is_refused(self):
+        self.view = '{"isDraft": true, "headRefOid": "abc123"}'
+        body_file = self.home / 'body.md'
+        body_file.write_text('Ready.\n/merge fix: y\n')
+        for command in (
+                "gh pr comment 7 -R o/r -b '/merge fix: y'",
+                "gh pr comment 7 --repo=o/r --body='/merge fix: y'",
+                "gh pr -R o/r comment 7 -b '/merge fix: y'",
+                "gh pr --repo o/r comment 7 --body '/merge fix: y'",
+                "gh issue comment 7 --repo o/r --body '/merge fix: y'",
+                "gh pr review 7 --repo o/r --comment -b '/merge fix: y'",
+                "gh pr comment 7 -R o/r -b '/merge fix: y'\necho --body ok",
+                "gh pr comment 7 -R o/r 2>/dev/null -b '/merge fix: y'",
+                "gh pr comment 7 -R o/r -b '/merge fix: y' # --body ok",
+                "gh pr comment 7 -R o/r --body-file - <<'EOF'\n/merge x\nEOF",
+                "gh pr comment 7 -R o/r -F - <<'EOF'\nThanks, fixed in the next commit.\nEOF",
+                "gh pr comment 7 -R o/r -b '\ufeff/merge fix: y'",
+                f'gh pr comment 7 -R o/r --body-file {body_file}',
+                "gh pr comment 7 -R o/r -b '/MERGE fix: y'"):
+            with self.subTest(command=command):
+                self.assert_refused(command, 'o/r#7 is a draft')
+
+    def test_body_file_the_command_can_write_or_hide_runs_the_check(self):
+        self.view = '{"isDraft": true, "headRefOid": "abc123"}'
+        (self.home / '.scratch').mkdir()
+        benign, body, url = self.home / '.scratch/c.md', self.home / '.scratch/body.md', 'https://github.com/o/r/pull/7'
+        benign.write_text('Summary of the review\n')
+        body.write_text('/merge fix(x): y\n')
+        # Bash leaves a quoted tilde literal, so gh reads `./~/x.md`; the hook must not trust the benign `$HOME/x.md`.
+        (self.home / 'x.md').write_text('Summary of the review\n')
+        for command in (
+                f'gh pr comment 7 -R o/r -F /dev/stdin < {body}',
+                f'gh pr comment {url} --body "$(cat {body})"',
+                f'B=$(cat {body}); gh pr comment {url} -b "$B"',
+                f'gh pr comment {url} --body-file "~/x.md"',
+                f'gh pr comment {url} --body-file ~"/x.md"',
+                f"printf '/merge\\n' > {benign} && gh pr comment 7 -R o/r -F {benign}",
+                f'''gh pr comment 7 -R "$(printf '/merge fix\\n' > {benign}; echo o/r)" -F {benign}''',
+                f'''X="$(printf '/merge fix\\n' > {benign})" gh pr comment {url} -F {benign}''',
+                f'gh pr comment {url} --body-file ~/.scratch/body.md',
+                f'gh pr comment {url} --body-file "$HOME/.scratch/body.md"',
+                f'cd {self.home} && gh pr comment {url} -F .scratch/body.md'):
+            with self.subTest(command=command):
+                result = self.pre(command)
+                self.assertEqual(result.get('permissionDecision'), 'deny', result)
+                self.assertIn('Ship posts `/merge` only on a ready PR', result['permissionDecisionReason'])
+
+    def test_ordinary_comments_run_no_check(self):
+        plain_file = self.home / 'plain/merge.md'
+        plain_file.parent.mkdir()
+        plain_file.write_text('Summary of the review\n')
+        long_file = self.home / 'long.md'
+        long_file.write_text('x' * 65537 + '\n/merge fix: y\n')
+        for command in (
+                f'gh pr comment 7 -R o/r --body-file {long_file}',
+                "gh pr comment 7 -R o/r -b 'Ready for review'",
+                "gh pr comment 7 -R o/r -b 'Send /merge after CI'",
+                "gh pr comment 7 -R o/r -b '/merged already'",
+                "gh pr comment 7 -R o/r -b 'Run `/merge` after CI'",
+                f'gh pr comment 7 -R o/r --body-file {plain_file}'):
+            with self.subTest(command=command):
+                self.calls.clear()
+                self.assertEqual(self.pre(command), {})
+                self.assertEqual(self.calls, [])
+
+    def test_red_or_pending_checks_are_refused(self):
+        for code in (1, 2, 3):
+            with self.subTest(code=code):
+                self.checks_exit = code
+                self.assert_refused(self.command, 'required checks are not green at abc123')
+        self.checks_exit = 5
+        self.assert_refused(self.command, 'the branch conflicts with its base; merge the base branch', wait=False)
+
+    def test_gh_failure_or_unparsed_pr_is_refused(self):
+        self.view_exit = 1
+        self.assert_refused(self.command, 'the draft check could not run')
+        self.view_exit = 0
+        for error in (subprocess.TimeoutExpired(['gh'], 20), OSError('gh is missing')):
+            with self.subTest(error=type(error).__name__):
+                self.view_error = error
+                self.assert_refused(self.command, f'could not run: {type(error).__name__}')
+        self.view_error, self.view = None, 'not json'
+        self.assert_refused(self.command, 'could not run: JSONDecodeError')
+        self.assert_refused("gh pr comment 7 --body '/merge fix(x): y'", 'could not parse the PR number and repository',
+                            wait=False)
+
+    def test_empty_required_set_after_ignore_is_refused(self):
+        self.checks_exit = 4
+        self.checks_out = ('cannot determine required contexts for o/r base main: '
+                           'WATCH_CHECKS_IGNORE removed every required context\n')
+        text = self.assert_refused(self.command, 'the base branch of o/r requires no check before `/merge`', wait=False)
+        self.assertIn('Waiting changes nothing.', text)
+        self.assertIn('Ask the CoC how this PR may merge.', text)
+        self.checks_out = 'cannot determine required contexts: branch rules read failed: HTTP 502\n'
+        self.assert_refused(self.command, 'watch-checks.sh exited 4: cannot determine required contexts')
+
+    def test_ready_pr_with_green_checks_is_allowed(self):
+        for command in (self.command, "gh pr comment 7 --repo o/r --body '/merge fix(x): y'"):
+            with self.subTest(command=command):
+                self.calls.clear()
+                self.assertEqual(self.pre(command), {})
+                self.assertEqual(self.calls, [
+                    (['gh', 'pr', 'view', '7', '--repo', 'o/r', '--json', 'isDraft,headRefOid'], None),
+                    (['bash', str(ultraship.WATCH_CHECKS), 'https://github.com/o/r/pull/7', '0', '0'],
+                     'Merge Queue Gate')])
 
 
 class LiteralCustodyTests(unittest.TestCase):
