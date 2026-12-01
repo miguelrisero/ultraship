@@ -4685,7 +4685,53 @@ def thread_write_hard(command):
     return None
 
 
-# shortcut: script files run by path, gh aliases and extensions, command words built from variables or globs, opaque non-gh URLs, files written by Write/Edit then run, interpreter scripts such as python3 -c or node -e that run gh, and shell runners that build gh from escapes or expansions escape this scan; upgrade to a GitHub token the driver cannot use for review-thread writes.
+SCRIPT_SCAN_BYTES = 1 << 20
+
+
+def script_api_write(command, cwd):
+    """Return a write reason when an interpreter in the command runs a local script whose text shows a GitHub API write."""
+    try:
+        lexer = shlex.shlex(command.replace('\\\n', ''), posix=True, punctuation_chars=';&|\n()<>')
+        lexer.whitespace = ' \t\r'
+        lexer.whitespace_split = True
+        lexer.commenters = ''
+        words = list(lexer)
+    except ValueError:
+        return None
+    helper = Path(__file__).resolve().parent.parent / 'skills/babysit/scripts/thread_reply.py'
+    running, inline = False, None
+    for word in words:
+        if all(char in ';&|\n()<>' for char in word):
+            running = False
+        elif interpreter_name(word) or os.path.basename(word) in SHELL_INTERPRETERS:
+            running = True
+            inline = (r'-[A-Za-z]*c' if os.path.basename(word) in SHELL_INTERPRETERS
+                      else r'-[A-Za-z]*[cm]' if interpreter_name(word) == 'python' else None)
+        elif running and word.startswith('-'):
+            # Inline code or a module runs no script operand; that inline code stays outside this scan.
+            if re.match(inline, word) if inline else code_option(word):
+                running = False
+        elif running:
+            # The first operand that is a file is the script, so an option value such as `-X dev` cannot hide it.
+            path = Path(cwd or os.getcwd(), os.path.expanduser(word))
+            try:
+                if not path.is_file():
+                    continue
+                running = False
+                if path.resolve() == helper:
+                    continue
+                with open(path, 'rb') as handle:
+                    text = handle.read(SCRIPT_SCAN_BYTES).decode('utf-8', 'replace')
+            except OSError:
+                continue
+            # List-form arguments such as ["gh", "api", "--method", "POST"] read as plain shell words.
+            reason = thread_write_hard(re.sub(r'[,()\[\]]', ' ', text))
+            if reason:
+                return f'{reason} in script {word}'
+    return None
+
+
+# shortcut: scripts run without an interpreter word or through a variable path, files a scanned script imports or runs, gh aliases and extensions, command words built from variables or globs, opaque non-gh URLs, inline interpreter code such as python3 -c or node -e that runs gh, and shell runners that build gh from escapes or expansions escape this scan; upgrade to a GitHub token the driver cannot use for review-thread writes.
 def review_thread_denial(command, data_mode=False, *, outer=True):
     if read_only_shell(command) or literal_search_shell(command):
         return None
@@ -6690,6 +6736,11 @@ def checks(data):
                 warn('S1', f'the review-thread guard could not read this command. Rule: {reason}. Reply to and '
                            'resolve review threads only through `skills/babysit/scripts/thread_reply.py`.')
                 reason = None
+        if not reason:
+            try:
+                reason = script_api_write(command, data.get('cwd'))
+            except Exception as error:
+                reason = 'script scan exception: ' + type(error).__name__
         if reason:
             agent_type = data.get('agent_type') or ''
             if role(data, 'writer'):

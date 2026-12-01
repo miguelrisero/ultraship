@@ -1337,6 +1337,23 @@ class HookTests(unittest.TestCase):
                     self.assertIn('report it to your superior', denial['permissionDecisionReason'])
             self.assertEqual(self.decision('gh api repos/o/r/git/blobs/abc', caller), {})
 
+    def test_script_run_by_interpreter_path_is_scanned_for_api_writes(self):
+        write = ('import subprocess\nREPO = "o/r"\n'
+                 'subprocess.run(["gh", "api", f"repos/{REPO}/git/blobs", "--method", "POST", "--input", "-"],\n'
+                 '               input=b"{}", check=True)\n')
+        read = 'import subprocess\nsubprocess.run(["gh", "api", "repos/o/r/git/blobs/abc"], check=True)\n'
+        with tempfile.TemporaryDirectory() as folder:
+            Path(folder, 'remote_commit.py').write_text(write)
+            Path(folder, 'read_blob.py').write_text(read)
+            for caller in ('', 'ship:driver', 'ship:writer--opus'):
+                for command in (f'python3 -I {folder}/remote_commit.py o/r main',
+                                'python3 remote_commit.py o/r main', 'python3 -X dev -u ./remote_commit.py'):
+                    with self.subTest(caller=caller, command=command):
+                        self.assert_guarded(self.decision(command, caller, cwd=folder))
+                for command in (f'python3 -I {folder}/read_blob.py', 'python3 read_blob.py'):
+                    with self.subTest(caller=caller, command=command):
+                        self.assertEqual(self.decision(command, caller, cwd=folder), {})
+
     @patch.dict(os.environ, {'CLAUDE_SKILL_DIR': str(HELPER.parent.parent)})
     def test_admit_forms_for_main_and_driver(self):
         for agent_type in ('', 'ship:driver'):
