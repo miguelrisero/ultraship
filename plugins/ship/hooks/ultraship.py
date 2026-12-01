@@ -5815,7 +5815,8 @@ def guarded_pre(data):
 
 
 if __name__ == '__main__':
-    if sys.argv[1:] != ['pre']:
+    handler = {'pre': guarded_pre}.get(sys.argv[1] if len(sys.argv) > 1 else '')
+    if not handler:
         sys.exit(__doc__)
     try:
         payload = json.load(sys.stdin)
@@ -5823,4 +5824,4 @@ if __name__ == '__main__':
         deny(PRE_INPUT_INVALID)
     if not isinstance(payload, dict):
         deny(PRE_INPUT_INVALID)
-    guarded_pre(payload)
+    handler(payload)
