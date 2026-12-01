@@ -142,6 +142,53 @@ Keep every other Input call under the ban, including listing, creation, updates,
 Limit this exception to the named lane and the exact tool and IDs in the decision file.
 Preserve reviewer MCP denials, all independent hook and tool restrictions, and every effective refusal.
 
+## Reviewer admission record for protected row reads
+
+The pre hook denies every reviewer read under a `tests/mutation` path unless the driver admits it first.
+Use this record for the [lane-owned row review](../../../agents/reviewer--sol.md#lane-owned-row-review).
+
+1. Dispatch `ship:reviewer--sol`, `ship:reviewer--opus` or `ship:reviewer--astra` in the background.
+   Send the full reviewer brief at dispatch. Give the full 40-digit commit SHA.
+2. Take the agent ID as soon as the Agent tool returns it.
+3. Write the full record with native Write to `<workspace>/.scratch/ultraship/row-review/<agent ID>.json` or `${XDG_STATE_HOME:-~/.local/state}/ultraship/row-review/<agent ID>.json`.
+   Use as `<workspace>` the first directory with a `.scratch` folder, from the real path of the reviewer's working directory up through its parents.
+   When the shared record path exists, the hook reads only that record. If the record is missing, the refusal names each path the hook checked.
+   In the file name, replace each character outside letters, digits, `_`, `.` and `-` with `_`.
+4. The record requires `pr` (the PR URL), `agent_id` (the agent ID), `row_files` (the exact canonical absolute row-file paths) and `expires_at` (`YYYY-MM-DDTHH:MM:SSZ`, UTC, at most 4 hours ahead).
+5. Run `chmod 600` on the file. The hook refuses a file that the group or others can write.
+6. When the reviewer returns `Verdict: blocked` for missing admission, continue the same reviewer with SendMessage after the record exists.
+7. Delete the file when the review ends.
+
+In Bash, name the record by its literal absolute path for `chmod 600` and the final delete.
+The hook refuses a Bash command that puts `$`, `{`, `*`, `?`, `[` or a backtick near the state folder, or names that folder with `cd` or `pushd` (state folder custody rule).
+The hook admits only the reads in [protected row admission](../../../agents/reviewer--sol.md#protected-row-admission).
+Only the driver and the main session write the record folders. The record grants zero authority by itself.
+
+## Row re-anchor tool admission record
+
+Use this record to admit the row re-anchor command on the [lane-owned row route](../../../agents/driver.md#lane-owned-row-route).
+
+1. Dispatch the writer with a first message that asks for `ready` and permits zero row reads.
+2. Take the agent ID from the Agent tool result.
+3. Write `${XDG_STATE_HOME:-~/.local/state}/ultraship/row-reanchor/<agent ID>.json` with native Write. Name the file as in the reviewer record.
+4. Include `pr` (the PR URL), `agent_id`, `row_file` (the canonical absolute protected path), `row_id` and `expires_at` (`YYYY-MM-DDTHH:MM:SSZ`, UTC, at most 4 hours ahead).
+   Add `pairs` and `pairs_sha256`, or `receipt_dir`, only for a command that carries that option, with the same values.
+5. Run `chmod 600` on the record, send the writer the exact command with SendMessage, and remove the record when the writer returns.
+
+The hook admits only this command, from its own plugin, for a writer with a matching record:
+`python3 -I <plugin root>/skills/ship/scripts/row_reanchor.py --row-file <absolute path> --row-id <id> --subject <repository-relative path> --base <ref> --head <ref>`.
+Then append, in this order and only when needed:
+- ` --restoration <commit>` with the full restoration commit SHA on the restore step;
+- ` --pairs <absolute path> --pairs-sha256 <SHA-256>` when the PR rewrote the anchor text and a frozen CoC pair file in the CoC workspace's `.scratch/coc/rows/` supplies the head pair;
+- ` --receipt-dir <absolute path>` when the lane may write only inside its workspace.
+
+The tool reads the pair file only when it is canonical, single-link, read-only, at most 1 MiB and matches the SHA-256: a JSON object whose `row_file` equals `--row-file`, with exactly one `rows` entry for the row ID, keyed exactly `id`, `old` and `new`.
+
+Before you write the record, verify the pair file's path, SHA256, `pr_url` and `head`, and that each subject file has the same blob ID at that `head` and at the run head.
+Keep the pair file and the receipt directory outside the row file's folder, every protected row path and the hook state folder.
+Use single spaces and unquoted arguments, with nothing before or after the command.
+The record grants zero protected access or edit authority by itself.
+
 ## Future ordinary-file identity checkpoints
 
 Use direct Git and file-hash tools only for independently authorized future ordinary-file identity checkpoints.

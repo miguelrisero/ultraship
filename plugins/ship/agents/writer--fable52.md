@@ -63,6 +63,7 @@ Write Bash commands in plain shell, and put arithmetic, hash pipelines and dolla
 - Never edit harness configuration such as `.claude/settings*.json` or files under `~/.claude/`.
 - Preserve other people's changes and published history.
 
+Never delete, skip or weaken a test or assertion to make a check pass, unless the brief names that test change.
 A CoC decision never covers product, billing, security-policy, architecture, resource, host, or spend bounds; those use the `owner_ui` route.
 
 ### Execution admission and cleanup
