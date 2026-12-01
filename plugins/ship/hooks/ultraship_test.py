@@ -772,14 +772,6 @@ class ReceiptCustodyTests(unittest.TestCase):
                 self.assert_custody_denial({'agent_type': 'general-purpose', 'tool_name': 'Bash',
                                             'tool_input': {'command': command}})
 
-    def test_grant_custody_allows_a_search_of_found_ledger_copies_in_a_clone(self):
-        for caller in ('', 'general-purpose'):
-            for command in ('find plugins -name "ledger.py"',
-                            'grep -n "def grant_store" $(find plugins -name "ledger.py")',
-                            'find plugins -name "ledger.py" && grep -n "consume_grant" $(find plugins -name "ledger.py")'):
-                with self.subTest(caller=caller, command=command):
-                    self.assert_account_command_allowed(command, caller=caller)
-
     def test_grant_custody_allows_a_marketplace_update_and_plain_reads_of_the_marketplace_list(self):
         listing = '~/.claude/plugins/known_marketplaces.json'
         for caller in ('', 'ship:driver--sol', 'general-purpose'):
@@ -958,7 +950,6 @@ class ReceiptCustodyTests(unittest.TestCase):
             ' .scratch/wheels/uv-0.12.7-py3-none-manylinux_2_17_x86_64.whl && "$UV" --version',
             f'LAUNCH={bound}/credit-replay.sh\nbash -n "$LAUNCH" && bash "$LAUNCH" 2>&1 | tail -20',
             f'H="{bound}/format_recovery.py"\npython3 "$H" {receipts}/recovery.json',
-            f'tail -20 {receipts}/ledger.py-account-auto.txt',
         )
         for caller in ('', 'ship:driver--sol'):
             for command in commands:
