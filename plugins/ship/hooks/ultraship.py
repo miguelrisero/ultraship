@@ -4570,7 +4570,10 @@ def merge_comment_targets(command):
                     raise ValueError('graphql /merge')
                 continue
             if not endpoints and not dynamic:
-                if ('/merge' in folded or any(value.startswith('--input') for _, value in words)
+                methods = [re.sub(r'^(?:-X|--method=?)', '', value) or after for (_, value), (_, after)
+                           in zip(words, words[1:] + [('', '')]) if re.match(r'-X|--method(?:=|$)', value)]
+                reads = methods and all(method.upper() == 'GET' for method in methods)
+                if ('/merge' in folded or not reads and any(value.startswith('--input') for _, value in words)
                         or any(MERGE_LINE.search(body_file_text(match[1], raw, alone, tokens))
                                for raw, value in words if (match := re.search(r'body=@(.+)$', value)))):
                     targets.append(('', None))  # An endpoint the gate cannot read can still post `/merge`.
