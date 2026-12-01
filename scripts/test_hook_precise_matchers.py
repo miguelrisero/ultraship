@@ -189,7 +189,7 @@ class PreciseMatcherTests(unittest.TestCase):
         for agent_type in ('', 'ship:driver'):
             with self.subTest(agent_type=agent_type):
                 self.assert_denied(f'python3 {PLUGIN}/hooks/ultraship.py pre', agent_type,
-                                   'Only the text_lint hook reads or writes refusal receipts')
+                                   'This command could run, copy or change a ship hook file')
 
     def test_11_graphql_thread_mutation_denies(self):
         for agent_type in ('', 'ship:driver'):
@@ -221,7 +221,7 @@ class PreciseMatcherTests(unittest.TestCase):
         for command in (f'cp {PLUGIN}/hooks/ultraship.py ./copy.py', '$RUN hooks/ultraship.py pre',
                         f'printf %s {PLUGIN}/hooks/ultraship.py'):
             with self.subTest(command=command):
-                self.assert_denied(command, start='Only the text_lint hook reads or writes refusal receipts')
+                self.assert_denied(command, start='This command could run, copy or change a ship hook file')
 
     def test_fail_closed_5_program_running_reader_options(self):
         for command in ("sed 's/x/resolveReviewThread/e' notes.txt", 'rg --pre=sh resolveReviewThread notes.txt',
@@ -233,7 +233,7 @@ class PreciseMatcherTests(unittest.TestCase):
                 self.assert_denied(command, start='Ship replies to and resolves review threads')
 
     def test_fail_closed_review_round_two(self):
-        custody = 'Only the text_lint hook reads or writes refusal receipts'
+        custody = 'This command could run, copy or change a ship hook file'
         self.assert_denied("python3 \"$(find ~/.claude/plugins/cache -name 'ultra*.py' | head -n1)\" pre",
                            start=ultraship.CUSTODY_UNRESOLVED)
         for command in ('H=$HOME/.claude/plugins/cache/x/ship/1/hooks/ultra; python3 "${H}ship.py" pre',
@@ -253,7 +253,7 @@ class PreciseMatcherTests(unittest.TestCase):
                             'sed -i s/a/b/ $(ls ~/.claude/plugins/cache/*/ship/*/hooks/u*.py)',
                             'h=$(ls -d ~/.claude/plugins/cache/*/ship/*/hooks); cp /tmp/e "$h/"'):
                 with self.subTest(command=command):
-                    self.assert_denied(command, start='Only the text_lint hook reads or writes refusal receipts')
+                    self.assert_denied(command, start='This command could run, copy or change a ship hook file')
             self.assert_allowed('ls ~/.claude/plugins/cache/*/ship/*/hooks/u*.py', advisory=True)
 
     def test_fail_closed_review_round_three(self):
@@ -298,7 +298,7 @@ class PreciseMatcherTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assert_not_denied(command)
         self.assert_denied('CDPATH=.. cd .local && cd state && cd ultraship && cd account-grants && cat key',
-                           start='Only the text_lint hook reads or writes refusal receipts')
+                           start='This command could run, copy or change a ship hook file')
 
     def test_unparsable_text_with_a_path_or_directory_change_denies(self):
         for command in ("cd ..; cd .local; cd state; cd ultraship; cd account-grants; cat key; cat <<'EOF'\nordinary\n",
@@ -314,7 +314,7 @@ class PreciseMatcherTests(unittest.TestCase):
                         'cd ws .local && cd state && cd ultraship && cat text-lint/key',
                         'cdpath=~/.local; cd state; cd ultraship; cat text-lint/key'):
             with self.subTest(command=command):
-                self.assert_denied(command, start='Only the text_lint hook reads or writes refusal receipts')
+                self.assert_denied(command, start='This command could run, copy or change a ship hook file')
         self.assert_not_denied("c''d ~/.local && cat x")
 
     def test_quoted_literal_and_repository_top_cd_targets_are_read(self):
@@ -332,7 +332,7 @@ class PreciseMatcherTests(unittest.TestCase):
                         "cat \"$(printf '%s/.%s/%s/%s/%s' .. local state ultraship account-grants key)\"",
                         "p=$(printf '%s/.%s/%s/%s/%s/x' ~ local state ultraship text-lint); echo \"$(<\"$p\")\""):
             with self.subTest(command=command):
-                self.assert_denied(command, start='Only the text_lint hook reads or writes refusal receipts')
+                self.assert_denied(command, start='This command could run, copy or change a ship hook file')
         for command in ('f=`cat name.txt`; head "$f"', 'cat `cat name.txt`'):
             with self.subTest(command=command):
                 self.assert_allowed(command, advisory=True)
@@ -384,7 +384,7 @@ class PreciseMatcherTests(unittest.TestCase):
                         "d=x; printf -v 'd' %s .local; echo forged > ~/$d/state/ultraship/text-lint/x",
                         'd=.local; u=ultraship; t=text-lint; true ~/$d; cat $_/state/$u/$t/x'):
             with self.subTest(command=command):
-                self.assert_denied(command, start='Only the text_lint hook reads or writes refusal receipts')
+                self.assert_denied(command, start='This command could run, copy or change a ship hook file')
 
     def test_store_paths_built_from_pieces_deny(self):
         pieces = 'u=ultra; v=ship; t=text-lint; s=state'
@@ -400,7 +400,7 @@ class PreciseMatcherTests(unittest.TestCase):
                         f'{pieces}; printf -v d %s .local; echo x >> ~/$d/$s/$u$v/$t/x',
                         f"{pieces}; d=.loc'al'; echo x > ~/$d/$s/$u$v/$t/x"):
             with self.subTest(command=command):
-                self.assert_denied(command, start='Only the text_lint hook reads or writes refusal receipts')
+                self.assert_denied(command, start='This command could run, copy or change a ship hook file')
 
     def test_harmless_commands_main_allows_still_pass(self):
         for command in ('gh pr view "$(git branch --show-current)" --json state',

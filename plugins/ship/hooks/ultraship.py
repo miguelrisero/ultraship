@@ -5216,13 +5216,18 @@ def custody_normalized(value):
     return re.sub(r'/\.(?=/|$)', '', re.sub(r'/+', '/', value))
 
 
-RECEIPT_CUSTODY = ('Only the text_lint hook reads or writes refusal receipts (custody rule). '
+RECEIPT_CUSTODY = ('This command could run, copy or change a ship hook file (hook custody rule). '
                    'Report the blocked scope to the driver.')
+STATE_FOLDER_CUSTODY = ('This Bash command names the hook state folder (`.local/state` or `XDG_STATE_HOME`) together with '
+                        '`$`, `{`, `}`, `*`, `?`, `[`, `]`, a backtick, `cd` or `pushd`, so it could reach the '
+                        'row-review or row-reanchor admission records, which only the driver and the main session touch '
+                        '(state folder custody rule). Name the literal path with none of these triggers, '
+                        'or report the blocked scope to the driver.')
 CUSTODY_UNRESOLVED = ('The custody check could not resolve every word of this command. '
                       'Rewrite the command in literal form: absolute paths, no variables, functions or redirects. '
                       'Keep protected stores out of the command. Report the blocked scope to the driver.')
-CUSTODY_ADVISORY = ('the custody check could not resolve every word of this command, and no word names the '
-                    'text-lint or account-grants store or runs the ship hook. Keep the command away from those stores.')
+CUSTODY_ADVISORY = ('the custody check could not resolve every word of this command, and no word names or runs '
+                    'a ship hook file. Keep the command away from the ship hook files.')
 RECEIPT_CUSTODY_FAILED = ('The ship hook could not check refusal-receipt custody, so it denies this call. '
                           'Report the blocked scope to the driver.')
 PRE_FAILED = ('The ship hook failed, so it denies every tool call. Its traceback is on stderr. '
@@ -6304,6 +6309,13 @@ def receipt_custody(data, *, exact_forms=True, verified_cd=None):
             # Main denies the bare module name anywhere; an unresolved command keeps that denial.
             return 'hard' if verdict and (mentions_hook or module_word or hook_glob and writes) else verdict
 
+        # An expansion, glob or directory change near the state root could reach a row admission record.
+        state_command = normalized(path_command)
+        agent_type = data.get('agent_type') or ''
+        if (agent_type and not re.match(r'^(ship:)?driver(--|$)', agent_type)
+                and ('.local/state' in state_command or 'xdg_state_home' in state_command)
+                and (re.search(r'\b(?:cd|pushd)\b', state_command) or any(char in raw for char in '*?[]{}$`'))):
+            deny(STATE_FOLDER_CUSTODY)
         # An unresolved PATH entry names no store; the call proceeds with an advisory warning.
         if re.search(r'(?:^|[\s;&|(])PATH=\S*\$\{?(?!(?:HOME|PATH)\b)\w', raw):
             warn('S2', CUSTODY_ADVISORY)
@@ -6622,7 +6634,8 @@ def checks(data):
         # shortcut: Bash matches state and workspace paths as text, so a path built from pieces slips past it.
         # Upgrade path: record folders that non-driver agents cannot reach.
         if tool == 'Bash':
-            folded_command = str(tin.get('command', '')).casefold()
+            # Normalized text drops quotes, so `row-rea''nchor` still names the folder.
+            folded_command = custody_normalized(str(tin.get('command', '')))
             for folder in ROW_RECORD_FOLDERS:
                 if 'ultraship/' + folder in folded_command:
                     deny('Only the driver and the main session touch ' + folder + ' admission records (custody rule). '
