@@ -5051,10 +5051,10 @@ COMMENT_WRITERS = (['pr', 'comment'], ['issue', 'comment'], ['pr', 'review'])
 COMMENT_OPTIONS = {'--body': 'b', '--body-file': 'F', '--repo': 'R'}
 
 
-# shortcut: a text scan, so a body built without the literal `/merge` text (a variable set in an earlier call, or a
-# body file that the same command fills by copy) passes; upgrade to a merge-bot check on GitHub.
-# `gh api` comment writes are refused by the review-thread guard.
-def merge_comment_targets(command, cwd):
+# shortcut: a text scan, so an inline body built without the literal `/merge` text (a variable set in an earlier
+# call) passes. A body file is read only in a lone command; a copy, `mv` or other step runs the check instead.
+# Upgrade to a merge-bot check on GitHub. `gh api` comment writes are refused by the review-thread guard.
+def merge_comment_targets(command):
     """Return the PR word and `--repo` value of each gh comment write whose body is or can be `/merge`."""
     folded = re.sub(r'''['"\\]''', '', command).casefold()
     if not re.search(r'\bgh\b', folded):
@@ -5074,9 +5074,9 @@ def merge_comment_targets(command, cwd):
             raw = value = previous[0] + raw
             start = previous[2]
         tokens.append((raw, value, start, end))
-    # With no separator and no heredoc, nothing in the command can write a body file before gh reads it.
-    alone = not any(set(raw) <= set(';&|()`\n') and not set(raw) & set('<>') or raw.startswith('<<')
-                    for raw, _, _, _ in tokens)
+    # With no separator, heredoc or substitution, nothing in the command can write a body file before gh reads it.
+    alone = not re.search(r'\$\(|`', outside_single_quotes(command)) and not any(
+        set(raw) <= set(';&|()`\n') and not set(raw) & set('<>') or raw.startswith('<<') for raw, _, _, _ in tokens)
     targets = []
     for index, (_, word, _, _) in enumerate(tokens):
         if os.path.basename(word) != 'gh':
@@ -5125,29 +5125,30 @@ def merge_comment_targets(command, cwd):
             elif kind == 'b':
                 texts.append(None if re.search(r'[$`]', visible) else argument)
             else:
-                file, text = Path(cwd or os.getcwd(), argument), None
-                try:
-                    if argument not in ('', '-') and not re.search(r'[$`*?[~]', visible) and file.is_file():
-                        with file.open(errors='replace') as handle:
-                            text = handle.read(65537)  # GitHub limits a comment body to 65,536 characters.
-                except OSError:
-                    pass
-                # The command can rewrite the file first, so only a `/merge` body counts unless gh runs alone.
-                if not (alone and [token[1] for token in tokens].count(argument) == 1):
-                    text = text if text is not None and MERGE_LINE.search(text) else None
+                file = os.path.expanduser(argument) if raw.startswith('~') else argument
+                text = '/merge'  # Another step, stdin or a path the hook cannot fix may supply `/merge`.
+                if (alone and [token[1] for token in tokens].count(argument) == 1
+                        and not re.search(r'[$`*?[]', visible) and os.path.isabs(file)):
+                    text = None
+                    try:
+                        if os.path.isfile(file):
+                            with open(file, errors='replace') as handle:
+                                text = handle.read(65537)  # GitHub limits a comment body to 65,536 characters.
+                    except OSError:
+                        pass
                 texts.append(text)
         if not texts and path[1] == 'review':
             continue  # A review without a body posts no comment.
-        # An editor, a prompt, stdin or a heredoc supplies an unknown body; the command text then decides.
+        # An inline body with an expansion, an editor or a prompt is unknown; the command text then decides.
         if any(MERGE_LINE.search(text) if text is not None else '/merge' in folded for text in texts or [None]):
             targets.append((path[2] if len(path) > 2 else '', repo))
     return targets
 
 
-def merge_comment_denial(command, cwd):
+def merge_comment_denial(command):
     """Return a refusal reason unless each `/merge` PR comment targets a ready PR with green required checks."""
     try:
-        targets = merge_comment_targets(command, cwd)
+        targets = merge_comment_targets(command)
     except ValueError:
         return MERGE_UNPARSED
     for pr, repo in targets:
@@ -6859,7 +6860,7 @@ def checks(data):
             if obfuscated_shell(str(tin.get('command', ''))):
                 deny(OBFUSCATED_COMMAND + '\nRule: obfuscated-command.')
             warn('S2', CUSTODY_ADVISORY)
-        reason = merge_comment_denial(str(tin.get('command', '')), data.get('cwd'))
+        reason = merge_comment_denial(str(tin.get('command', '')))
         if reason:
             deny('Ship posts `/merge` only on a ready PR whose required checks are green at the current head. '
                  'Rule: ' + reason)

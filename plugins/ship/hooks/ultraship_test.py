@@ -400,18 +400,32 @@ class MergeCommentGateTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assert_refused(command, 'o/r#7 is a draft')
 
-    def test_body_file_written_by_the_same_command_is_refused(self):
+    def test_body_file_the_command_can_write_or_hide_runs_the_check(self):
         self.view = '{"isDraft": true, "headRefOid": "abc123"}'
-        body_file = self.home / 'f'
-        body_file.write_text('Summary of the review\n')
-        self.assert_refused(f"printf '/merge\\n' > {body_file} && gh pr comment 7 -R o/r -F {body_file}",
-                            'o/r#7 is a draft')
+        (self.home / '.scratch').mkdir()
+        benign, body, url = self.home / '.scratch/c.md', self.home / '.scratch/body.md', 'https://github.com/o/r/pull/7'
+        benign.write_text('Summary of the review\n')
+        body.write_text('/merge fix(x): y\n')
+        for command in (
+                f"printf '/merge\\n' > {benign} && gh pr comment 7 -R o/r -F {benign}",
+                f'''gh pr comment 7 -R "$(printf '/merge fix\\n' > {benign}; echo o/r)" -F {benign}''',
+                f'''X="$(printf '/merge fix\\n' > {benign})" gh pr comment {url} -F {benign}''',
+                f'gh pr comment {url} --body-file ~/.scratch/body.md',
+                f'gh pr comment {url} --body-file "$HOME/.scratch/body.md"',
+                f'cd {self.home} && gh pr comment {url} -F .scratch/body.md'):
+            with self.subTest(command=command):
+                result = self.pre(command)
+                self.assertEqual(result.get('permissionDecision'), 'deny', result)
+                self.assertIn('Ship posts `/merge` only on a ready PR', result['permissionDecisionReason'])
 
     def test_ordinary_comments_run_no_check(self):
         plain_file = self.home / 'plain/merge.md'
         plain_file.parent.mkdir()
         plain_file.write_text('Summary of the review\n')
+        long_file = self.home / 'long.md'
+        long_file.write_text('x' * 65537 + '\n/merge fix: y\n')
         for command in (
+                f'gh pr comment 7 -R o/r --body-file {long_file}',
                 "gh pr comment 7 -R o/r -b 'Ready for review'",
                 "gh pr comment 7 -R o/r -b 'Send /merge after CI'",
                 "gh pr comment 7 -R o/r -b '/merged already'",
