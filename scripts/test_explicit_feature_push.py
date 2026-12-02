@@ -49,6 +49,13 @@ class ExplicitFeaturePushTests(unittest.TestCase):
         self.assertNotIn('explicit first feature push', push)
         self.assertNotIn('3. Push. Open one PR', push)
 
+    def test_push_uses_the_recorded_base_after_main_advances(self):
+        text = (ROOT / 'plugins/ship/skills/ship/references/pipeline.md').read_text()
+        push = text.split('## 9. Push and PR\n', 1)[1].split('\n## ', 1)[0]
+        self.assertIn('git merge-base --is-ancestor <recorded-base-sha> HEAD', push)
+        self.assertIn('An advance of remote main stays a merge-time check.', push)
+        self.assertNotIn('git ls-remote --exit-code origin refs/heads/main', push)
+
     def test_credential_gate_precedes_url_capture_and_hook_workload_requires_admission(self):
         text = (ROOT / 'plugins/ship/skills/ship/references/pipeline.md').read_text()
         push = text.split('## 9. Push and PR\n', 1)[1].split('\n## ', 1)[0]

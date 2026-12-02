@@ -21,6 +21,7 @@ A reviewer reports a refused call as blocked scope and continues other permitted
 ## Push boundary
 
 Before every authorized feature push, including direct invocation, retries, round fixes, and main merges, apply the [resolved destination preflight](../ship/references/pipeline.md#9-push-and-pr). Use only `git push origin HEAD:refs/heads/<feature-branch>` with the verified literal feature branch substituted. Writers prepare evidence only; the authorized driver executes the preflight and push; writers retain zero push authority, including push dry-runs. Preserve existing push authority, approval holds, merge holds, and verification gates.
+Use the base, head, and test evidence in that step for each push.
 Return a ready PR to draft before any push that needs later CI or independent review, except as defined below.
 
 Apply [CI reads and flaky guard locks](../ship/references/ci-and-locks.md) during polling and guard execution.
@@ -46,6 +47,7 @@ Push one empty commit as the authorized driver while the PR stays ready when eit
 Also use this route if `/merge` returns `integration-new-event-needed`. Limit it to one push per independently reviewed head `H`. Report a blocker if the queue returns that signal again.
 
 Confirm `HEAD` equals `H` and the staging area has zero changes.
+Require the recorded base for `H`. If it is missing, use the normal merge and test route before considering this exception.
 Keep `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` and `[actions skip]` out of the commit message.
 Run `git commit --allow-empty -m "<repo-convention message>"`.
 Before preflight, require `HEAD^` equal to `H`, `HEAD^{tree}` equal to `H^{tree}`, and the PR still ready at `H`.
@@ -106,7 +108,7 @@ During the answer step, give each decision its own evidence-backed disposition t
 
 ## Merge main
 
-When `gh pr view --json mergeStateStatus` reports `BEHIND` or `DIRTY`, merge current remote main into the branch. Resolve conflicts, rerun affected tests, and push in the same round as other fixes. Never rebase or force-push a published branch without explicit authority.
+When `gh pr view --json mergeStateStatus` reports `BEHIND` or `DIRTY`, use the merge and test steps in the [push contract](../ship/references/pipeline.md#9-push-and-pr). Push in the same round as other fixes. Never rebase or force-push a published branch without explicit authority.
 
 Check the Alembic revision graph after you merge `main` into a `bettergroupinc/patricia-monorepo` branch.
 Run `python3 -I <merged checkout>/scripts/ci/check_alembic_revisions.py --root <merged checkout>` with the absolute checkout path before you push.
