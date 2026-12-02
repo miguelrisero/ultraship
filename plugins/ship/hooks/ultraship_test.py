@@ -449,10 +449,13 @@ class MergeCommentGateTests(unittest.TestCase):
         self.assertIn('o/r#7 is a draft', result['permissionDecisionReason'])
         result = self.pre(f'chroot /jail gh pr comment 7 -R o/r --body-file {self.home}/mutation.md', cwd=self.home)
         self.assertIn('o/r#7 is a draft', result['permissionDecisionReason'])
-        (self.home / '~+').mkdir()
-        (self.home / '~+' / 'mutation.md').write_text('/mutation-check rows=a\n')
-        result = self.pre('gh pr comment 7 -R o/r --body-file ~+/mutation.md', cwd=self.home)
-        self.assertIn('o/r#7 is a draft', result['permissionDecisionReason'])
+        # Bash expands `~+/` and the `~` after `=` in `x=~/`; the hook does not.
+        for folder in ('~+', 'x=~'):
+            with self.subTest(folder=folder):
+                (self.home / folder).mkdir()
+                (self.home / folder / 'mutation.md').write_text('/mutation-check rows=a\n')
+                result = self.pre(f'gh pr comment 7 -R o/r --body-file {folder}/mutation.md', cwd=self.home)
+                self.assertIn('o/r#7 is a draft', result['permissionDecisionReason'])
         # A kept backslash-newline makes Bash name another file.
         for name, command in (('m\\', '"m\\\\\nx.md"'), ('mx.md', "'m\\\nx.md'")):
             with self.subTest(command=command):
