@@ -443,6 +443,10 @@ class MergeCommentGateTests(unittest.TestCase):
         self.view = '{"isDraft": true, "headRefOid": "abc123"}'
         result = self.pre('gh pr comment 7 -R o/r --body-file merge.md', cwd=self.home)
         self.assertIn('o/r#7 is a draft', result['permissionDecisionReason'])
+        (self.home / 'sub').mkdir()
+        (self.home / 'sub' / 'mutation.md').write_text('/merge fix: y\n')
+        result = self.pre('env -C sub gh pr comment 7 -R o/r --body-file mutation.md', cwd=self.home)
+        self.assertIn('o/r#7 is a draft', result['permissionDecisionReason'])
 
     def test_red_or_pending_checks_are_refused(self):
         for code in (1, 2, 3):
