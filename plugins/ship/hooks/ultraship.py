@@ -3,6 +3,7 @@
 import ast
 import calendar
 import fnmatch
+from glob import escape as glob_escape, glob as glob_paths
 import json
 import os
 import posixpath
@@ -1797,6 +1798,145 @@ def writer_git_control_path(path):
     return False
 
 
+SHIP_HOOKS = os.path.dirname(os.path.realpath(__file__))
+# File-writing programs and their options that take a separate value; `-t` names a target folder for each.
+WRITE_PROGRAMS = {'cp': {'-S', '--suffix'}, 'mv': {'-S', '--suffix'}, 'ln': {'-S', '--suffix'}, 'rm': set(),
+                  'install': {'-S', '--suffix', '-m', '--mode', '-o', '--owner', '-g', '--group'},
+                  'chmod': set(), 'truncate': {'-s', '--size', '-r', '--reference'}, 'tee': set(),
+                  'sed': set(), 'perl': set()}
+GUARDED_WRITE_TEXT = re.compile(r'(CLAUDE_PLUGIN_ROOT|ship/[^\s/]+/hooks|plugins/cache/[^\s/]+/ship(?![\w-]))'
+                                r'|(?<![\w-])\.git(?![\w-])', re.I)
+
+
+def guarded_write_rule(path, cwd):
+    """Name the rule when a write target reaches the running or a cached ship hooks folder (or an ancestor of the
+    running one), a `.git` entry, its config file or its hooks."""
+    path = os.path.join(cwd, os.path.expanduser(path))
+    for candidate in (os.path.abspath(path), os.path.realpath(path)):
+        if ((candidate + '/').startswith(SHIP_HOOKS + '/') or SHIP_HOOKS.startswith(candidate.rstrip('/') + '/')
+                or re.search(r'/plugins/cache/[^/]+/ship/[^/]+/hooks(?:/|$)', candidate)):
+            return 'ship hook file write rule'
+        if re.search(r'/(?:[^/]*\.git/(?:config|hooks(?:/.*)?)|\.git)$', candidate, re.I):
+            return 'git control file write rule'
+    return None
+
+
+def guarded_text_rule(text):
+    """Fail closed for an unresolved target when the text names a guarded location."""
+    match = GUARDED_WRITE_TEXT.search(text)
+    if match or SHIP_HOOKS in text:
+        return ('git control' if match and not match[1] else 'ship hook') + ' file write rule (unresolved target)'
+    return None
+
+
+def glob_write_rule(value, cwd):
+    """Expand braces, then match each word as the shell would; a word that could reach a guarded path fails closed."""
+    words, expanded = [value], []
+    while words:
+        word = words.pop()
+        group = re.search(r'\{([^{}]*)\}', word)
+        if not group:
+            expanded.append(word)
+            continue
+        # A sequence such as {a..z} becomes `*`, which matches every name the sequence can produce.
+        words.extend(word[:group.start()] + part + word[group.end():]
+                     for part in (group[1].split(',') if ',' in group[1] else ['*']))
+        if len(words) + len(expanded) > 256:
+            return 'write target brace limit rule'
+    for word in expanded:
+        pattern = os.path.join(glob_escape(cwd), os.path.expanduser(word))
+        for path in glob_paths(pattern) or [pattern]:
+            rule = guarded_text_rule(word) or guarded_write_rule(path, cwd)
+            if rule:
+                return rule
+    return None
+
+
+def writer_write_targets(command, depth=0):
+    """Yield (raw, value) for redirection targets and the operands that file-writing programs write."""
+    if depth > 3:
+        raise ValueError('nested shell text')
+    separators = {';', '&', '|', '(', ')', '`', '\n'}
+    tokens = shell_raw_words(shell_without_heredoc_bodies(command))
+    for index, token in enumerate(tokens):
+        if token[0] == '>':
+            cursor = index + 1
+            while (cursor < len(tokens) and tokens[cursor][0] in {'>', '|', '&'}
+                   and tokens[cursor - 1][3] == tokens[cursor][2]):
+                cursor += 1
+            if cursor < len(tokens) and tokens[cursor][0] not in separators:
+                yield tokens[cursor][:2]
+    words, positions = list(shell_without_redirections(tokens)), shell_command_positions(tokens)
+    for index, word in enumerate(words):
+        if word[2] in positions:
+            args = []
+            for raw, value, _, _ in words[index:]:
+                if raw in separators:
+                    break
+                args.append((raw, value))
+            yield from command_write_targets(args, depth)
+
+
+def command_write_targets(args, depth):
+    """Yield the operands one simple command writes after its wrappers; `sh -c` and `eval` text is parsed again."""
+    stdin = False
+    while args and os.path.basename(args[0][1]) in WRAPPERS:
+        program, args = os.path.basename(args[0][1]), args[1:]
+        stdin = stdin or program == 'xargs'
+        while args and (args[0][1].startswith('-') or SHELL_ASSIGNMENT.match(args[0][0])
+                        or program == 'timeout' and re.fullmatch(r'[\d.]+[smhd]?', args[0][1])):
+            args = args[2:] if args[0][1] in WRAPPERS[program] else args[1:]
+    program, operands = (os.path.basename(args[0][1]) if args else ''), args[1:]
+    if program == 'eval':
+        yield from writer_write_targets(' '.join(value for _, value in operands), depth + 1)
+    for option, (_, value) in zip(operands, operands[1:]):
+        if program in SHELL_INTERPRETERS and re.fullmatch(r'-[A-Za-z]*c[A-Za-z]*', option[1]):
+            yield from writer_write_targets(value, depth + 1)
+    if program not in WRITE_PROGRAMS or program in {'sed', 'perl'} and not any(
+            re.match(r'-[^-]*i|--in-place', value) for _, value in operands):
+        return
+    files, named, pending, options = [], [], None, True
+    for raw, value in operands:
+        if pending:
+            if pending in {'-t', '--target-directory'}:
+                named.append((raw, value))
+            pending = None
+        elif options and value == '--':
+            options = False
+        elif options and value.startswith('-') and value != '-':
+            pending = value if value in WRITE_PROGRAMS[program] | {'-t', '--target-directory'} else None
+            if value.startswith('--target-directory=') or re.fullmatch(r'-t.+', value):
+                named.append((raw, value.partition('=')[2] if value.startswith('--') else value[2:]))
+        else:
+            files.append((raw, value))
+    yield from named
+    # cp, install and ln write only their last operand or the `-t` folder; xargs adds operands from standard input.
+    yield from (([] if named else files[-1:]) if program in {'cp', 'install', 'ln'} and not stdin else files)
+    if stdin:
+        yield '$xargs', '$xargs'
+
+
+def writer_write_denial(command, cwd):
+    """Name the rule when a writer Bash command writes ship hook files or Git configuration and hooks.
+    shortcut: matches these programs and redirections only, so an interpreter, find -delete, a symlink made in an
+    earlier call, an unlisted wrapper or a `cd` inside the command can still write; upgrade with a sandbox that
+    mounts these folders read-only for writers."""
+    try:
+        targets = list(writer_write_targets(command))
+    except ValueError:
+        return guarded_text_rule(command)
+    for raw, value in targets:
+        if not unresolved_shell_word(raw):
+            rule = guarded_write_rule(value, cwd)
+        elif '$' in raw or '`' in raw:
+            rule = guarded_write_rule(os.path.expandvars(value), cwd) or guarded_text_rule(command)
+        else:
+            rule = glob_write_rule(value, cwd)
+        if rule:
+            return rule
+    return None
+
+
 def writer_git_config_read(words):
     """Admit only config read modes, location selectors and their literal operands."""
     modes = {'--get', '--get-all', '--get-regexp', '--get-urlmatch', '--list', '-l',
@@ -3463,6 +3603,10 @@ def checks(data):
                 github_reason = writer_gh_denial(file_text_removed)
                 if names_gh and github_reason:
                     deny(publication_reason + ' Rule: writer GitHub read-only rule: ' + github_reason)
+                reason = writer_write_denial(command, data.get('cwd') or os.getcwd())
+                if reason:
+                    deny('Writers do not change ship hook files, Git configuration or Git hooks. '
+                         'Report the blocked step to your driver. Rule: ' + reason + '.')
                 reason = writer_row_merge_denial(command, data.get('cwd'))
                 if reason:
                     deny(reason)

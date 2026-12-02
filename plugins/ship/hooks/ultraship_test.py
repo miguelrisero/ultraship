@@ -1476,6 +1476,68 @@ class WriterGitHubGuardTests(unittest.TestCase):
         self.assertLess(elapsed, 10)
 
 
+class WriterGuardedWriteTests(unittest.TestCase):
+    def setUp(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.repo = home / 'repo'
+        (self.repo / '.git/hooks').mkdir(parents=True)
+        (self.repo / '.git/config').write_text('[core]\n')
+        self.cached = home / '.claude/plugins/cache/m/ship/1.0.0/hooks/ultraship.py'
+        self.cached.parent.mkdir(parents=True)
+        self.cached.write_text('')
+        self.env = {key: value for key, value in os.environ.items() if key != 'CLAUDE_PLUGIN_ROOT'}
+        self.env.update(HOME=str(home), XDG_STATE_HOME=str(home / 'state'),
+                        GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
+
+    def pre(self, command, agent_type='ship:writer--sol'):
+        return hook('pre', {'cwd': str(self.repo), 'agent_type': agent_type, 'tool_name': 'Bash',
+                            'tool_input': {'command': command}}, self.env)
+
+    def assert_denied(self, commands, rule):
+        for command in commands:
+            with self.subTest(command=command):
+                result = self.pre(command)
+                self.assertTrue(denied(result))
+                reason = result['hookSpecificOutput']['permissionDecisionReason']
+                self.assertIn(rule, reason)
+                self.assertIn('driver', reason)
+
+    def test_writer_cannot_write_ship_hook_files(self):
+        running = HOOK.parent / 'ultraship.py'
+        self.assert_denied((
+            f'echo x > {self.cached}', 'echo x >> ~/.claude/plugins/cache/m/ship/1.0.0/hooks/ultraship.py',
+            f'cp /tmp/x {running}', f'mv {self.cached} /tmp/x', f'rm -f {self.cached}', f'chmod -x {running}',
+            f'truncate -s 0 {self.cached}', f'ln -sf /tmp/x {self.cached}', f'install -t {HOOK.parent} /tmp/x',
+            f'sed -i s/a/b/ {running}', f'perl -pi -e s/a/b/ {self.cached}', f'sudo tee {self.cached}',
+            f"bash -c 'cp /tmp/x {running}'", f'rm -rf {HOOK.parent.parent}',
+            'cp /tmp/x "$CLAUDE_PLUGIN_ROOT/hooks/ultraship.py"',
+            'tee ~/.claude/plugins/cache/*/ship/*/hooks/{ultraship.py,x}'), 'ship hook file write rule')
+
+    def test_writer_cannot_write_git_config_or_hooks(self):
+        self.assert_denied((
+            'echo x > .git/config', 'printf x >> .git/hooks/pre-commit', 'echo x &> .git/config',
+            'cp /tmp/x .git/hooks/pre-commit', 'mv /tmp/x .git/config', 'ln -s /tmp/h .git/hooks',
+            'sed -i s/a/b/ .git/config', 'perl -pi -e s/a/b/ .git/config', 'chmod +x .git/hooks/pre-commit',
+            'cp /tmp/x "$D/.git/hooks/x"', 'D=.git; cp /tmp/x "$D/config"', 'cp x .g*/config',
+            'echo .git/config | xargs truncate -s 0'), 'git control file write rule')
+        self.assert_denied(('git config core.hooksPath /tmp/h', 'git config --file .git/config a.b c'),
+                           'git stored config write rule')
+
+    def test_writer_reads_and_other_writes_stay_allowed(self):
+        for command in ('cat .git/config', 'grep -n core .git/config', 'cat .git/hooks/pre-commit',
+                        f'cat {self.cached}', f'grep -n deny {HOOK}', f'cp {self.cached} /tmp/copy.py',
+                        f'python3 {HOOK.parent / "ultraship_test.py"}', 'git config --get core.bare',
+                        'rm -f .git/index.lock', 'echo x > "$out"', 'rm -rf build/*', 'sed s/a/b/ .git/config'):
+            with self.subTest(command=command):
+                self.assertFalse(denied(self.pre(command)))
+
+    def test_driver_and_main_writes_stay_allowed(self):
+        for agent_type in ('ship:driver--sol', ''):
+            for command in ('echo x > .git/config', f'cp /tmp/x {self.cached}', 'cp x .g*/config'):
+                with self.subTest(agent_type=agent_type, command=command):
+                    self.assertFalse(denied(self.pre(command, agent_type)))
+
+
 class WriterRowMergeTests(unittest.TestCase):
     conflict = 'tests/mutation/conflict.toml'
     pr_only = 'tests/mutation/pr-only.toml'
