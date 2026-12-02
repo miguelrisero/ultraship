@@ -80,6 +80,14 @@ During the answer step, give each decision its own evidence-backed disposition t
 
 When `gh pr view --json mergeStateStatus` reports `BEHIND` or `DIRTY`, merge current remote main into the branch. Resolve conflicts, rerun affected tests, and push in the same round as other fixes. Never rebase or force-push a published branch without explicit authority.
 
+Check the Alembic revision graph after you merge `main` into a `bettergroupinc/patricia-monorepo` branch.
+Run `python3 -I scripts/ci/check_alembic_revisions.py --root <merged checkout>` from the merged checkout before you push.
+A non-zero exit can indicate a fork, a duplicate revision ID, or a missing parent.
+Stop if the exit status is non-zero.
+Fix the revision graph.
+Run the check again.
+Never use a path grep to find migration conflicts.
+
 ## Breaker
 
 - Target 6 pushes or fewer per PR.
