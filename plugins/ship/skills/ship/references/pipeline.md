@@ -128,7 +128,7 @@ Apply [Loaded instructions and refusals](owner-decisions.md#loaded-instructions-
 
 For each slice, in order:
 
-1. Dispatch `writer--sol` with an Opus-written spec, the worktree, base SHA, tests, and commit authority.
+1. Dispatch `writer--sol` with the driver's spec (Opus-written; `driver--sol` writes it at low Claude quota), the worktree, base SHA, tests, and commit authority.
 2. Confirm the tests pass on the writer's head. When the brief bans local test execution, the writer runs no tests and CI or the coordinator's gated run proves them instead.
 3. Dispatch `reviewer--opus` on the slice diff at that SHA, with `reviewer--sol` as fallback.
 4. Send real P0 and P1 findings back to the same writer. Commit the fixed slice.
