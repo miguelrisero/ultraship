@@ -454,11 +454,14 @@ class MergeCommentGateTests(unittest.TestCase):
         result = self.pre('gh pr comment 7 -R o/r --body-file ~+/mutation.md', cwd=self.home)
         self.assertIn('o/r#7 is a draft', result['permissionDecisionReason'])
         # An unsplit no-break space and a kept backslash-newline each make Bash name another file.
-        for name, command in (('m', 'm\xa0x.md'), ('m\\', '"m\\\\\nx.md"')):
+        for name, command in (('m', 'm\xa0x.md'), ('m\\', '"m\\\\\nx.md"'), ('mx.md', "'m\\\nx.md'")):
             with self.subTest(command=command):
                 (self.home / name).write_text('/mutation-check rows=a\n')
                 result = self.pre(f'gh pr comment 7 -R o/r --body-file {command}', cwd=self.home)
                 self.assertIn('o/r#7 is a draft', result['permissionDecisionReason'])
+        # Bash keeps `x\xa0#` as one word, so the `#` starts no comment and `-b /merge` posts.
+        result = self.pre('gh pr comment 7 -R o/r x\xa0# -b /merge', cwd=self.home)
+        self.assertIn('could not parse', result['permissionDecisionReason'])
 
     def test_red_or_pending_checks_are_refused(self):
         for code in (1, 2, 3):
