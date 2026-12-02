@@ -3139,8 +3139,8 @@ def merge_comment_targets(command, cwd=None):
     if not re.search(r'\bgh\b', folded):
         return []
     # Whitespace that Bash does not split on (such as U+00A0) makes the word split and comment start differ from Bash's.
-    split_differs = bool(re.search(r'[^\S \t\n]', command))
-    if split_differs and '/merge' in folded:
+    # A hidden `#` can drop a `--body-file` that names a `/merge` body, so any such gh command is unparsed.
+    if re.search(r'[^\S \t\n]', command):
         raise ValueError('unparsed /merge comment')
     try:
         raw_words = shell_raw_words(shell_without_heredoc_bodies(command.replace('\\\n', '')).rstrip())
@@ -3159,7 +3159,7 @@ def merge_comment_targets(command, cwd=None):
         tokens.append((raw, value, start, end))
     # With no separator, input redirect or substitution, nothing in the command can write or feed a body file.
     # A backslash-newline that Bash keeps (inside single quotes, or after an escaped backslash) names another file.
-    alone = not re.search(r'\$\(|`', outside_single_quotes(command)) and not split_differs and '\\\n' not in command and not any(
+    alone = not re.search(r'\$\(|`', outside_single_quotes(command)) and '\\\n' not in command and not any(
         set(raw) <= set(';&|()`\n') and not set(raw) & set('<>') or set(raw) <= set('<>&|') and '<' in raw
         for raw, _, _, _ in tokens)
     targets = []
