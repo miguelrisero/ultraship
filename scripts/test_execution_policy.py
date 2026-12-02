@@ -1098,7 +1098,7 @@ class ExecutionPolicyTests(unittest.TestCase):
             text = read('plugins/ship/agents/' + name)
             admission = text.partition('### Execution admission and cleanup\n')[2].split('\n### ', 1)[0]
             for requirement in (
-                'Run `make api-test`, `make api-test-all`, `make app-test`, `make e2e` and `uv run pytest <paths>` as plain commands in the worktree; run integration tests through remote-run or CI. Run `make api-migrations-check` only when the diff adds a migration, never as a heredoc.',
+                'Run `make api-test`, `make api-test-all`, `make app-test`, `make e2e`, `uv run pytest <paths>` and vitest as plain commands in the worktree, with no per-run CoC GO; run integration tests through remote-run or CI. Run `make api-migrations-check` only when the diff adds a migration, never as a heredoc.',
                 'Check `free -m` and `df -h /` first, and hold new local runs at 90% RAM or 93% disk.',
             ):
                 with self.subTest(path=name, requirement=requirement):
@@ -1129,7 +1129,6 @@ class ExecutionPolicyTests(unittest.TestCase):
             for requirement in (
                 'c20baa02-2a62-4a89-93c9-18b2efd44bbd',
                 '2adecd1d-fa79-4c29-9baa-2837ba17395c',
-                'Run ordinary touched-file pytest or vitest without a per-run CoC GO.',
                 'Require GO for timing runs and shared-database runs; retain paid-run GOs and spending caps.',
                 "Removing a guard to prove a test fails is a mutant cycle; it runs only in the repository's mutation CI.",
                 'Honor a no-run brief and every effective permission denial.',
