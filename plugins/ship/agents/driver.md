@@ -56,7 +56,7 @@ Scope: each existing row that the PR's failing anchor CI names, when the recorde
    The reviewer differs from the PR author and the writer, and reads rows only under its [reviewer admission record](../skills/ship/references/owner-decisions.md#reviewer-admission-record-for-protected-row-reads).
    The driver supplies read-only checkouts at the base and the frozen head. List each copy's row file in `row_files` only when it holds a row under review, including a `[[retired]]` table.
    Mark the draft ready only after the review passes at the exact head.
-7. The mutation proof runs after merge, under its execution admission.
+7. The repository's mutation CI runs the mutation proof after merge.
 
 Send these rows to the CoC: a new or changed mutant on an existing row, a changed designated test, a retirement without a replacement, and a row that the PR's own diff does not break.
 The writer locates a named row by its row ID and reads only that row's lines. It never parses or searches a whole row file.

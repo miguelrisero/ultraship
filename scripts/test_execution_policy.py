@@ -1131,6 +1131,7 @@ class ExecutionPolicyTests(unittest.TestCase):
                 '2adecd1d-fa79-4c29-9baa-2837ba17395c',
                 'Run ordinary touched-file pytest or vitest without a per-run CoC GO.',
                 'Require GO for timing runs and shared-database runs; retain paid-run GOs and spending caps.',
+                "Removing a guard to prove a test fails is a mutant cycle; it runs only in the repository's mutation CI.",
                 'Honor a no-run brief and every effective permission denial.',
                 'The CoC can always issue a GO to unblock a stuck lane or chief within existing authority.',
                 'A GO overrides no permission denial, approval hold, publication rule, or customer safety rule.',

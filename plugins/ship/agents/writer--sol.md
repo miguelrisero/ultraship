@@ -64,7 +64,7 @@ Run ordinary touched-file pytest or vitest without a per-run CoC GO.
 Run `make api-test`, `make api-test-all`, `make app-test`, `make e2e` and `uv run pytest <paths>` as plain commands in the worktree; run integration tests through remote-run or CI. Run `make api-migrations-check` only when the diff adds a migration, never as a heredoc.
 Check `free -m` and `df -h /` first, and hold new local runs at 90% RAM or 93% disk.
 Require GO for timing runs and shared-database runs; retain paid-run GOs and spending caps.
-Removing a guard to prove a test fails is a mutant cycle and needs a GO.
+Removing a guard to prove a test fails is a mutant cycle; it runs only in the repository's mutation CI.
 Honor a no-run brief and every effective permission denial.
 Run each check as its own plain command, with no inline interpreter code.
 The CoC can always issue a GO to unblock a stuck lane or chief within existing authority.
