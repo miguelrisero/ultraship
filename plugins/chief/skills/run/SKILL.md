@@ -139,7 +139,7 @@ Before you advance a lane or report its status, inspect the lane's commit stack 
 
 ## Execution and publication safeguards
 
-Apply the installed ship plugin's `agents/writer--sol.md` execution admission and cleanup contract to every lane.
+Apply the installed ship plugin's `references/writer.md` execution admission and cleanup contract to every lane.
 Ordinary touched-file pytest and vitest use automatic slot admission without a per-run CoC GO.
 Keep mutation, timing, shared-database, and paid-run GOs, spending caps, host safeguards, and caller-owned TERM-grace cleanup.
 The CoC can always issue a GO within existing authority when a lane or chief is stuck.

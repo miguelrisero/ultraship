@@ -184,7 +184,6 @@ class ModelRoutingTests(unittest.TestCase):
             opus = checks.frontmatter((ship / 'agents' / (name + '.md')).read_text())
             self.assertEqual((opus['model'], opus['effort']), ('claude-opus-5-5', 'xhigh'))
         writer, base = ((ship / 'agents' / (name + '.md')).read_text() for name in ('writer--opus', 'writer--sol'))
-        self.assertEqual(writer.split('\n---\n', 1)[1], base.split('\n---\n', 1)[1])
         fields, base_fields = checks.frontmatter(writer), checks.frontmatter(base)
         self.assertEqual(fields['name'], 'writer--opus')
         self.assertIn('ship:writer--sol', fields['description'])
@@ -326,7 +325,7 @@ class ModelRoutingTests(unittest.TestCase):
                 text = f'---\nname: test\ndescription: Routing contract.\nmodel: {model}\n{effort_field}---\n'
                 self.assertEqual(checks.inspect_text(text, Path('agents/test.md')), errors)
 
-    def test_fable52_seats_pin_fable_and_copy_their_base_seat_body(self):
+    def test_fable52_seats_pin_fable_and_keep_base_tool_limits(self):
         for seat, base, effort in (('planner--fable52', 'planner--sol', 'xhigh'),
                                    ('writer--fable52', 'writer--sol', 'high'),
                                    ('reviewer--fable52', 'reviewer--opus-panel', 'xhigh')):
@@ -337,10 +336,9 @@ class ModelRoutingTests(unittest.TestCase):
                 self.assertEqual((fields['name'], fields['model'], fields['effort']), (seat, 'claude-fable-5-2', effort))
                 self.assertEqual(checks.inspect_text(text, path), [])
                 base_text = (ROOT / 'plugins/ship/agents' / (base + '.md')).read_text()
-                body = text.split('\n---\n', 1)[1]
-                base_body = base_text.split('\n---\n', 1)[1]
-                self.assertEqual(body, base_body)
                 if seat == 'planner--fable52':
+                    body = text.split('\n---\n', 1)[1]
+                    self.assertEqual(body, base_text.split('\n---\n', 1)[1])
                     route = '[important planning](../skills/ship/references/pipeline.md#important-planning) route'
                     self.assertIn(f"If the coordinator's brief names the {route}, return a draft for that route.", body)
                     self.assertEqual(fields['tools'], checks.frontmatter(base_text)['tools'])

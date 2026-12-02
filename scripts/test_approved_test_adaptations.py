@@ -17,7 +17,7 @@ def section(text, heading):
 class ApprovedTestAdaptationsTests(unittest.TestCase):
     def test_exact_coc_adaptations_preserve_or_strengthen_the_same_guarantee(self):
         for name in (
-            'plugins/ship/agents/writer--sol.md', 'plugins/ship/agents/writer--fable52.md',
+            'plugins/ship/references/writer.md',
             'plugins/ship/agents/driver.md', 'plugins/ship/agents/driver--sol.md',
             'plugins/ship/skills/ship/SKILL.md',
         ):
@@ -39,7 +39,7 @@ class ApprovedTestAdaptationsTests(unittest.TestCase):
             ):
                 with self.subTest(path=name, phrase=phrase):
                     self.assertIn(phrase, policy)
-            if Path(name).name.startswith('writer--'):
+            if Path(name).name == 'writer.md':
                 phrase = 'Verify the same-strength approval and evidence, then send the driver the quoted authority and exact scope before any permitted edit.'
             elif Path(name).name.startswith('driver'):
                 phrase = 'Prepare the same-strength writer brief with the quoted authority, exact CoC approval, evidence identity, and permitted scope.'
@@ -67,36 +67,34 @@ class ApprovedTestAdaptationsTests(unittest.TestCase):
                 self.assertEqual(text.count(phrase), 1)
 
     def test_writers_require_verified_authority_and_preserve_controls(self):
-        for name in ('writer--sol.md', 'writer--fable52.md'):
-            text = (ROOT / 'plugins/ship/agents' / name).read_text()
-            for phrase in (
-                'A CoC decision never covers product, billing, security-policy, architecture, resource, host, or spend bounds;',
-                'You may return a frozen source checkpoint to request a GO for a run that requires GO.',
-                'Report the exact worktree, branch, base/HEAD SHAs, changed paths, file hashes, and complete diff digest.',
-                'Include staged, unstaged, and relevant untracked content in the path inventory, file hashes, and complete scoped content fingerprint.',
-                'A tracked Git diff alone omits untracked content.',
-                'Require a new checkpoint and fresh applicable GO after any source change to a run that requires GO.',
-                'List pending checks and identify every unexecuted proof.',
-                'Make no final completion or pass claim in this intermediate request.',
-                'Keep all applicable final test and check requirements binding.',
-                'A checkpoint grants zero test execution authority; apply the execution admission rules above and the brief.',
-                'An exact-path exception or register entry named in a Chief/CoC brief may use an already applicable same-guarantee authority route.',
-                'Verify the owning predicate, exact path, entry, reason, and unchanged guarantees.',
-                'Send the driver the quoted applicable existing authority clause and exact approved scope before applying the scoped edit.',
-                'Internal reasoning alone does not satisfy this driver-visible requirement.',
-                'Use an existing standing, council/Chief, or owner-event route; retain every applicable provenance and fixed-event check.',
-                'Bare naming supplies zero authority.',
-                'Preserve higher-priority prohibitions, effective denials, security/resource policy, and protected holds under every route.',
-            ):
-                with self.subTest(path=name, phrase=phrase):
-                    self.assertIn(phrase, text)
+        text = (SHIP / 'references/writer.md').read_text()
+        for phrase in (
+            'A CoC decision never covers product, billing, security-policy, architecture, resource, host, or spend bounds;',
+            'You may return a frozen source checkpoint to request a GO for a run that requires GO.',
+            'Report the exact worktree, branch, base/HEAD SHAs, changed paths, file hashes, and complete diff digest.',
+            'Include staged, unstaged, and relevant untracked content in the path inventory, file hashes, and complete scoped content fingerprint.',
+            'A tracked Git diff alone omits untracked content.',
+            'Require a new checkpoint and fresh applicable GO after any source change to a run that requires GO.',
+            'List pending checks and identify every unexecuted proof.',
+            'Make no final completion or pass claim in this intermediate request.',
+            'Keep all applicable final test and check requirements binding.',
+            'A checkpoint grants zero test execution authority; apply the execution admission rules above and the brief.',
+            'An exact-path exception or register entry named in a Chief/CoC brief may use an already applicable same-guarantee authority route.',
+            'Verify the owning predicate, exact path, entry, reason, and unchanged guarantees.',
+            'Send the driver the quoted applicable existing authority clause and exact approved scope before applying the scoped edit.',
+            'Internal reasoning alone does not satisfy this driver-visible requirement.',
+            'Use an existing standing, council/Chief, or owner-event route; retain every applicable provenance and fixed-event check.',
+            'Bare naming supplies zero authority.',
+            'Preserve higher-priority prohibitions, effective denials, security/resource policy, and protected holds under every route.',
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, text)
 
 
 class ScopedDecisionRouteTests(unittest.TestCase):
     ship = ROOT / 'plugins/ship'
     reference = ship / 'skills/ship/references/owner-decisions.md'
-    lanes = ('driver.md', 'driver--sol.md', 'writer--sol.md', 'writer--fable52.md')
-    reviewers = ('reviewer--sol.md', 'reviewer--opus.md')
+    lanes = ('agents/driver.md', 'agents/driver--sol.md', 'references/writer.md')
     skill = ship / 'skills/ship/SKILL.md'
 
     def check_route(self, heading, clauses):
@@ -130,14 +128,16 @@ class ScopedDecisionRouteTests(unittest.TestCase):
             'Keep every other Input call under the ban',
             'Preserve reviewer MCP denials, all independent hook and tool restrictions, and every effective refusal',
         ))
-        for path in (self.skill, *(self.ship / 'agents' / name for name in self.lanes)):
+        for path in (self.skill, *(self.ship / name for name in self.lanes)):
             with self.subTest(path=path):
                 self.assertIn('owner-decisions.md#scoped-owner-event-verification', path.read_text())
+        for name in ('reviewer.md', 'panel-reviewer.md'):
+            with self.subTest(reviewer=name):
+                text = (self.ship / 'references' / name).read_text()
+                self.assertNotIn('owner-decisions.md#scoped-owner-event-verification', text)
         for path in (self.ship / 'agents').glob('reviewer--*.md'):
             with self.subTest(reviewer=path.name):
-                text = path.read_text()
-                self.assertNotIn('owner-decisions.md#scoped-owner-event-verification', text)
-                self.assertIn('tools: Read, Grep, Glob, LSP, WebFetch, WebSearch\n', text)
+                self.assertIn('tools: Read, Grep, Glob, LSP, WebFetch, WebSearch\n', path.read_text())
 
 
 if __name__ == '__main__':

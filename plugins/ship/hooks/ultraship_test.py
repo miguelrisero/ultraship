@@ -64,10 +64,6 @@ with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory(dir=os.en
     ruff_remainder = ('uv run --frozen --directory backend/api ruff check --fix tests/integration/test_approval_expiry.py'
                       ' && uv run --frozen --directory backend/api ruff format tests/integration/test_approval_expiry.py')
 
-    assert denied(hook('pre', {'tool_name': 'Agent', 'tool_input': {'subagent_type': 'ship:reviewer--sol', 'model': 'opus'}}, env))
-    assert not denied(hook('pre', {'tool_name': 'Agent', 'tool_input': {'subagent_type': 'ship:reviewer--sol'}}, env))
-    assert not denied(hook('pre', {'tool_name': 'Agent', 'tool_input': {'subagent_type': 'Explore', 'model': 'haiku'}}, env))
-
     for agent in ['ship:writer--sol', 'ship:writer--sonnet', 'ship:writer--fable52']:
         destination_cases = ('setup.py', 'pkg/sitecustomize.py', 'pkg/usercustomize/__init__.py',
                              'lib/python3.13/x.py', 'x.pth', 'x.toml', 'lib/x.py', 'python3.13/x.py')
@@ -214,12 +210,6 @@ with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory(dir=os.en
     for action in ['get_input', 'list_inputs', 'get_input_events']:
         assert not denied(hook('pre', {**writer, 'tool_name': f'mcp__bettercoding__{action}'}, env)), action
 
-    researcher = {'agent_type': 'ship:researcher--luna', 'agent_id': 'r1', 'tool_name': 'mcp__fff__grep', 'tool_input': {}}
-    for _ in range(40):
-        assert not denied(hook('pre', researcher, env))
-    assert denied(hook('pre', researcher, env))
-    assert not denied(hook('pre', {**researcher, 'agent_id': 'r2'}, env))
-
 print('ultraship hooks: ok')
 
 
@@ -300,23 +290,6 @@ class CompoundReadHookTests(unittest.TestCase):
 
     def test_compound_search_field_separator(self):
         for command in (self.search, self.search.replace('awk -F/', 'awk -F:')):
-            with self.subTest(command=command):
-                self.assertEqual(self.pre(command), {})
-
-    def test_pgrep_full_wait_loop_is_refused(self):
-        for command in ('while pgrep -f battery.sh; do sleep 30; done',
-                        'until ! pgrep -fl x >/dev/null; do sleep 5; done',
-                        'while true; do pgrep -af x || break; sleep 5; done',
-                        'while [ -n "$(pgrep -f x)" ]; do sleep 5; done'):
-            with self.subTest(command=command):
-                for reason in ('`tail --pid=<pid> -f /dev/null`', 'wait for CI with `skills/ship/scripts/watch-checks.sh`',
-                               'Rule: pgrep wait loop.'):
-                    self.assert_refused(command, reason)
-
-    def test_lone_pgrep_full_and_plain_pgrep_loop_are_allowed(self):
-        for command in ('pgrep -f battery.sh', 'while pgrep battery; do sleep 5; done',
-                        'while true; do sleep 5; done; pgrep -f x',
-                        'while pgrep -Gstaff node; do sleep 5; done', 'while pgrep -Fpidfile; do sleep 5; done'):
             with self.subTest(command=command):
                 self.assertEqual(self.pre(command), {})
 

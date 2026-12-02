@@ -20,6 +20,9 @@ LEDGER_AGENTS = sorted(path for path in (ROOT / 'plugins/ship/agents').glob('*.m
                        if ultraship.LEDGER_ROLES.match(path.stem))
 
 
+WRITER_REFERENCE = 'plugins/ship/references/writer.md'
+
+
 def read(name):
     return (ROOT / name).read_text()
 
@@ -969,7 +972,9 @@ class ReviewerSearchTests(unittest.TestCase):
         self.assertEqual(retry, 'Retry in a form that meets the rule above, or continue independent work. '
                          'If the step stays blocked, send one line to the role named above, else to your superior.')
         rule = reason[reason.index('no `~`'):reason.index(' Report the blocked scope')]
-        agents = LEDGER_AGENTS
+        agents = [path for path in LEDGER_AGENTS if not path.stem.startswith('reviewer--')] + [
+            ROOT / 'plugins/ship/references' / name for name in ('reviewer.md', 'panel-reviewer.md')
+        ]
         self.assertTrue(agents)
         for path in agents + [ROOT / 'plugins/ship/skills/panel/SKILL.md',
                               ROOT / 'plugins/ship/skills/ship/references/pipeline.md']:
@@ -1060,15 +1065,6 @@ class ReviewerSearchTests(unittest.TestCase):
         decision = self.decision('Bash', {'command': 'git push origin HEAD'}, 'ship:writer--sol')
         self.assertEqual(decision['permissionDecision'], 'deny')
         self.assertIn('Writers never push', decision['permissionDecisionReason'])
-        decision = self.decision('Agent', {'subagent_type': 'ship:reviewer--sol', 'model': 'opus'})
-        self.assertEqual(decision['permissionDecision'], 'deny')
-        self.assertIn('ship agents pin their own model.', decision['permissionDecisionReason'])
-        with tempfile.TemporaryDirectory(dir=ROOT.parent) as state, patch.object(ultraship, 'STATE', Path(state)):
-            for _ in range(40):
-                self.assertEqual(self.decision('Grep', {'pattern': 'identifier'}, 'ship:researcher--luna'), {})
-            decision = self.decision('Grep', {'pattern': 'identifier'}, 'ship:researcher--luna')
-            self.assertEqual(decision['permissionDecision'], 'deny')
-            self.assertIn('Research budget of 40 discovery calls is spent.', decision['permissionDecisionReason'])
 
     def test_dispatch_contract_covers_replacements_and_failed_searches(self):
         self.assertIn('[reviewer search rules](../ship/references/pipeline.md#reviewer-search-rules)',
@@ -1092,68 +1088,64 @@ class ReviewerSearchTests(unittest.TestCase):
 
 
 class ExecutionPolicyTests(unittest.TestCase):
-    def test_each_writer_scopes_migration_checks_and_gates_make_test_targets(self):
+    def test_writer_scopes_migration_checks_and_gates_make_test_targets(self):
         requirement = 'Run `make api-migrations-check` only when the diff adds a migration, never as a heredoc, and without the slot gate. Run `make api-test`, `make api-test-all`, `make app-test` and `make e2e` only through the installed slot gate.'
-        for name in ('writer--sol.md', 'writer--fable52.md'):
-            text = read('plugins/ship/agents/' + name)
-            admission = text.partition('### Execution admission and cleanup\n')[2].split('\n### ', 1)[0]
-            with self.subTest(path=name):
-                self.assertEqual(admission.splitlines().count(requirement), 1)
+        text = read(WRITER_REFERENCE)
+        admission = text.partition('### Execution admission and cleanup\n')[2].split('\n### ', 1)[0]
+        with self.subTest(path=WRITER_REFERENCE):
+            self.assertEqual(admission.splitlines().count(requirement), 1)
 
-    def test_each_writer_requires_plain_checks(self):
-        for name in ('writer--sol.md', 'writer--fable52.md'):
-            text = read('plugins/ship/agents/' + name)
-            admission = text.partition('### Execution admission and cleanup\n')[2].split('\n### ', 1)[0]
-            with self.subTest(path=name):
-                self.assertEqual(admission.splitlines().count(
-                    'Run each check as its own plain command, with no inline interpreter code.'), 1)
+    def test_writer_requires_plain_checks(self):
+        text = read(WRITER_REFERENCE)
+        admission = text.partition('### Execution admission and cleanup\n')[2].split('\n### ', 1)[0]
+        with self.subTest(path=WRITER_REFERENCE):
+            self.assertEqual(admission.splitlines().count(
+                'Run each check as its own plain command, with no inline interpreter code.'), 1)
 
-    def test_each_writer_distinguishes_ordinary_admission_from_special_gos(self):
-        for name in ('writer--sol.md', 'writer--fable52.md'):
-            text = read('plugins/ship/agents/' + name)
-            admission = text.partition('### Execution admission and cleanup\n')[2].split('\n### ', 1)[0]
-            for requirement in (
-                'c20baa02-2a62-4a89-93c9-18b2efd44bbd',
-                '2adecd1d-fa79-4c29-9baa-2837ba17395c',
-                'Run ordinary touched-file pytest or vitest without a per-run CoC GO or GO launcher-hash packet.',
-                'Admit every run through the installed, checksum-pinned `slot_gate.sh` implementation and its recognized `battery*.sh` child.',
-                'Preserve load, capacity, RAM, disk, runtime caps, timing exclusion, isolated stacks, and cleanup requirements.',
-                'Require GO for mutation batteries, timing runs, and shared-database runs; retain paid-run GOs and spending caps.',
-                'Honor a no-run brief and every effective permission denial.',
-                'The CoC can always issue a GO to unblock a stuck lane or chief within existing authority.',
-                'A GO overrides no permission denial, approval hold, publication rule, or customer safety rule.',
-            ):
-                with self.subTest(path=name, requirement=requirement):
-                    self.assertIn(requirement, admission)
-            self.assertNotIn('wait for a GO permitted by the brief', text)
+    def test_writer_distinguishes_ordinary_admission_from_special_gos(self):
+        text = read(WRITER_REFERENCE)
+        admission = text.partition('### Execution admission and cleanup\n')[2].split('\n### ', 1)[0]
+        for requirement in (
+            'c20baa02-2a62-4a89-93c9-18b2efd44bbd',
+            '2adecd1d-fa79-4c29-9baa-2837ba17395c',
+            'Run ordinary touched-file pytest or vitest without a per-run CoC GO or GO launcher-hash packet.',
+            'Admit every run through the installed, checksum-pinned `slot_gate.sh` implementation and its recognized `battery*.sh` child.',
+            'Preserve load, capacity, RAM, disk, runtime caps, timing exclusion, isolated stacks, and cleanup requirements.',
+            'Require GO for mutation batteries, timing runs, and shared-database runs; retain paid-run GOs and spending caps.',
+            'Honor a no-run brief and every effective permission denial.',
+            'The CoC can always issue a GO to unblock a stuck lane or chief within existing authority.',
+            'A GO overrides no permission denial, approval hold, publication rule, or customer safety rule.',
+        ):
+            with self.subTest(path=WRITER_REFERENCE, requirement=requirement):
+                self.assertIn(requirement, admission)
+        self.assertNotIn('wait for a GO permitted by the brief', text)
 
-    def test_each_writer_limits_escalation_to_owned_groups_after_term_grace(self):
-        for name in ('writer--sol.md', 'writer--fable52.md'):
-            text = read('plugins/ship/agents/' + name)
-            for requirement in (
-                'Verify the caller started each target process group and recheck its boot/start identity before every signal.',
-                'Send TERM first. Allow the existing TERM grace period before SIGKILL to a surviving caller-owned process group.',
-                "Never signal another caller's process or a reused PID/PGID.",
-                'Apply this boundary to cleanup commands and repository process helpers; preserve their existing grace periods and runtime caps.',
-                'Require actual ownership evidence in reviewed launcher cleanup; a command string supplies zero process-group ownership proof.',
-                'Refuse unknown or unowned targets and raw `timeout -k` commands without that proof; preserve the command lint refusal.',
-            ):
-                with self.subTest(path=name, requirement=requirement):
-                    self.assertIn(requirement, text)
-            self.assertNotIn('no SIGKILL', text)
+    def test_writer_limits_escalation_to_owned_groups_after_term_grace(self):
+        text = read(WRITER_REFERENCE)
+        for requirement in (
+            'Verify the caller started each target process group and recheck its boot/start identity before every signal.',
+            'Send TERM first. Allow the existing TERM grace period before SIGKILL to a surviving caller-owned process group.',
+            "Never signal another caller's process or a reused PID/PGID.",
+            'Apply this boundary to cleanup commands and repository process helpers; preserve their existing grace periods and runtime caps.',
+            'Require actual ownership evidence in reviewed launcher cleanup; a command string supplies zero process-group ownership proof.',
+            'Refuse unknown or unowned targets and raw `timeout -k` commands without that proof; preserve the command lint refusal.',
+        ):
+            with self.subTest(path=WRITER_REFERENCE, requirement=requirement):
+                self.assertIn(requirement, text)
+        self.assertNotIn('no SIGKILL', text)
 
     def test_driver_ship_and_chief_inherit_the_execution_contract(self):
         for name in ('driver.md', 'driver--sol.md'):
             text = read('plugins/ship/agents/' + name)
             with self.subTest(path=name):
-                self.assertIn('[execution admission and cleanup](writer--sol.md#execution-admission-and-cleanup)', text)
+                self.assertIn('[execution admission and cleanup](../references/writer.md#execution-admission-and-cleanup)', text)
                 self.assertIn('including paid-run GOs and caps', text)
                 self.assertIn('caller-owned TERM-grace boundary', text)
                 self.assertNotIn('no SIGKILL', text)
         ship = read('plugins/ship/skills/ship/SKILL.md')
-        self.assertIn('[execution admission and cleanup](../../agents/writer--sol.md#execution-admission-and-cleanup)', ship)
+        self.assertIn('[execution admission and cleanup](../../references/writer.md#execution-admission-and-cleanup)', ship)
         chief = read('plugins/chief/skills/run/SKILL.md')
-        self.assertIn("installed ship plugin's `agents/writer--sol.md` execution admission and cleanup contract", chief)
+        self.assertIn("installed ship plugin's `references/writer.md` execution admission and cleanup contract", chief)
         self.assertIn('[canonical push and contact safeguards](references/landing.md#canonical-push-and-contact-safeguards)', chief)
 
     def test_lane_gate_prohibition_preserves_canonical_publication_safeguards(self):
@@ -1174,7 +1166,7 @@ class ExecutionPolicyTests(unittest.TestCase):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, policy)
 
-    def test_each_writer_carries_the_same_scoped_native_file_recipe(self):
+    def test_writer_carries_the_scoped_native_file_recipe(self):
         import re
 
         requirements = (
@@ -1209,35 +1201,27 @@ class ExecutionPolicyTests(unittest.TestCase):
                 'zero affected-retry authority',
             )),
         )
-        sections = []
-        for name in ('writer--sol.md', 'writer--fable52.md'):
-            with self.subTest(path=name):
-                text = read('plugins/ship/agents/' + name)
-                heading = '\n### Native file edits\n'
-                section = re.split(r'\n#{1,3} ', text.partition(heading)[2], maxsplit=1)[0]
-                sections.append(section)
-                self.assertIn(heading, text, f'{name}: requires the Native file edits section')
-                self.assertIn(
-                    'After a hook denies only the method of an ordinary-file edit, '
-                    'use native Edit for the approved text, then commit as a separate step.',
-                    section,
-                    f'{name}: requires the method-denial retry in the recipe',
-                )
-                normalized = ' '.join(section.lower().replace('`', '').split())
-                for message, phrases in requirements:
-                    for phrase in phrases:
-                        with self.subTest(requirement=message, phrase=phrase):
-                            self.assertIn(phrase, normalized, f'{name}: {message}; missing {phrase!r}')
-                first_step = re.search(r'(?m)^[ \t]*\d+[.)][ \t]+', section)
-                self.assertIsNotNone(first_step, f'{name}: requires numbered native-file steps')
-                warning = ' '.join(section[:first_step.start()].lower().replace('`', '').split())
-                for phrase in requirements[4][1]:
-                    with self.subTest(warning_phrase=phrase):
-                        self.assertIn(
-                            phrase, warning,
-                            f'{name}: the complete refusal warning must precede the first numbered step',
-                        )
-        self.assertEqual(
-            len(set(sections)), 1,
-            'All writers must carry identical Native file edits sections',
+        text = read(WRITER_REFERENCE)
+        heading = '\n### Native file edits\n'
+        section = re.split(r'\n#{1,3} ', text.partition(heading)[2], maxsplit=1)[0]
+        self.assertIn(heading, text, f'{WRITER_REFERENCE}: requires the Native file edits section')
+        self.assertIn(
+            'After a hook denies only the method of an ordinary-file edit, '
+            'use native Edit for the approved text, then commit as a separate step.',
+            section,
+            f'{WRITER_REFERENCE}: requires the method-denial retry in the recipe',
         )
+        normalized = ' '.join(section.lower().replace('`', '').split())
+        for message, phrases in requirements:
+            for phrase in phrases:
+                with self.subTest(requirement=message, phrase=phrase):
+                    self.assertIn(phrase, normalized, f'{WRITER_REFERENCE}: {message}; missing {phrase!r}')
+        first_step = re.search(r'(?m)^[ \t]*\d+[.)][ \t]+', section)
+        self.assertIsNotNone(first_step, f'{WRITER_REFERENCE}: requires numbered native-file steps')
+        warning = ' '.join(section[:first_step.start()].lower().replace('`', '').split())
+        for phrase in requirements[4][1]:
+            with self.subTest(warning_phrase=phrase):
+                self.assertIn(
+                    phrase, warning,
+                    f'{WRITER_REFERENCE}: the complete refusal warning must precede the first numbered step',
+                )

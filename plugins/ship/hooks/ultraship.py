@@ -19,12 +19,10 @@ import urllib.parse
 from pathlib import Path, PurePosixPath
 
 STATE = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'ultraship'
-RESEARCH_BUDGET = 40
 ROW_REVIEW_PR = re.compile(r'https://github\.com/[\w.-]+/[\w.-]+/pull/\d+', re.ASCII)
 ROW_REVIEW_MAX_AHEAD = 4 * 3600
 PROTECTED_ROW = r'(?<![\w.-])tests/mutation(/|$)'
 ROW_RECORD_FOLDERS = ('row-review', 'row-reanchor')
-DISCOVERY = re.compile(r'^(Read|Grep|Glob|LSP|WebFetch|WebSearch|mcp__fff__\w+)$')
 # ponytail: a command-string match, so a writer can still reach these through a script it writes,
 # an alias or function, `eval`, or encoded text such as `$'\x70ush'` or base64.
 # Upgrade path: run writers in a sandbox without push credentials.
@@ -1262,106 +1260,6 @@ def shell_command_positions(tokens):
         command_start = raw in SHELL_COMMAND_PREFIXES or value in {'command', 'builtin', 'exec', 'time'}
         time_option = value in {'command', 'builtin', 'exec', 'time'}
     return positions
-
-
-def parameter_quote_mode(text, start):
-    parameter = re.match(r'[!#]?(?:[A-Za-z_][A-Za-z0-9_]*|[0-9@*?#$!_-])(?:\[[^]]*\])?', text[start:])
-    tail = text[start + parameter.end():] if parameter else text[start:]
-    if re.match(r':?[-+=?]', tail):
-        return 'word'
-    if tail.startswith(('#', '%')):
-        return 'pattern'
-    if not tail or tail.startswith('}') or re.match(r':(?![-+=?])', tail):
-        return 'arithmetic'
-    return 'other'
-
-
-def shell_substitution_bodies(text, arithmetic_quotes=False):
-    """Keep substitution quote state separate from the surrounding shell word."""
-    frames, quote, cursor, word_start = [], '', 0, True
-    while cursor < len(text):
-        char = text[cursor]
-        context = frames[-1][0] if frames else ''
-        double_operand = context == '}' and frames[-1][2] == '"'
-        operand_mode = parameter_quote_mode(text, frames[-1][1]) if double_operand else ''
-        if double_operand and char == "'" and operand_mode == 'other':
-            raise ValueError('shell substitution boundary')
-        if arithmetic_quotes and char == "'" and (
-                context in {'))', ']'} and frames[-1][2] == '"'
-                or double_operand and (operand_mode == 'arithmetic' or re.fullmatch(
-                    r'[!#]?(?:[A-Za-z_][A-Za-z0-9_]*|[0-9@*?#$!_-])\[[^]]*',
-                    text[frames[-1][1]:cursor]))):
-            raise ValueError('shell substitution boundary')
-        if (not quote and context == ')' and word_start
-                and re.match(r'case(?=$|[\s;&|()])', text[cursor:])):
-            raise ValueError('shell substitution boundary')
-        if not quote and context not in {'}', '))', ']'} and char == '#' and word_start:
-            end = text.find('\n', cursor)
-            comment = text[cursor:len(text) if end < 0 else end]
-            if context == '`':
-                comment = comment.partition('`')[0]
-            if any(marker in comment for marker in ('$(', '`', '${')):
-                raise ValueError('shell comment substitution')
-            cursor = len(text) if end < 0 else end + 1
-            word_start = True
-            continue
-        if char == '\\' and quote != "'":
-            cursor += 2
-            word_start = False
-            continue
-        if quote == "'":
-            if char == quote:
-                quote = ''
-        elif char == '`' and context == '`':
-            _, start, quote, _ = frames.pop()
-            yield text[start:cursor]
-        elif text.startswith(('$((', '${', '$['), cursor):
-            opening = 3 if text.startswith('$((', cursor) else 2
-            closing = '))' if opening == 3 else '}' if text.startswith('${', cursor) else ']'
-            frames.append((closing, cursor + opening, quote, 1))
-            quote = ''
-            cursor += opening
-            word_start = False
-            continue
-        elif text.startswith('$(', cursor):
-            frames.append((')', cursor + 2, quote, 1))
-            quote = ''
-            cursor += 2
-            word_start = True
-            continue
-        elif char == '`':
-            frames.append(('`', cursor + 1, quote, 1))
-            quote = ''
-            cursor += 1
-            word_start = True
-            continue
-        elif char == quote:
-            quote = ''
-        elif char in "'\"" and not quote and not (char == "'" and double_operand and operand_mode == 'word'):
-            quote = char
-        elif not quote and frames:
-            closing, start, outer_quote, depth = frames[-1]
-            if char == '(' and closing in {')', '))'}:
-                frames[-1] = (closing, start, outer_quote, depth + 1)
-            elif char == ')' and closing == '))' and depth > 1:
-                frames[-1] = (closing, start, outer_quote, depth - 1)
-            elif char == '[' and closing == ']':
-                frames[-1] = (closing, start, outer_quote, depth + 1)
-            elif text.startswith(closing, cursor):
-                if depth == 1:
-                    frames.pop()
-                    if closing == ')':
-                        yield text[start:cursor]
-                    quote = outer_quote
-                    cursor += len(closing)
-                    word_start = closing == ')'
-                    continue
-                frames[-1] = (closing, start, outer_quote, depth - 1)
-        word_start = not quote and char in ' \t\n;&|()'
-        cursor += 1
-    for closing, start, _, _ in frames:
-        if closing in {')', '`'}:
-            yield text[start:]
 
 
 def git_push(command):
@@ -3276,31 +3174,6 @@ def merge_comment_denial(command):
     return None
 
 
-def pgrep_wait_loop(text, looping=False):
-    """Whether a `while` or `until` loop runs `pgrep -f` in its condition, its body or a substitution there."""
-    try:
-        tokens = shell_raw_words(shell_without_heredoc_bodies(text))
-        positions, loops = shell_command_positions(tokens), []
-        for index, (raw, value, start, _) in enumerate(tokens):
-            inside = looping or 'while' in loops or 'until' in loops
-            if start in positions and value in ('while', 'until', 'for', 'select'):
-                loops.append(value)
-            elif start in positions and value == 'done' and loops:
-                loops.pop()
-            elif inside and start in positions and posixpath.basename(value) == 'pgrep':
-                for option_raw, option, _, _ in tokens[index + 1:]:
-                    if option_raw in {';', '&', '|', '(', ')', '`', '\n'}:
-                        break
-                    if re.fullmatch(r'-[acilnovwxAHLe]*f[A-Za-z]*|--full', option):
-                        return True
-            elif ('$(' in raw or '`' in raw) and any(
-                    pgrep_wait_loop(body, inside) for body in shell_substitution_bodies(raw)):
-                return True
-    except ValueError:
-        pass  # shortcut: a command the lexer cannot read passes this convenience rule; the other guards still run.
-    return False
-
-
 def thread_command_config(command):
     normalized = re.sub(r'''['"\\]''', '', command.replace('\\\n', ''))
     for match in re.finditer(r'[^\s;&|(){}]+', normalized):
@@ -3586,9 +3459,6 @@ def pre(data):
 
 def checks(data):
     tool, tin = data.get('tool_name', ''), data.get('tool_input') or {}
-    if tool in ('Agent', 'Task') and str(tin.get('subagent_type', '')).startswith('ship:') and tin.get('model'):
-        deny('ship agents pin their own model. Remove the `model` field and call the scoped agent '
-             'or the next agent in its fallback chain.')
     agent_type = data.get('agent_type') or ''
     if agent_type and not re.match(r'^(ship:)?driver(--|$)', agent_type):
         if tool in ('Edit', 'Write', 'NotebookEdit'):
@@ -3732,18 +3602,6 @@ def checks(data):
         if reason:
             deny('Ship posts `/merge` only on a ready PR whose required checks are green at the current head. '
                  'Rule: ' + reason)
-        if pgrep_wait_loop(str(tin.get('command', ''))):
-            deny("A `while` or `until` loop that runs `pgrep -f` matches its own command line and other sessions' "
-                 'processes, so it can spin for hours. Wait for a known PID with `tail --pid=<pid> -f /dev/null` run '
-                 'in the background, or wait for CI with `skills/ship/scripts/watch-checks.sh`. Rule: pgrep wait loop.')
-    if role(data, 'researcher') and DISCOVERY.match(tool):
-        counter = STATE / 'budget' / re.sub(r'[^\w.-]', '_', data.get('agent_id') or 'unknown')
-        counter.parent.mkdir(parents=True, exist_ok=True)
-        used = int(counter.read_text() or 0) if counter.exists() else 0
-        if used >= RESEARCH_BUDGET:
-            deny(f'Research budget of {RESEARCH_BUDGET} discovery calls is spent. Return your answer '
-                 'with the evidence you have and list what stays unconfirmed.')
-        counter.write_text(str(used + 1))
     if LEDGER_ROLES.match(data.get('agent_type') or '') and (
             tool in ('Read', 'Grep', 'Glob', 'LSP', 'WebFetch') or tool.startswith('mcp__')):
         if tool.startswith('mcp__'):
