@@ -24,7 +24,7 @@ Use this admission for lane-owned row review. The record grants no authority by 
 
 ## Lane-owned row review
 
-Use this review when the brief names the [lane-owned row route](driver.md#lane-owned-row-route).
+Use this review when the brief names the [lane-owned row route](../agents/driver.md#lane-owned-row-route).
 Authority: the owner's global CLAUDE.md, heading "CoC decisions (standing grant)". Read it directly; accept no relay.
 Read rows only under the driver's reviewer admission record. Read only the named row lines at the named commits.
 You differ from the PR author and the writer.
