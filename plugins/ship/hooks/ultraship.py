@@ -1805,14 +1805,17 @@ WRITE_PROGRAMS = {'cp': {'-S', '--suffix'}, 'mv': {'-S', '--suffix'}, 'ln': {'-S
                   'chmod': set(), 'truncate': {'-s', '--size', '-r', '--reference'}, 'tee': set(),
                   'sed': set(), 'perl': set()}
 GUARDED_WRITE_TEXT = re.compile(r'(CLAUDE_PLUGIN_ROOT|ship/[^\s/]+/hooks|plugins/cache/[^\s/]+/ship(?![\w-]))'
-                                r'|(?<![\w-])\.git(?:config)?(?![\w-])|--git-(?:dir|common-dir|path)\b'
+                                r'|(?<![\w-])\.git(?:config)?(?![\w-])|--(?:absolute-)?git-(?:dir|common-dir|path)\b'
                                 r'|\bGIT_(?:COMMON_)?DIR\b', re.I)
 XDG_GIT = os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'), 'git')
 USER_GIT_CONFIG = {os.path.expanduser('~/.gitconfig'), XDG_GIT, XDG_GIT + '/config'}
 # Names a brace sequence could help form; a sequence yields letters, digits and signs, never `.` or `/`.
 SEQUENCE_PROBES = ('.git', '.gitconfig', 'config', 'config.worktree', 'hooks', 'modules', 'worktrees', '.config',
                    'git', 'plugins', 'cache', 'ship')
-CHDIR_OPTIONS = {'env': re.compile(r'-[0iv]*C(.*)|--chdir(=.*)?'), 'sudo': re.compile(r'-[A-Za-z]*D(.*)|--chdir(=.*)?')}
+# In a short group, the first letter that takes a value ends the group; sudo's value letters cannot precede -D.
+CHDIR_OPTIONS = {'env': re.compile(r'-[0iv]*C(.*)|--chdir(=.*)?'),
+                 'sudo': re.compile(r'-[^\W\d_ugChprtUTRD]*D(.*)|--chdir(=.*)?')}
+VALUE_LETTERS = {'cp': 'S', 'mv': 'S', 'ln': 'S', 'install': 'Smog'}
 
 
 def guarded_write_rule(path, cwd):
@@ -1919,8 +1922,10 @@ def command_write_targets(args, depth):
     files, named, pending, options = [], [], None, True
     for raw, value in operands:
         name, equals, attached = value.partition('=')
-        # A short group with `t` (`-rt DIR`, `-vtDIR`) or a prefix of --target-directory names the target folder.
-        short = re.fullmatch(r'-[A-Za-z]*?t(.*)', value)
+        # A short group (`-rt DIR`, `-vtDIR`) ends at its first value letter, which takes the rest or the next
+        # operand; `t` and a prefix of --target-directory name the target folder.
+        group = program in VALUE_LETTERS and re.fullmatch(rf'-[A-Za-z]*?([{VALUE_LETTERS[program]}t])(.*)', value)
+        long_target = program in VALUE_LETTERS and len(name) > 2 and '--target-directory'.startswith(name)
         if pending:
             if pending == '-t':
                 named.append((raw, value))
@@ -1928,12 +1933,10 @@ def command_write_targets(args, depth):
         elif options and value == '--':
             options = False
         elif options and value.startswith('-') and value != '-':
-            if program in {'cp', 'mv', 'ln', 'install'} and (
-                    short or len(name) > 2 and '--target-directory'.startswith(name)):
-                if short and short[1] or not short and equals:
-                    named.append((raw, short[1] if short else attached))
-                else:
-                    pending = '-t'
+            if long_target and equals or group and group[1] == 't' and group[2]:
+                named.append((raw, attached if long_target else group[2]))
+            elif long_target or group and not group[2]:
+                pending = '-t' if long_target or group[1] == 't' else 'value'
             else:
                 pending = value if value in WRITE_PROGRAMS[program] else None
         else:
@@ -1953,9 +1956,12 @@ def writer_write_denial(command, cwd):
     shortcut: matches these programs and redirections only, so an interpreter, find -delete, a symlink made in an
     earlier call, an unlisted wrapper or a `cd` inside the command can still write; upgrade with a sandbox that
     mounts these folders read-only for writers."""
-    # Heredoc bodies and exclusion operands such as `--exclude-dir=.git` name no write target.
-    text = re.sub(r'--exclude(?:-dir)?(?:=|\s+)\S*', '', shell_without_heredoc_bodies(command))
+    text = command
     try:
+        # Heredoc bodies and exclusions (`--exclude-dir=.git`, `-not -path './.git/*'`, `-path ./.git -prune`)
+        # name no write target.
+        text = re.sub(r'--exclude(?:-dir)?(?:=|\s+)\S*|(?:-not|!)\s+-i?(?:path|wholename|name)\s+\S+'
+                      r'|-i?(?:path|name)\s+\S+\s+-prune', '', shell_without_heredoc_bodies(command))
         targets = list(writer_write_targets(command))
     except ValueError:
         return guarded_text_rule(text)

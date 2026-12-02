@@ -1540,14 +1540,18 @@ class WriterGuardedWriteTests(unittest.TestCase):
     def test_writer_git_path_queries_and_pwd_globs_fail_closed(self):
         self.assert_denied(('cp s "$(git rev-parse --git-path hooks)/pre-commit"',
                             'echo x >> "$(git rev-parse --git-common-dir)/config"', 'echo x > "$GIT_DIR/config"',
-                            'cp x "$PWD"/.g*/config'), 'git control file write rule')
+                            'cp x "$PWD"/.g*/config', 'cp x "$(git rev-parse --absolute-git-dir)/hooks/pre-commit"'),
+                           'git control file write rule')
         self.assert_allowed(('echo x > "$(git rev-parse --show-toplevel)/notes.txt"', 'git rev-parse --git-path hooks',
                              'cp x "$PWD"/build/'))
 
     def test_writer_bundled_target_folder_options_name_the_target(self):
         self.assert_denied(('cp -rt .git/hooks x', 'ln -st .git/hooks /tmp/h', 'cp -vt.git/hooks x',
-                            'mv --target=.git/hooks x', 'install --ta .git/hooks x'), 'git control file write rule')
-        self.assert_allowed(('cp -rt /tmp/out .git/hooks', 'cp -v .git/config /tmp/x', 'ln -st /tmp/out .git/config'))
+                            'mv --target=.git/hooks x', 'install --ta .git/hooks x', 'cp -Stmp x .git/config',
+                            'install -gstaff h .git/hooks/x', 'cp x .git/config -vS .bak', 'sudo -nD .git tee config'),
+                           'git control file write rule')
+        self.assert_allowed(('cp -rt /tmp/out .git/hooks', 'cp -v .git/config /tmp/x', 'ln -st /tmp/out .git/config',
+                             'sudo -uD.git tee config'))
 
     def test_writer_cannot_write_nested_or_user_git_config(self):
         self.assert_denied(('echo x > .git/modules/sub/config', 'cp x .git/modules/sub/hooks/pre-commit',
@@ -1559,8 +1563,11 @@ class WriterGuardedWriteTests(unittest.TestCase):
         self.assert_allowed((
             "grep -rl old --exclude-dir=.git . | xargs sed -i 's/old/new/g'", "sed -i '/\\.git$/d' .dockerignore",
             "sed -i 's#${CLAUDE_PLUGIN_ROOT}/a#${CLAUDE_PLUGIN_ROOT}/b#' plugins/ship/skills/ship/SKILL.md",
-            "cat > \"$out\" <<'EOF'\nsee .git/hooks/ and .git/config\nEOF\n"))
+            "cat > \"$out\" <<'EOF'\nsee .git/hooks/ and .git/config\nEOF\n",
+            "find . -name '*.py' -not -path './.git/*' | xargs sed -i 's/a/b/g'",
+            "find . -path ./.git -prune -o -type f -print | xargs sed -i 's/a/b/'"))
         self.assert_denied(("sed -i 's/$/x/' .git/config", 'echo .git/config | xargs sed -i s/a/b/',
+                            'find . -path ./.git | xargs sed -i s/a/b/',
                             "out=.git/config; cat > \"$out\" <<'EOF'\nx\nEOF\n"), 'git control file write rule')
 
     def test_writer_wrapper_folder_change_reaches_relative_targets(self):
