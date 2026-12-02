@@ -24,7 +24,7 @@ Apply the same product guards and permission limits to every reviewer.
 
 ## Canonical push and contact safeguards
 
-Forbid lane-made push, pacing, memory, disk, and time gates, including MAIN_DRIFT holds and arbitrary contact pacing. Require successful canonical `hostcheck.py admit` for resource admission within existing execution authority.
+Forbid lane-made push, pacing, memory, disk, and time gates, including MAIN_DRIFT holds and arbitrary contact pacing.
 Keep canonical repository and provider limits; honor GitHub rate limits and retry instructions.
 Use the installed ship plugin's `skills/ship/references/pipeline.md` step 9 before every authorized feature push.
 Preserve its credential-safe resolved destination preflight, permitted dry-run, explicit feature refspec, required local checks, and current-main integration requirements.

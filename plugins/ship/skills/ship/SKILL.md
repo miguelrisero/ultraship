@@ -72,8 +72,7 @@ Review every script that is not read-only before it runs.
 Every chief, lane, and ship brief contains zero copied mutation-check, anchor-check, or selector execution commands from repository documents or TOML headers.
 Before dispatch, inspect every brief for `DRY=1`, `--dry-run`, `check_mutation_anchors`, and `select_rows`.
 Remove execution instructions containing those literals; keep the prohibition in words only.
-The admitted battery STATIC part runs mutation checks, anchor checks, and selectors at the frozen head after GO.
-Preserve the host GO requirement and D1160 boundary.
+Mutation checks, anchor checks and selectors run only in the repository's mutation CI at the frozen head; briefs never carry their commands.
 D6575, 2026-10-29: CoC coordination direction, separate from actual owner receipts.
 
 ## Completion gate
