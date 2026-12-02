@@ -84,9 +84,9 @@ class NativePeerRoutingTests(unittest.TestCase):
             'plugins/ship/skills/ship/SKILL.md',
             'plugins/chief/skills/run/SKILL.md',
             'plugins/chief/skills/run/references/dispatch.md',
-            *(f'plugins/ship/agents/{name}.md' for name in (
-                'driver', 'driver--sol', 'writer--sol', 'writer--fable52',
-            )),
+            'plugins/ship/agents/driver.md',
+            'plugins/ship/agents/driver--sol.md',
+            'plugins/ship/references/writer.md',
         )
         for name in paths:
             with self.subTest(path=name):

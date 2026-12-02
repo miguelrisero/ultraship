@@ -80,7 +80,7 @@ Use the owner-event route only when the brief designates a current owner decisio
 The owner answer authorizes the edit; the driver or CoC serves as provenance verifier, without an additional Chief approval.
 A stale or missing citation supplies zero authority; record complete applicable authority and a reason before using an independent route.
 
-Prepare the verified record for the self-contained writer contract in [writer--sol](../../../agents/writer--sol.md) or [writer--fable52](../../../agents/writer--fable52.md).
+Prepare the verified record for the self-contained [writer contract](../../../references/writer.md).
 Send the complete verified record and exact scope in every owner-event brief, including briefs for tool-capable writers.
 Read `get_input` and reconcile answer events through `get_input_events` when needed.
 Bind the full Input/workspace UUIDs, current version, event id/hash, choice, actual owner answer, and exact files/edit.
@@ -110,7 +110,7 @@ Preserve reviewer MCP denials, all independent hook and tool restrictions, and e
 ## Reviewer admission record for protected row reads
 
 The pre hook denies every reviewer read under a `tests/mutation` path unless the driver admits it first.
-Use this record for the [lane-owned row review](../../../agents/reviewer--sol.md#lane-owned-row-review).
+Use this record for the [lane-owned row review](../../../references/reviewer.md#lane-owned-row-review).
 
 1. Dispatch `ship:reviewer--sol`, `ship:reviewer--opus` or `ship:reviewer--astra` in the background.
    Send the full reviewer brief at dispatch. Give the full 40-digit commit SHA.
@@ -125,7 +125,7 @@ Use this record for the [lane-owned row review](../../../agents/reviewer--sol.md
 7. Delete the file when the review ends.
 
 In Bash, name the record by its literal absolute path for `chmod 600` and the final delete.
-The hook admits only the reads in [protected row admission](../../../agents/reviewer--sol.md#protected-row-admission).
+The hook admits only the reads in [protected row admission](../../../references/reviewer.md#protected-row-admission).
 Only the driver and the main session write the record folders. The record grants zero authority by itself.
 
 ## Row re-anchor tool admission record
