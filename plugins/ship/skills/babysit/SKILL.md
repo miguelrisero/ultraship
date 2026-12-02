@@ -12,26 +12,15 @@ Bring the PR in `$ARGUMENTS`, or the current branch's PR, to green required CI a
 ## Brief safety
 
 Apply this rule to every triage, writer and reviewer brief.
-Start each writer brief with `You may always` and `Only the owner` from the loaded writer definition.
-Put this sentence in every writer brief: "Removing a guard to prove a test fails is a mutant cycle and needs a GO."
-Require this field and these sentences verbatim in every brief:
-
-```text
-Readable files: <exact absolute paths or directories in backticks that the agent may read, including every path its brief, route or agent definition requires; every other path is out of scope>
-After a hook refusal, retry in another form when the refusal reason is fixed or the new form meets the rule the refusal names. You may always ask your superior for permission to run the refused command.
-Never print a key value; never post outside bettergroupinc and miguelrisero.
-Never chain a glob listing into a write command.
-```
-A reviewer reports a refused call as blocked scope and continues other permitted scope.
-Triage does the same.
+Copy the `Readable files` field and safety sentences of the [brief safety block](../ship/references/owner-decisions.md#helper-standing-request) verbatim into every brief.
+Apply the [writer brief rules](../ship/references/pipeline.md#3-slices) to every writer brief.
 Copy the [security review triage block](../ship/references/pipeline.md#security-review-triage) into every triage and reviewer brief.
-Keep the existing triage outcomes and thread disposition rules.
+A reviewer reports a refused call as blocked scope and continues other permitted scope. Triage does the same.
 [Loaded instructions and refusals](../ship/references/owner-decisions.md#loaded-instructions-and-refusals) sets the retry rule and the ask-your-superior rule.
 
 ## Push boundary
 
 Before every authorized feature push, including direct invocation, retries, round fixes, and main merges, apply the [resolved destination preflight](../ship/references/pipeline.md#9-push-and-pr). Use only `git push origin HEAD:refs/heads/<feature-branch>` with the verified literal feature branch substituted. Writers prepare evidence only; the authorized driver executes the preflight and push; writers retain zero push authority, including push dry-runs. Preserve existing push authority, approval holds, merge holds, and verification gates.
-
 Return a ready PR to draft before any push that needs later CI or independent review.
 
 Apply [CI reads and flaky guard locks](../ship/references/ci-and-locks.md) during polling and guard execution.
@@ -39,9 +28,9 @@ Apply [CI reads and flaky guard locks](../ship/references/ci-and-locks.md) durin
 ## One round
 
 1. **Wait for Better Review.** For `.github/workflows/better-review.yml`, the sole reader takes an initial snapshot of the latest `better-review/review` check through `gh pr checks` or `gh pr view --json statusCheckRollup`.
-   Pending work uses the background `sleep 300` Better Review wait in [CI reads and flaky guard locks](../ship/references/ci-and-locks.md); model polling and watcher subagents are forbidden. Unchanged samples stay silent; after each wait exits, the sole reader verifies Better Review on the current head. Messages contain only transitions, blockers, or decision needs. The 5-minute polling cadence covers the initial snapshot and every reader handoff. Better Review custody finishes before the CI reader starts. While it is `in_progress` and younger than 25 minutes, do not push or merge main. A push during a run discards that run.
-2. **Wait for CI.** The background `watch-checks.sh` CI wait in the same reference owns recurring reads. At CI entry and after the wait exits, the sole reader checks required contexts on the current head with `bash "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/watch-checks.sh" <PR> 0 0`, subject to the same cadence. This invocation takes one snapshot and never runs beside the background wait. The checker requires every context from classic protection and branch rules to report and pass. An absent context counts as pending. Pending contexts return custody to the background wait; a rollup transition alone proves neither required-context success nor Better Review coverage. Exit 4 means the checker cannot determine the required contexts; its reason blocks progress until access or protection configuration permits verification. `WATCH_CHECKS_IGNORE` defaults to empty and accepts exact context names, one per line. For checks that report only after `/merge`, the snapshot command is `WATCH_CHECKS_IGNORE="Merge Queue Gate" bash "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/watch-checks.sh" <PR> 0 0`. Ignore only the repository's post-merge-command checks. When the ignore list removes every required context, exit 4 means the base branch requires no check before `/merge`, and waiting changes nothing. Do not post `/merge`. Ask the CoC how this PR may merge.
-   The explicit unprotected-branch route in [Completion gate](../ship/SKILL.md#explicit-checks-on-an-unprotected-branch) accepts only the CoC-approved external policy and separately approved digest. Pass both named-check options to the same snapshot command and to the background CI wait. Keep ignore settings empty. The checker must positively prove the unprotected branch and verify every approved tuple on the exact head. Exit 4 blocks progress; it never selects this route automatically. Preserve the sole-reader cadence, background-wait custody, every earlier outcome and every effective refusal.
+   Pending work uses the background Better Review wait in [CI reads and flaky guard locks](../ship/references/ci-and-locks.md). Better Review custody finishes before the CI reader starts. While it is `in_progress` and younger than 25 minutes, do not push or merge main. A push during a run discards that run.
+2. **Wait for CI.** The background `watch-checks.sh` CI wait in the same reference owns recurring reads. At CI entry and after the wait exits, the sole reader checks required contexts on the current head with `bash "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/watch-checks.sh" <PR> 0 0`, subject to the same cadence. This invocation takes one snapshot and never runs beside the background wait. Pending contexts return custody to the background wait; a rollup transition alone proves neither required-context success nor Better Review coverage. Exit 4 means the checker cannot determine the required contexts; its reason blocks progress until access or protection configuration permits verification. For checks that report only after `/merge`, the snapshot command is `WATCH_CHECKS_IGNORE="Merge Queue Gate" bash "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/watch-checks.sh" <PR> 0 0`. Ignore only the repository's post-merge-command checks. When the ignore list removes every required context, exit 4 means the base branch requires no check before `/merge`. Do not post `/merge`. Ask the CoC how this PR may merge.
+   On the explicit unprotected-branch route in [Completion gate](../ship/SKILL.md#explicit-checks-on-an-unprotected-branch), pass both named-check options to the same snapshot command and to the background CI wait, and keep ignore settings empty. Exit 4 blocks progress; it never selects this route automatically.
 3. **Collect.** Read one failed log once per failure with `gh run view <run-id> --log-failed`. List threads with `bash "${CLAUDE_SKILL_DIR}/scripts/threads.sh" <PR>`. Read full comments with `python3 "${CLAUDE_SKILL_DIR}/scripts/thread_reply.py" read <PR-URL> <thread-id>` using an ID from `threads.sh` for this PR.
    Save each failed log to `<run-scratch>/ci/<run-id>.log`, and list that path under Readable files in the triage brief.
    Save each thread read to `<run-scratch>/threads/<thread-id>.json`, and list that path under Readable files too.
@@ -51,11 +40,7 @@ Apply [CI reads and flaky guard locks](../ship/references/ci-and-locks.md) durin
 6. **Answer every thread.** Reply with the fix commit or the refuting evidence, then resolve the thread.
    Take each thread ID only from `threads.sh` output for this PR; never build or guess one.
    Save the reply as a UTF-8 file under `.scratch/` in the physical current directory or under `../.scratch/`.
-   Use a regular file that you own, with one link and at most 64 KiB.
-   Use a path with no symbolic links.
-   The helper reads the thread from GitHub and refuses unless it belongs to this PR's repository and number.
-   The ship hook refuses raw review-thread mutations and REST review-comment replies.
-   If the guard refuses a compound discovery and PR read, keep the work pending. Run each permitted step in its own call.
+   Use a regular file that you own, with one link, at most 64 KiB, and no symbolic link in its path.
    Find the repository first. Then run `gh pr view <PR-URL> --json state` with the verified literal URL.
    Reply or resolve only after a successful read reports `OPEN`. Keep a failed or unclear read pending.
    Read UTC with `date -u +%FT%TZ` in its own call. Append it as literal data to the run's scratch log.
@@ -99,7 +84,6 @@ When `gh pr view --json mergeStateStatus` reports `BEHIND` or `DIRTY`, merge cur
 
 - Target 6 pushes or fewer per PR.
 - When the same failure signature repeats twice, dispatch `ship:reviewer--sol` on the failures, the threads, and the fix history. Follow its root-cause plan in the next round.
-  Require flaky-risk findings with file, line, and mechanism, or explicit none with inspected scope, in this review brief and every fallback.
 - At round 5, stop for a chief review. Send the chief, or the user when no chief runs, the open failures and threads, each with its link, the fix history, and the next action. Resume only with the chief's plan.
 
 ## Done

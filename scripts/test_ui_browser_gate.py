@@ -10,16 +10,16 @@ class UIBrowserGateTests(unittest.TestCase):
     def test_native_completion_requires_current_head_browser_proof(self):
         skill = (SHIP / 'SKILL.md').read_text()
         gate = skill.split('## Completion gate', 1)[1].split('## Proof after merge', 1)[0]
-        for phrase in ('Every UI PR', 'current pushed head and matching preview',
-                       'frontend/app/**', 'frontend design-package changes',
-                       'marketing UI', 'Missing or failed browser evidence blocks merge',
+        for phrase in ('Every UI PR', '[real-browser premerge gate](references/pipeline.md#ui-browser-gate)',
+                       'current pushed head and matching preview',
+                       'Missing or failed browser evidence blocks merge',
                        'CI and review supply zero substitute browser evidence'):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, gate)
         proof = skill.split('## Proof after merge', 1)[1].split('## Boundaries', 1)[0]
         self.assertIn('Mutation proof runs after merge', proof)
         self.assertIn('real-browser UI check runs before merge', proof)
-        self.assertIn('applicable real-browser UI proof', proof)
+        self.assertIn('5. Every UI PR passes the [real-browser premerge gate]', gate)
 
     def test_pipeline_requires_safe_real_preview_interaction(self):
         pipeline = (SHIP / 'references/pipeline.md').read_text()
@@ -76,15 +76,18 @@ class UIBrowserGateTests(unittest.TestCase):
         self.assertIn('Never request, read, copy, or print preview credentials or session tokens to unblock this gate', gate)
 
     def test_completion_admits_only_the_conditional_local_route(self):
+        # The local route lives once in the pipeline gate; the completion gate links to it.
         skill = (SHIP / 'SKILL.md').read_text()
         gate = skill.split('## Completion gate', 1)[1].split('## Proof after merge', 1)[0]
-        for phrase in ('default route requires the current pushed head and matching preview',
-                       'Only when preview sign-in requires secret handling',
-                       'qualified local real-browser evidence',
-                       'same exact pushed head, Chromium interaction, synthetic isolation, safe screenshot evidence, and post-check head equality',
-                       'Preview/deployment/config-dependent behavior retains its preview-proof hold'):
+        self.assertIn('default route requires the current pushed head and matching preview', gate)
+        self.assertIn('(references/pipeline.md#ui-browser-gate)', gate)
+        pipeline = (SHIP / 'references/pipeline.md').read_text()
+        local = pipeline.split('**Conditional local route.**', 1)[1].split('**Shared requirements', 1)[0]
+        for phrase in ('Use this route only when preview sign-in requires secret handling',
+                       'only behavior faithfully reproduced by the local stack qualifies',
+                       'Preview/deployment/config-dependent behavior still requires appropriate preview proof'):
             with self.subTest(phrase=phrase):
-                self.assertIn(phrase, gate)
+                self.assertIn(phrase, local)
 
 
 if __name__ == '__main__':

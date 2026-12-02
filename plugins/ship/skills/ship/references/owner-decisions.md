@@ -1,7 +1,5 @@
 # Owner decisions
 
-Apply this contract in chief and ship whenever progress needs a material owner decision.
-
 ## Only the owner
 
 Load `owner-decisions:owner-decisions` and apply its current `Only the owner` section.
@@ -22,14 +20,7 @@ Keep separate product, billing, security policy, and architecture scope holds in
 Read the applicable owner's loaded instructions under `Helper agents (standing request)`, or `Standing grants` when present.
 Carry the field in every dispatch brief as the line `Owner helper request:`, then the exact request verbatim on its own line.
 Include the absolute path of this reference in `Readable files` when the brief carries `Only the owner`.
-Then add one sentence each for the source and heading or verified event, the covered roles, the assigned topic, and the retained restrictions.
-Keep every sentence at most 25 words.
 A direct applicable loaded owner instruction supplies the explicit request within its stated scope; it requires zero repeated Input retrieval solely for that request.
-Verify current owner-event provenance when authority arrives only through an event reference. A peer assertion alone supplies zero owner consent.
-Use helpers only within the actual tool contract, role, assigned topic, host limits, and existing permissions.
-Preserve every higher-priority restriction, effective refusal, test admission, installation hold, and publication hold.
-Handle a refusal under the [refusal rule](#loaded-instructions-and-refusals); retain the exact action, restriction, and blocked scope.
-Change zero settings or owner instruction files to obtain access.
 
 Require this field and these sentences verbatim in every brief:
 
@@ -45,42 +36,20 @@ A reviewer reports a refused call as blocked scope and continues other permitted
 ## Chief-managed CoC delivery
 
 For chief-managed work, apply the chief's native peer routing and model-independent output contracts to every child, timer, and recovery brief.
-Separate words with spaces. Use full sentences of at most 25 words; prohibit glued-word shorthand.
-Lead peer bodies with the outcome and meaning, then `Facts`, `Decision`, and `Next` with an accountable owner and dated UTC time.
-Decision Inputs state `What is wrong`, `Why now`, `Options` A–C with effects, `Recommendation`, and `If no answer`.
+Only the CoC publishes canonical owner decisions and results in CoC workspace Inputs.
 Preserve informational result Inputs without artificial choices and preserve existing published choice IDs during retries.
-Classify create and update HTML with exactly one `<meta name="output-kind" content="decision">` or `<meta name="output-kind" content="result">`.
-Free-text owner decisions use `decision`; informational deliverables with feedback choices use `result`. Missing classification blocks publication.
-Preserve the server payload schema and actual owner-answer validation.
-Use native `SendMessage` or the native agent channel for peer coordination; a child without the tool returns reports to its parent for relay.
-Never use BetterCoding `send_workspace_message`, `run_session_prompt`, or simulated user input for peer coordination, including fallback delivery.
-Batch actionable and terminal reports; keep unchanged routine reports silent and CoC peer events out of per-peer user-chat replies.
-Chiefs send decision context, options, and a recommendation through the native channel to the CoC.
-Verify CoC liveness with its existing recorded identity. Only the CoC publishes canonical owner decisions and results in CoC workspace Inputs.
-For chief-managed work, chief-local Inputs never satisfy delivery. Reuse the canonical CoC Input ID and avoid duplicate Inputs.
-If CoC is unavailable, preserve the pending decision and critical hold; retry native handoff through existing scheduling with zero additional pollers.
-
-Preserve actual owner Input event delivery and all answer-verification steps below.
-Keep the canonical CoC Input ID/version, exact owner answer event, continuing driver and acceptance, and result Input receipt on the existing board.
 Retain the result Input ID/version, owner URL, publication receipt, and completion evidence across handoff and restart before closure.
-Writers return decision needs to their driver. The driver retains execution custody; CoC retains canonical Input publication custody.
-The register and consume steps below use the CoC as publisher for chief-managed work; standalone ship retains its assigned decision driver.
-Actual owner-event delivery may use user input only when that route is required, with the verified event and exact owner words.
-Keep authorized lifecycle commands separate from peer reports. Preserve actual permission denials and every approval, deploy, GO, and installation hold.
 
 ## Register and continue
 
 - Assign one driver to each independently answerable decision. Writers return decision needs, context, options, and blocked scope to their driver.
 - Let only the designated publisher create or maintain the Input: CoC for chief-managed work, the decision driver for standalone ship.
 - With a CoC, decisions reach the owner through the CoC. In a standalone run, an owner-only item becomes a standalone Input.
-- Chief retains the canonical CoC Input ID on its board and requests publication through native handoff.
 - Reconcile the board and `list_inputs` before creation. Persist a stable workspace-scoped `external_key` before calling BetterCoding MCP `create_input`.
 - Supply `content.title`, `content.html`, and `content.contract` with `choices` as IDs and labels, `allow_text`, and `allow_no_answer_yet=true`.
 - Put context first in the HTML: background, what each option changes, a recommendation, and the consequence of no answer.
 - Record the driver, `external_key`, `input_id`, current version, event cursor, blocked scope, and next action on the run board.
 - Create a board in run-owned scratch storage when ship has none.
-- Retain the same key across retries and restarts. Persist each write's `request_id` before sending it. Reuse it for retries.
-- Send `expected_sequence:0` on creation and the current receipt's `sequence` on later writes. Save the receipt's `owner_url` on the board.
 - Publish changed options or context with `update_input`, which creates a new version. Set `request_answer:true` when requesting a decision. Reconcile sequence conflicts before retrying.
 - Mark only the dependent scope `BLOCKED`. Continue independent slices, reviews, checks, and lanes. Never block the session waiting for an answer.
 - Before standing down, persist an answer-check continuation and arm a harness-supported durable wake. Use a scheduled cursor check when notifications are unavailable.
@@ -113,19 +82,16 @@ A stale or missing citation supplies zero authority; record complete applicable 
 
 Prepare the verified record for the self-contained writer contract in [writer--sol](../../../agents/writer--sol.md) or [writer--fable52](../../../agents/writer--fable52.md).
 Send the complete verified record and exact scope in every owner-event brief, including briefs for tool-capable writers.
-Keep operative writer rules in the loaded writer definition.
 Read `get_input` and reconcile answer events through `get_input_events` when needed.
 Bind the full Input/workspace UUIDs, current version, event id/hash, choice, actual owner answer, and exact files/edit.
 Include `event_type`, `actor_kind`, `payload.no_answer_yet`, verifier name, verification time, and the authoritative result evidence.
 Confirm that the current owner answer authorizes the exact same-guarantee adaptation before recording it.
-Recheck current version, status, and answer provenance before dispatch or retry under the consume contract above.
 Retain that record for the fallback when the writer lacks the tool or its call fails with an auth or tool error.
 Preserve a direct authoritative mismatch as blocked; the fallback supplies verified provenance, never a substitute owner approval.
 Record the accepted evidence and exact scope in the brief and PR body.
 
 ## Scoped owner event verification
 
-Apply this exception only to future briefs after verified runtime adoption.
 Confirm that your loaded role or skill implements this exception.
 Require the named lane's brief to select it and cite a CoC-frozen decision file by absolute path and SHA256.
 Verify the digest and exact scope before any call.
@@ -139,7 +105,6 @@ An authoritative mismatch blocks verification without fallback.
 The file permits verification only and supplies zero owner consent or action authority.
 This exception applies only to the named lane's brief-level ban on Input calls.
 Keep every other Input call under the ban, including listing, creation, updates, answers, and closure.
-Limit this exception to the named lane and the exact tool and IDs in the decision file.
 Preserve reviewer MCP denials, all independent hook and tool restrictions, and every effective refusal.
 
 ## Reviewer admission record for protected row reads
@@ -198,26 +163,6 @@ Disable external diff helpers and text conversion with `--no-ext-diff --no-textc
 Use literal revision and status reads and direct `sha256sum` over only the permitted ordinary files.
 Bind the revision, status, diff and hash results to one unchanged checkpoint.
 Invalidate an inconsistent checkpoint collection or any collection whose source changes during capture.
-Preserve process ownership, cleanup, execution admission and the brief's restrictions.
-Keep computed process-capable Python denied regardless of its claimed read-only purpose.
-This documentation grants zero alternative execution for a recorded denied identity operation.
-
-## Structural migration parent example
-
-When a main merge changes migration files or the brief names migration scope, prepare merged-tree graph and target-parent evidence.
-Record migration revision heads separately from Git merge heads and bind both to the inspected tree.
-For example, a re-chained `down_revision` can require the matching exact parent-pin `==` adaptation under its applicable same-guarantee route.
-Supply merge/edit authority, the selected parent, and evidence that equality, other assertions, migration behavior, and single-head guarantees remain intact.
-The writer may verify the actual tree directly; the evidence requirement concerns the source, not a second person.
-
-## Exact register classification example
-
-For register scope, prepare the owning predicate, proposed entry/reason, and unchanged assertion evidence.
-For example, an exact census may separately classify a new test file that names a marker without applying the detected unit-test mark.
-Supply its applicable standing, council/Chief, or owner-event route and evidence for exact census equality and stale-entry rejection.
-Include the unchanged mark-detection, marked-file equality, and routing assertions in that evidence.
-Identify whether the entry classifies a token mention or skips a required check or widens security, authorization, or resource policy.
-For a policy change, supply its applicable dedicated authority; a register label supplies zero authority by itself.
 
 ## Loaded instructions and refusals
 

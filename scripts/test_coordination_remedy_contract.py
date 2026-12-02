@@ -121,7 +121,7 @@ class CoordinationRemedyContractTests(unittest.TestCase):
     def test_hook_refusal_keeps_work_pending(self):
         self.assertIn('A refusal never ends the work.', self.refusals)
         ship = (ROOT / 'plugins/ship/skills/ship/SKILL.md').read_text()
-        self.assertIn('Keep a refused step pending under [Loaded instructions and refusals]', ship)
+        self.assertIn('Keep the refused step pending and continue independent work.', self.refusals)
         self.assertIn('Continue independent work.', ship)
         self.assertIn('Retry a refused command only under [the refusal rule]', ship)
         self.assertIn('the refusal reason is fixed or the new form meets the rule the refusal names', self.refusals)
@@ -148,13 +148,14 @@ class CoordinationRemedyContractTests(unittest.TestCase):
         self.assertLessEqual(len([line for line in self.refusals.splitlines() if line.strip()]), 8)
 
     def test_contract_keeps_formatting_source_delivery_prospective(self):
-        self.assertIn('Preserve actual owner Input event delivery and all answer-verification '
-                      'steps below.', self.owner)
+        self.assertIn("apply the chief's native peer routing and model-independent output contracts", self.owner)
         self.assertIn('Only the CoC publishes canonical owner decisions and results '
                       'in CoC workspace Inputs.', self.owner)
+        contract = (ROOT / 'plugins/chief/skills/run/references/dispatch.md').read_text()
+        self.assertIn('Preserve actual owner Input event delivery', contract)
         self.assertIn('Never use BetterCoding `send_workspace_message`, `run_session_prompt`, '
                       'or simulated user input for peer coordination, including fallback delivery.',
-                      self.owner)
+                      contract)
 
 
 if __name__ == '__main__':

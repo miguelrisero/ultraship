@@ -58,11 +58,14 @@ class NativePeerRoutingTests(unittest.TestCase):
                 self.assertIn(requirement, contract)
 
     def test_child_timer_and_recovery_briefs_inherit_contract(self):
+        owner = (ROOT / 'plugins/ship/skills/ship/references/owner-decisions.md').read_text()
+        self.assertIn("For chief-managed work, apply the chief's native peer routing and model-independent "
+                      'output contracts to every child, timer, and recovery brief.', owner)
+        self.assertIn('Apply its chief-managed CoC delivery contract when a chief owns the run.',
+                      (ROOT / 'plugins/ship/skills/ship/SKILL.md').read_text())
         for name in ('plugins/chief/skills/run/SKILL.md',
                      'plugins/chief/skills/run/references/dispatch.md',
-                     'plugins/chief/skills/run/references/state.md',
-                     'plugins/ship/skills/ship/SKILL.md',
-                     'plugins/ship/skills/ship/references/owner-decisions.md'):
+                     'plugins/chief/skills/run/references/state.md'):
             with self.subTest(path=name):
                 text = (ROOT / name).read_text()
                 for requirement in ('native', 'parent', 'relay', 'peer coordination',
@@ -136,7 +139,6 @@ class NativePeerRoutingTests(unittest.TestCase):
     def test_shared_owner_contract_keeps_event_verification_and_coc_custody(self):
         text = (ROOT / 'plugins/ship/skills/ship/references/owner-decisions.md').read_text()
         for requirement in ('Only the CoC publishes canonical owner decisions and results in CoC workspace Inputs.',
-                            'preserve the pending decision and critical hold', 'zero additional pollers',
                             'CoC for chief-managed work, the decision driver for standalone ship',
                             'event_type=answer_submitted', 'actor_kind=owner_ui',
                             'payload.no_answer_yet=false', 'current version',
@@ -157,9 +159,7 @@ class BriefSafetyTests(unittest.TestCase):
     def test_each_template_requires_read_scope_and_safety_sentences(self):
         for name, heading in (
             ('plugins/chief/skills/run/references/dispatch.md', '## Brief template'),
-            ('plugins/ship/skills/review/SKILL.md', '## Dispatch'),
             ('plugins/ship/skills/panel/SKILL.md', '## Dispatch'),
-            ('plugins/ship/skills/babysit/SKILL.md', '## Brief safety'),
             ('plugins/ship/skills/ship/references/owner-decisions.md', '## Helper standing request'),
         ):
             body = (ROOT / name).read_text().split(heading + '\n', 1)[1]
@@ -189,11 +189,25 @@ class BriefSafetyTests(unittest.TestCase):
                         target = '../ship/references/owner-decisions.md' + target
                     self.assertIn(f'[Loaded instructions and refusals]({target}) sets the retry rule '
                                   'and the ask-your-superior rule.', section)
-            if heading == '## Brief safety':
-                self.assertIn('Apply this rule to every triage, writer and reviewer brief.', section)
             if heading == '## Helper standing request':
                 self.assertLess(section.index('A direct applicable loaded owner instruction'),
                                 section.index('Require this field'))
+
+    def test_review_and_babysit_copy_the_shared_safety_block(self):
+        for name, heading in (('plugins/ship/skills/review/SKILL.md', '## Dispatch'),
+                              ('plugins/ship/skills/babysit/SKILL.md', '## Brief safety')):
+            section = (ROOT / name).read_text().split(heading + '\n', 1)[1].split('\n## ', 1)[0]
+            for requirement in (
+                'Copy the `Readable files` field and safety sentences of the [brief safety block]'
+                '(../ship/references/owner-decisions.md#helper-standing-request) verbatim into every brief.',
+                'A reviewer reports a refused call as blocked scope and continues other permitted scope.',
+                '[Loaded instructions and refusals](../ship/references/owner-decisions.md#loaded-instructions-and-refusals) '
+                'sets the retry rule and the ask-your-superior rule.',
+            ):
+                with self.subTest(path=name, requirement=requirement):
+                    self.assertIn(requirement, section)
+        babysit = (ROOT / 'plugins/ship/skills/babysit/SKILL.md').read_text()
+        self.assertIn('Apply this rule to every triage, writer and reviewer brief.', babysit)
 
     def test_dispatch_check_asks_for_readable_files(self):
         dispatch = (ROOT / 'plugins/chief/skills/run/references/dispatch.md').read_text()

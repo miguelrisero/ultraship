@@ -5,8 +5,7 @@
 For the default review, fetch the remote trunk when permitted. Resolve it with
 `git rev-parse --abbrev-ref origin/HEAD` and use that fully qualified ref.
 If unset, `git remote set-head origin --auto` can populate it when permitted.
-A feature branch's upstream often points to its own pushed head; local `main` can lag.
-Check the base and file list before trusting either.
+Check the base and file list before trusting an upstream or local `main`.
 If the remote trunk is unavailable, probe `@{upstream}`, local `main`, then `HEAD~1`.
 Record the chosen base and unavailable evidence. Never guess a successful scope from a failed command.
 
@@ -57,7 +56,6 @@ reduced lock scope, side-effectful predicates, test setup/teardown asymmetry, an
 
 Check `git rev-parse --is-shallow-repository` before using blame.
 If shallow, deepen with `git fetch --unshallow` when permitted; otherwise record unavailable history coverage.
-A shallow clone's successful blame command does not establish useful history.
 
 For prior review, map recent file commits to PRs:
 
@@ -66,7 +64,6 @@ git log -n 20 --format=%H -- <path>
 gh api repos/<owner>/<repo>/commits/<sha>/pulls --jq '.[].number'
 ```
 
-PR search matches prose, not changed file paths. Commit-subject `(#N)` parsing misses merge styles.
 Exclude only the current PR number resolved from the target or `gh pr view --json number -q .number`.
 Skip individual unpublished SHA failures such as HTTP 422 and continue.
 If associations are unavailable, including rebase-merge histories, record the coverage gap.
@@ -78,7 +75,6 @@ gh api --paginate repos/<owner>/<repo>/issues/<N>/comments
 gh api --paginate repos/<owner>/<repo>/pulls/<N>/reviews
 ```
 
-`gh pr view --comments` omits inline threads. API defaults can truncate results at 30 items.
 Missing GitHub access or absent associations contribute no candidates. Never invent a finding for missing evidence.
 
 ## Independent verification

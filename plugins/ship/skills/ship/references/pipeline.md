@@ -5,9 +5,6 @@ Apply the [important planning gate](#important-planning) in either mode when its
 
 At any owner-dependent step, apply [owner decisions](owner-decisions.md). Record the Input and blocked scope on the board. Continue independent work without claiming the dependent step passes. Keep external CI/deploy waits tied to their run identities.
 
-Require flaky-risk findings or explicit none with inspected scope in all direct, fallback, closing, babysit, delegated, and replacement review briefs.
-Code findings identify file, line, and mechanism; plan findings identify relevant evidence locations.
-
 <a id="security-review-triage"></a>**Security review triage.**
 
 Copy this block verbatim into every review brief, including verification and fix reads:
@@ -18,26 +15,24 @@ Report uncertainty and missing evidence explicitly.
 Preserve severity definitions, blocking findings, required fixes, independent review, fix reads, and all merge gates.
 ```
 
-The driver consolidates deferred security findings at [handoff](#13-handoff).
+Require flaky-risk findings or explicit none with inspected scope in all direct, fallback, closing, babysit, delegated, and replacement review briefs.
+Code findings identify file, line, and mechanism; plan findings identify relevant evidence locations.
 Avoid another review round solely for a security finding the existing gates permit deferring.
 
+<a id="reviewer-search-rules"></a>**Reviewer search rules.**
+
 Every initial, verification, and replacement brief lists permitted paths and exclusions.
-Apply this rule to every review dispatch, including slice, selection, fix-read, closing, and delegated review seats.
 Scope every search call to the permitted paths.
 Exclude `tests/mutation/`, generated and vendored content, and any other brief exclusions.
 Reviewers use Grep, Glob, and Read with exact absolute paths.
 An exact absolute path has no `~`, `.` or `..` segment, repeated or trailing `/`, symlink, surrounding whitespace, or Unicode that is not in NFC form.
 A directory path has no trailing `/`: `/abs/repo/backend/api/services`, not `/abs/repo/backend/api/services/`.
-When a hook refusal says to report the blocked scope, reviewers report that call as blocked scope in the verdict.
-Reviewers may retry that call in another form when the new form meets the rule the refusal names, or ask the coordinator for permission or a new brief.
 Reviewers use LSP hover and documentSymbol on one file only.
 Reviewers use no MCP (`mcp__`) tools.
 Reviewers search only directories that contain no `tests/mutation/` directory.
 Report a failed or empty scoped search to the coordinator; never widen the search scope.
 Triage and verifier briefs follow these reviewer search rules.
 An explicit repository-root path does not authorize broader discovery.
-
-Preserve execution admission and the reviewer MCP ban under the [scoped decision route](owner-decisions.md#scoped-owner-event-verification).
 
 | # | Step | Agents |
 |---|---|---|
@@ -60,9 +55,6 @@ Preserve execution admission and the reviewer MCP ban under the [scoped decision
 1. Confirm the repository, a clean owned worktree, GitHub access, and a branch based on current remote main.
 2. Stop on the default branch. Create a branch and worktree first.
 
-**Known custody limits:** The shell scan has gaps for heredoc comments, multiline arithmetic shifts, parameter quotes, and interpreter input from a pipe.
-It also has gaps for Git output options, abbreviated GNU sed options, renamed or hard-linked writer files, and zsh special parameters.
-
 ## 2. Plan and premises
 
 Start normal plans with `ship:planner--opus`. Follow the normal planner chain in the [roster](roster.md).
@@ -80,15 +72,12 @@ Run `ship:panel design` on the frozen plan before step 3 for design-heavy work.
 
 Use this route only for important planning, such as architecture, contracts, migrations, security, and billing.
 P0 alone selects the Fable 5.2 planner chain. The gate applies only if the plan also qualifies as important.
-The coordinator owns both rounds; the planner and reviewers stay read-only.
 Apply the [helper standing request](owner-decisions.md#helper-standing-request) to every brief, including fallbacks.
 List exact permitted paths and exclusions. Apply the reviewer search rules and [security review triage](#security-review-triage) above.
 Share only authorized evidence. Keep secrets, protected content, and confidential data outside the brief and any external query.
 
-Apply existing model eligibility and privacy rules to every planner dispatch.
 Dispatch `ship:planner--fable52` first for important planning. If Fable is unavailable, use `ship:planner--sol` next.
 Follow the important planner chain in the [roster](roster.md). Record the planner that authored the draft.
-Keep the plan and dependent work pending when no eligible planner is available.
 
 Before refutation, freeze all evidence outside the repository commit in permitted read-only snapshots.
 Record the source identity, exact readable snapshot path, and SHA256 of each item in an evidence manifest.
@@ -109,14 +98,11 @@ Use an empty manifest when the commit contains all evidence.
 
 Leave `model` unset. Use the [existing roster fallback chains](roster.md) for unavailable or ineligible seats and record substitutions.
 Skip any seat whose pinned model authored the plan or served in the other round. Never use a fallback to bypass a refusal.
-Withhold credit if observed routing shows that two roles used the same model.
 Include the frozen repository SHA and the SHA256 of the reviewed draft or final plan in each brief.
 Use a new agent for each replacement. Require each verdict to name the reviewed identities and its evidence coverage.
-Verify the repository evidence at its frozen commit.
 Recompute the plan, manifest, and snapshot digests before each review dispatch and before accepting its verdict.
 Verify the plan digest and all evidence digests before each dependent dispatch, including the design panel and dependent slices.
 Match the recomputed digests to the confirmation record for the final plan.
-Recheck them before marking planning complete and before any other dependent action.
 Keep dependent work pending on missing, unreadable, or mismatched evidence.
 Keep the plan pending if either round is missing, blocked, incomplete, or stale.
 Keep unresolved material contradictions pending, even after a confirmation pass. Require a passing confirmation for the exact final plan.
@@ -125,7 +111,6 @@ Allow one rework attempt after the initial attempt.
 Apply this limit to every return to planning or refutation, including after a failed confirmation or an evidence change.
 Persist the rework count in the run record before any return to planning or refutation.
 Keep the count for the same planning scope across handoff and recovery.
-Return to refutation if the evidence changes between rounds and the limit permits.
 Repeat both rounds if the plan or its evidence changes after confirmation and the limit permits.
 On exhaustion, keep the plan and dependent slices pending. Report the unresolved issue and the next permitted action to the superior.
 Continue independent work. Route owner decisions through the [existing contract](owner-decisions.md) and preserve [execution admission](../SKILL.md#execution-admission).
@@ -139,12 +124,7 @@ The review gives zero authority for implementation or publication.
 
 Start every writer brief with `You may always` and `Only the owner` from the loaded writer definition. Keep the exact brief scope and its prohibitions.
 Copy the [flaky guard lock rule](ci-and-locks.md#flaky-guard-lock) into every writer brief that can run the flaky-pattern guard.
-Put this sentence in every writer brief: "Removing a guard to prove a test fails is a mutant cycle and needs a GO."
-
-Prepare verified event evidence and exact scope under [Task-specific test adaptations](owner-decisions.md#task-specific-test-adaptations) for an explicitly designated owner-event route.
 Apply [Loaded instructions and refusals](owner-decisions.md#loaded-instructions-and-refusals).
-Keep operative rules in the writer's loaded definition.
-When a main merge changes migration files or the brief names migration scope, prepare graph, migration revision-head, Git merge-head, and target-parent evidence.
 
 For each slice, in order:
 
@@ -179,11 +159,8 @@ Freeze the branch head. Run `ship:panel final`. A P0 returns to step 7 with that
 
 Apply the [writer brief rules](#3-slices) to every writer dispatched here.
 
-Use this step early for authorized draft CI on the lane's own feature branch. Required CI and independent review may follow the draft push.
-Keep the other pipeline steps pending. Require exact-head green CI and independent review before marking ready or sending `/merge`.
-Apply the repository's [queue check rule](../../babysit/SKILL.md#one-round) for checks that start only after `/merge`.
+Use this step early for authorized draft CI on the lane's own feature branch. Keep the other pipeline steps pending.
 Return a ready PR to draft before an early CI push. Keep it in draft until all applicable readiness gates pass.
-Apply existing push holds and preflight requirements even for a draft.
 
 1. Merge current remote main into the branch. Resolve conflicts and rerun the affected tests that the brief admits.
    Verify the repository identity of `origin` without exposing credentials.
@@ -237,14 +214,10 @@ Complete the applicable [UI browser gate](#ui-browser-gate) before the completio
 
 Apply this gate to every UI PR, including dashboard `frontend/app/**` and UI-affecting frontend design-package changes.
 Use the existing Vercel preview route for marketing `frontend/website/**` UI changes.
-The driver owns this check within existing browser, login, seed, posting, and merge authority.
 This instruction grants zero additional permission and requires no simultaneous CoC plugin installation.
-Preserve user and project rules on both routes.
 Never request, read, copy, or print preview credentials or session tokens to unblock this gate.
-Keep every existing credential refusal, permission denial, and secret-handling hold.
 
 **Default preview route (steps 1–5).** Use this route unless the conditional local route below qualifies.
-Marketing retains its existing Vercel preview route.
 
 1. Record the current pushed head and verify that the selected PR preview deploy serves that exact head.
 2. Refuse unsafe data isolation before login, seed, interaction, or capture. Use only an owned synthetic preview fixture.
@@ -266,13 +239,11 @@ Keep that scope held if preview proof is unavailable.
   Build and start the local server from that head, with build provenance and server identity bound to that checkout.
 - Use only the existing authorized local e2e authentication and seed path with own synthetic data.
   Patricia's local harness uses a passwordless synthetic INTERNAL persona, database-bound refresh injection, and an isolated synthetic stack.
-  Local tokens belong to that local database and origin; they provide zero preview authentication evidence.
   Never use local tokens to authenticate to a preview or print their values.
 - Use real Chromium through agent-browser or the existing e2e harness.
   Open the same changed screen and exercise the changed interaction on the local origin.
 - Record the reason preview sign-in requires secret handling, without secret values.
   Record the local origin, build/server command and result, browser command and result, checked head, interaction result, and screenshot route.
-  Keep commands and results free of secrets.
 
 **Shared requirements (both routes).** Complete these steps after either qualifying route.
 

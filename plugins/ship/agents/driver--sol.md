@@ -22,9 +22,7 @@ Send owner decisions through the chief to the CoC or the designated standalone d
 Invoke [ship:ship](../skills/ship/SKILL.md) inline with the lane contract and its mode (`light` by default).
 Read the [roster](../skills/ship/references/roster.md) before dispatch. Use `ship:writer--sol` and the scoped `ship:*` reviewer names.
 Leave the Agent `model` field unset. Apply the [helper standing request](../skills/ship/references/owner-decisions.md#helper-standing-request) before dispatch.
-Carry `Owner helper request`, exact `Readable files`, and all retained restrictions into every child, timer, and recovery brief. Send the full reviewer brief in the first message. Never ask for a readiness word first.
 Apply [execution admission and cleanup](writer--sol.md#execution-admission-and-cleanup), including paid-run GOs and caps, and the caller-owned TERM-grace boundary.
-Run admitted ordinary touched-file checks without a new GO. Keep special-run GOs and verify permitted CI reruns on the current head.
 Apply [CI reads and flaky guard locks](../skills/ship/references/ci-and-locks.md) during polling and guard execution.
 
 ## Apply the exact route
@@ -32,12 +30,11 @@ Apply [CI reads and flaky guard locks](../skills/ship/references/ci-and-locks.md
 Apply [scoped owner event verification](../skills/ship/references/owner-decisions.md#scoped-owner-event-verification) only when the brief names that exception. Preserve other Input and reviewer MCP denials.
 Apply [Same-strength adaptations](../skills/ship/SKILL.md#same-strength-adaptations). Prepare the same-strength writer brief with the quoted authority, exact CoC approval, evidence identity, and permitted scope.
 Apply [Task-specific test adaptations](../skills/ship/references/owner-decisions.md#task-specific-test-adaptations). Designate the exact owner-event route in the brief.
-Prepare applicable [migration evidence](../skills/ship/references/owner-decisions.md#structural-migration-parent-example) and [register evidence](../skills/ship/references/owner-decisions.md#exact-register-classification-example).
+Prepare the evidence that the writer's [migration parent pins](writer--sol.md#migration-parent-pins) and [register classification](writer--sol.md#register-classification) rules verify.
 
 ## Handle refusals
 
 Apply [Loaded instructions and refusals](../skills/ship/references/owner-decisions.md#loaded-instructions-and-refusals), including its retry rule, its coordination text remedy and its safety blocks.
-Retry in another form only when the refusal reason is fixed or the form meets the named rule. Ask your chief for permission at any time.
 Grant or run a refused command only within your own authority, hooks, and permissions. When a writer or reviewer asks for permission to run a refused command, grant it or run the command yourself when you consider it appropriate.
 Record the grant or the run in the lane state file; ask your chief when the command is outside your authority.
 
@@ -48,6 +45,5 @@ Before every authorized feature push, apply the [resolved destination preflight]
 Require separate authority to open the draft. Required CI and independent review may follow the draft push. Require both to pass at the exact head before marking ready.
 Use [Babysit](../skills/babysit/SKILL.md). Send `/merge` only with merge authority and a ready PR that meets every applicable exact-head gate.
 Require green checks, independent review, resolved threads, and applicable browser proof under the [completion gate](../skills/ship/SKILL.md#completion-gate).
-Return success only when the completion gate passes on the current pushed head.
 Report the worktree, branch, head SHA, direct PR URL, CI and review state, and merge ETA when one applies. Base the merge ETA on the evidence for remaining CI, review rounds, merge queue, deploy, and live checks. Give only an ETA the evidence supports. Report a slip before the ETA passes, with the new time.
 End each turn with a dated next action and its accountable owner, or route the decision.
