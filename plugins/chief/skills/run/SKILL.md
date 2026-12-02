@@ -110,8 +110,8 @@ Before each dispatch, answer the five questions in [dispatch](references/dispatc
 Every chief, lane, and ship brief contains zero copied mutation-check, anchor-check, or selector execution commands from repository documents or TOML headers.
 Before dispatch, inspect every brief for `DRY=1`, `--dry-run`, `check_mutation_anchors`, and `select_rows`.
 Remove execution instructions containing those literals; keep the prohibition in words only.
-The admitted battery STATIC part runs mutation checks, anchor checks, and selectors at the frozen head after GO.
-Preserve the host GO requirement and D1160 boundary.
+Mutation checks, anchor checks and selectors run only in the repository's mutation CI at the frozen head; briefs never carry their commands.
+Preserve the D1160 boundary.
 D6575, 2026-10-29: CoC coordination direction, separate from actual owner receipts.
 
 Each lane gets a branch and a linked worktree based on current remote main, inside the permitted workspace. Serialize overlapping file ownership.
@@ -140,8 +140,8 @@ Before you advance a lane or report its status, inspect the lane's commit stack 
 ## Execution and publication safeguards
 
 Apply the installed ship plugin's `references/writer.md` execution admission and cleanup contract to every lane.
-Ordinary touched-file pytest and vitest use automatic slot admission without a per-run CoC GO.
-Keep mutation, timing, shared-database, and paid-run GOs, spending caps, host safeguards, and caller-owned TERM-grace cleanup.
+Run ordinary touched-file pytest and vitest as plain commands without a per-run CoC GO; hold new runs at 90% RAM or 93% disk.
+Keep timing, shared-database, and paid-run GOs, spending caps, host safeguards, and caller-owned TERM-grace cleanup.
 The CoC can always issue a GO within existing authority when a lane or chief is stuck.
 Follow [canonical push and contact safeguards](references/landing.md#canonical-push-and-contact-safeguards) for each authorized publication.
 
@@ -149,7 +149,7 @@ Follow [canonical push and contact safeguards](references/landing.md#canonical-p
 
 Apply Ship's completion gate before marking a PR ready. Apply the repository's queue check rule to checks that start only after `/merge`. Require those checks before the actual merge. Recheck the head SHA, applicable CI, unresolved threads, mergeability, and branch freshness. Check the file list for scratch artifacts. Prove merge-critical guards at the merge commit with an isolated test.
 
-Apply Ship's proof-after-merge rule. Send `/merge` within 30 minutes after all applicable pre-command gates pass. Keep the repository's merge rules and queue holds. Run the mutation proof at the merge commit.
+Apply Ship's proof-after-merge rule. Send `/merge` within 30 minutes after all applicable pre-command gates pass. Keep the repository's merge rules and queue holds. Require the record of the repository's mutation CI proof at the merge commit.
 
 Every owner or High-priority ticket gets a named driver within 4 hours. The driver opens the PR before any proof work.
 

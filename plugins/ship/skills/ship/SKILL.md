@@ -72,8 +72,8 @@ Review every script that is not read-only before it runs.
 Every chief, lane, and ship brief contains zero copied mutation-check, anchor-check, or selector execution commands from repository documents or TOML headers.
 Before dispatch, inspect every brief for `DRY=1`, `--dry-run`, `check_mutation_anchors`, and `select_rows`.
 Remove execution instructions containing those literals; keep the prohibition in words only.
-The admitted battery STATIC part runs mutation checks, anchor checks, and selectors at the frozen head after GO.
-Preserve the host GO requirement and D1160 boundary.
+Mutation checks, anchor checks and selectors run only in the repository's mutation CI at the frozen head; briefs never carry their commands.
+Preserve the D1160 boundary.
 D6575, 2026-10-29: CoC coordination direction, separate from actual owner receipts.
 
 ## Completion gate
@@ -133,7 +133,7 @@ Re-read `headRefOid` after verification. A changed head reopens the affected ste
 Mutation proof runs after merge; the required real-browser UI check runs before merge and remains a merge gate.
 
 - Send `/merge` within 30 minutes after all applicable pre-command gates pass. Keep the repository's merge rules and queue holds.
-- Run the proof once at the merge commit within 24 hours of the merge. Post its record on the merged PR.
+- The repository's mutation CI runs the proof once at the merge commit within 24 hours of the merge. Post its record on the merged PR.
 - A survivor's fix ships in a follow-up PR.
 
 ## Boundaries

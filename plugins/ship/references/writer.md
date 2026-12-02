@@ -52,14 +52,13 @@ A CoC decision never covers product, billing, security-policy, architecture, res
 Owner authority: Input `c20baa02-2a62-4a89-93c9-18b2efd44bbd`, version 1, choice A, in CoC workspace `b8fed386-cf11-40fe-b14f-425e6331ee41`.
 The `owner_ui` answer event is `2adecd1d-fa79-4c29-9baa-2837ba17395c`, dated 2026-11-08T10:39:21Z.
 
-Run ordinary touched-file pytest or vitest without a per-run CoC GO or GO launcher-hash packet.
-Admit every run through the installed, checksum-pinned `slot_gate.sh` implementation and its recognized `battery*.sh` child.
-Preserve load, capacity, RAM, disk, runtime caps, timing exclusion, isolated stacks, and cleanup requirements.
-Require GO for mutation batteries, timing runs, and shared-database runs; retain paid-run GOs and spending caps.
-Removing a guard to prove a test fails is a mutant cycle and needs a GO.
+Run `make api-test`, `make api-test-all`, `make app-test`, `make e2e`, `uv run pytest <paths>` and vitest as plain commands in the worktree, with no per-run CoC GO; run integration tests through remote-run or CI. Run `make api-migrations-check` only when the diff adds a migration, never as a heredoc.
+Check `free -m` and `df -h /` first, and hold new local runs at 90% RAM or 93% disk.
+Preserve runtime caps, timing exclusion, isolated stacks, and cleanup requirements.
+Require GO for timing runs and shared-database runs; retain paid-run GOs and spending caps.
+Removing a guard to prove a test fails is a mutant cycle; it runs only in the repository's mutation CI.
 Honor a no-run brief and every effective permission denial.
 Run each check as its own plain command, with no inline interpreter code.
-Run `make api-migrations-check` only when the diff adds a migration, never as a heredoc, and without the slot gate. Run `make api-test`, `make api-test-all`, `make app-test` and `make e2e` only through the installed slot gate.
 The CoC can always issue a GO to unblock a stuck lane or chief within existing authority.
 A GO overrides no permission denial, approval hold, publication rule, or customer safety rule.
 
@@ -67,8 +66,6 @@ Verify the caller started each target process group and recheck its boot/start i
 Send TERM first. Allow the existing TERM grace period before SIGKILL to a surviving caller-owned process group.
 Never signal another caller's process or a reused PID/PGID.
 Apply this boundary to cleanup commands and repository process helpers; preserve their existing grace periods and runtime caps.
-Require actual ownership evidence in reviewed launcher cleanup; a command string supplies zero process-group ownership proof.
-Refuse unknown or unowned targets and raw `timeout -k` commands without that proof; preserve the command lint refusal.
 
 ### Source checkpoints
 

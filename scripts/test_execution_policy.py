@@ -3,6 +3,8 @@ from contextlib import redirect_stdout
 import importlib.util
 import io
 import json
+import os
+import os
 from pathlib import Path
 import tempfile
 import time
@@ -1088,12 +1090,25 @@ class ReviewerSearchTests(unittest.TestCase):
 
 
 class ExecutionPolicyTests(unittest.TestCase):
-    def test_writer_scopes_migration_checks_and_gates_make_test_targets(self):
-        requirement = 'Run `make api-migrations-check` only when the diff adds a migration, never as a heredoc, and without the slot gate. Run `make api-test`, `make api-test-all`, `make app-test` and `make e2e` only through the installed slot gate.'
+    def test_writer_scopes_migration_checks_and_runs_plain_test_commands_under_host_holds(self):
         text = read(WRITER_REFERENCE)
         admission = text.partition('### Execution admission and cleanup\n')[2].split('\n### ', 1)[0]
-        with self.subTest(path=WRITER_REFERENCE):
-            self.assertEqual(admission.splitlines().count(requirement), 1)
+        for requirement in (
+            'Run `make api-test`, `make api-test-all`, `make app-test`, `make e2e`, `uv run pytest <paths>` and vitest as plain commands in the worktree, with no per-run CoC GO; run integration tests through remote-run or CI. Run `make api-migrations-check` only when the diff adds a migration, never as a heredoc.',
+            'Check `free -m` and `df -h /` first, and hold new local runs at 90% RAM or 93% disk.',
+        ):
+            with self.subTest(path=WRITER_REFERENCE, requirement=requirement):
+                self.assertEqual(admission.splitlines().count(requirement), 1)
+        self.assertNotIn('slot gate', admission)
+
+    def test_plugins_never_name_the_slot_gate(self):
+        for directory, subdirectories, files in os.walk(ROOT / 'plugins'):
+            if Path(directory).name == 'tests' and 'mutation' in subdirectories:
+                subdirectories.remove('mutation')
+            for file in files:
+                with self.subTest(path=file):
+                    for term in (b'slot_gate', b'launcher-hash', b'battery-make', b'uv-shim'):
+                        self.assertNotIn(term, (Path(directory) / file).read_bytes())
 
     def test_writer_requires_plain_checks(self):
         text = read(WRITER_REFERENCE)
@@ -1108,10 +1123,9 @@ class ExecutionPolicyTests(unittest.TestCase):
         for requirement in (
             'c20baa02-2a62-4a89-93c9-18b2efd44bbd',
             '2adecd1d-fa79-4c29-9baa-2837ba17395c',
-            'Run ordinary touched-file pytest or vitest without a per-run CoC GO or GO launcher-hash packet.',
-            'Admit every run through the installed, checksum-pinned `slot_gate.sh` implementation and its recognized `battery*.sh` child.',
-            'Preserve load, capacity, RAM, disk, runtime caps, timing exclusion, isolated stacks, and cleanup requirements.',
-            'Require GO for mutation batteries, timing runs, and shared-database runs; retain paid-run GOs and spending caps.',
+            'Preserve runtime caps, timing exclusion, isolated stacks, and cleanup requirements.',
+            'Require GO for timing runs and shared-database runs; retain paid-run GOs and spending caps.',
+            "Removing a guard to prove a test fails is a mutant cycle; it runs only in the repository's mutation CI.",
             'Honor a no-run brief and every effective permission denial.',
             'The CoC can always issue a GO to unblock a stuck lane or chief within existing authority.',
             'A GO overrides no permission denial, approval hold, publication rule, or customer safety rule.',
@@ -1127,8 +1141,6 @@ class ExecutionPolicyTests(unittest.TestCase):
             'Send TERM first. Allow the existing TERM grace period before SIGKILL to a surviving caller-owned process group.',
             "Never signal another caller's process or a reused PID/PGID.",
             'Apply this boundary to cleanup commands and repository process helpers; preserve their existing grace periods and runtime caps.',
-            'Require actual ownership evidence in reviewed launcher cleanup; a command string supplies zero process-group ownership proof.',
-            'Refuse unknown or unowned targets and raw `timeout -k` commands without that proof; preserve the command lint refusal.',
         ):
             with self.subTest(path=WRITER_REFERENCE, requirement=requirement):
                 self.assertIn(requirement, text)
@@ -1153,7 +1165,6 @@ class ExecutionPolicyTests(unittest.TestCase):
         policy = text.partition('## Canonical push and contact safeguards\n')[2].split('\n## ', 1)[0]
         for requirement in (
             'Forbid lane-made push, pacing, memory, disk, and time gates, including MAIN_DRIFT holds and arbitrary contact pacing.',
-            'Require successful canonical `hostcheck.py admit` for resource admission within existing execution authority.',
             'Keep canonical repository and provider limits; honor GitHub rate limits and retry instructions.',
             "Use the installed ship plugin's `skills/ship/references/pipeline.md` step 9 before every authorized feature push.",
             'credential-safe resolved destination preflight, permitted dry-run, explicit feature refspec, required local checks, and current-main integration requirements',
@@ -1165,6 +1176,7 @@ class ExecutionPolicyTests(unittest.TestCase):
         ):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, policy)
+        self.assertNotIn('hostcheck.py admit', text)
 
     def test_writer_carries_the_scoped_native_file_recipe(self):
         import re

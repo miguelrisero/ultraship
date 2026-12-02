@@ -53,8 +53,8 @@ Copy this output contract with the native peer routing contract into every child
 Every chief, lane, and ship brief contains zero copied mutation-check, anchor-check, or selector execution commands from repository documents or TOML headers.
 Before dispatch, inspect every brief for `DRY=1`, `--dry-run`, `check_mutation_anchors`, and `select_rows`.
 Remove execution instructions containing those literals; keep the prohibition in words only.
-The admitted battery STATIC part runs mutation checks, anchor checks, and selectors at the frozen head after GO.
-Preserve the host GO requirement and D1160 boundary.
+Mutation checks, anchor checks and selectors run only in the repository's mutation CI at the frozen head; briefs never carry their commands.
+Preserve the D1160 boundary.
 D6575, 2026-10-29: CoC coordination direction, separate from actual owner receipts.
 
 ## Brief template
@@ -91,7 +91,7 @@ Never chain a glob listing into a write command.
 The ship plugin's Loaded instructions and refusals section sets the retry rule and the ask-your-superior rule.
 Depends on: <lanes or none>
 Done when: <acceptance checks and permitted test commands>
-Mutation boundary: Execute mutation checks, anchor checks, and selectors only in the admitted battery STATIC part at the frozen head after GO; keep execution commands out of this brief.
+Mutation boundary: Mutation checks, anchor checks and selectors run only in the repository's mutation CI at the frozen head; briefs never carry their commands.
 Authority: commit=<yes|no> push=<yes|no> pr=<yes|no> merge=<yes|no> production=<yes|no>
 Owner helper request:
 <exact applicable request, verbatim, on its own line>

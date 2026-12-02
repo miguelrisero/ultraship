@@ -64,7 +64,7 @@ Reviewer and researcher Sonnet fallbacks run `claude-sonnet-5-5` at effort high.
 ## Rules the plugins enforce
 
 The mutation-command brief boundary ships in ship `1.4.8` and chief `1.3.7`.
-Dispatch briefs keep mutation-check, anchor-check, and selector execution commands in the admitted battery STATIC part at the frozen head.
+Mutation checks, anchor checks and selectors run only in the repository's mutation CI at the frozen head; briefs never carry their commands.
 
 - Every review runs at a frozen SHA.
 - Writers never push, run `/merge` or `gh pr merge`, deploy, publish, or release; commit grants permit local base-branch merges into their own lane branch.
