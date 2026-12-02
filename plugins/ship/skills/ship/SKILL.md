@@ -58,7 +58,7 @@ Apply [scoped owner event verification](references/owner-decisions.md#scoped-own
 - On an unavailable agent, dispatch the next agent in its fallback chain and record the substitution on the run board.
 - If all admitted writer or planner seats are unavailable, retain the task as pending and report the missing seat.
 - Code goes to `ship:writer--sol`, one slice at a time, in the assigned worktree. Continue an existing writer with SendMessage for fixes on its slice.
-- Send broad research to `ship:researcher--luna`.
+- Send broad research to `ship:researcher--opus`.
 - Freeze one subject SHA per review step. Give every seat the same brief and keep sibling verdicts out of it.
 - Send the full reviewer brief in the first message. Never ask for a readiness word first.
 

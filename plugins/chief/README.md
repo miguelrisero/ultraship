@@ -18,7 +18,7 @@ Start a fresh session with both plugins loaded.
 | Important planning, including P0 | `ship:planner--fable52` |
 | Code | `ship:writer--sol` |
 | A lane's ship tail | `ship:driver` (`claude-opus-5-5`), running `/ship:ship light`; `ship:driver--sol` at low Claude quota only |
-| Research | `ship:researcher--luna` |
+| Research | `ship:researcher--opus` |
 | Billing and authorization verification | `ship:verifier--opus` |
 
 - Lanes: no cap; when cap risk is flagged, the recovery rules apply ([`skills/run/SKILL.md`](skills/run/SKILL.md)).
