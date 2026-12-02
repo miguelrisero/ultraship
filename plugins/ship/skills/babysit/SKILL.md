@@ -27,7 +27,7 @@ Apply [CI reads and flaky guard locks](../ship/references/ci-and-locks.md) durin
 
 ### Ready-state integration check
 
-Apply this exception only to a protected-row PR that the driver returned to draft for a push.
+Apply this exception only to a protected-row PR whose last push happened while it was a draft.
 Use it only in `bettergroupinc/patricia-monorepo`.
 Wait for the independent row review to pass on the current head.
 Record the reviewed head SHA as `H`.
@@ -40,7 +40,7 @@ The marker name starts with `mq-tested-merge-v1:` and its conclusion is `success
 The workflow runs this step only when the PR event has `draft: false`.
 Wait for the tier job of the newest ready-state run to complete before deciding.
 Wait for any newer ready-state run to complete before using an older completed run.
-Decide after one 300-second read interval from `gh pr ready` if no ready-state run appears.
+Decide after one 300-second read interval from the time the PR became ready if no ready-state run appears.
 Use the newest completed run for the decision, including a cancelled run.
 Read the tier log once with `gh run view <run-id> --job <tier-job-id> --log` if the log exists.
 Treat a cancelled run with no tier log as a run with no `Integration tier:` line.
@@ -61,7 +61,7 @@ Use these steps for either push route:
 
 Confirm that `HEAD` equals `H`.
 Confirm that nothing is staged.
-Keep `[skip ci]` and `[ci skip]` out of the commit message.
+Keep `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` and `[actions skip]` out of the commit message.
 Run `git commit --allow-empty -m "<repo-convention message>"`.
 Verify that `HEAD^` equals `H` before the push preflight.
 Verify that `HEAD^{tree}` equals `H^{tree}` before the push preflight.
@@ -138,4 +138,4 @@ When `gh pr view --json mergeStateStatus` reports `BEHIND` or `DIRTY`, merge cur
 
 Require passing pre-command CI, an empty `threads.sh` result, and successful Better Review on the exact head where its workflow exists. Apply the queue check rule above for checks that start after `/merge`.
 If this run returned a ready PR to draft, obtain independent review on the new head. Restore ready status only with authority after the [readiness gates](../ship/SKILL.md#completion-gate) pass. If another Ship step, authority, or evidence is pending, give the driver the exact head and pending ready transition. Report the PR as draft until GitHub confirms ready status.
-Apply the [ready-state integration check](#ready-state-integration-check) in Push boundary before `/merge` for a protected-row PR in `bettergroupinc/patricia-monorepo`.
+Apply the [ready-state integration check](#ready-state-integration-check) in Push boundary before `/merge` for a protected-row PR in `bettergroupinc/patricia-monorepo` whose last push happened while it was a draft.
