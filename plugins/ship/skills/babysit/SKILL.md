@@ -21,9 +21,57 @@ A reviewer reports a refused call as blocked scope and continues other permitted
 ## Push boundary
 
 Before every authorized feature push, including direct invocation, retries, round fixes, and main merges, apply the [resolved destination preflight](../ship/references/pipeline.md#9-push-and-pr). Use only `git push origin HEAD:refs/heads/<feature-branch>` with the verified literal feature branch substituted. Writers prepare evidence only; the authorized driver executes the preflight and push; writers retain zero push authority, including push dry-runs. Preserve existing push authority, approval holds, merge holds, and verification gates.
-Return a ready PR to draft before any push that needs later CI or independent review.
+Return a ready PR to draft before any push that needs later CI or independent review, except as defined below.
 
 Apply [CI reads and flaky guard locks](../ship/references/ci-and-locks.md) during polling and guard execution.
+
+### Ready-state integration check
+
+Apply this exception only to a protected-row PR whose last push happened while it was a draft.
+Use it only in `bettergroupinc/patricia-monorepo`.
+Wait for the independent row review to pass on the current head.
+Record the reviewed head SHA as `H`.
+Confirm that the PR is ready at `H`.
+
+Use the sole CI reader to find `.github/workflows/ci.yml` `pull_request` runs for this PR at `H`.
+Read the jobs with `gh run view <run-id> --json jobs`.
+A ready-state run has a marker step in the `tier · integration tier decision` job.
+The marker name starts with `mq-tested-merge-v1:` and its conclusion is `success`.
+The workflow runs this step only when the PR event has `draft: false`.
+Wait for the tier job of the newest ready-state run to complete before deciding.
+Wait for any newer ready-state run to complete before using an older completed run.
+Decide after one 300-second read interval from the time the PR became ready if no ready-state run appears.
+Use the newest completed run for the decision, including a cancelled run.
+Read the tier log once with `gh run view <run-id> --job <tier-job-id> --log` if the log exists.
+Treat a cancelled run with no tier log as a run with no `Integration tier:` line.
+Hold the decision if a read fails or the evidence is unclear.
+
+Push one empty commit as the authorized driver while the PR stays ready when either condition holds:
+
+- The newest completed run is absent or lacks a successful ready-state marker step.
+- The log lacks an `Integration tier:` line with a reason other than `not-a-ready-backend-pull-request`.
+  The log can show `Integration tier: full (not-a-ready-backend-pull-request)`.
+
+Otherwise, continue to the merge gates on the current head.
+Apply the same single ready-state push if `/merge` returns `integration-new-event-needed`.
+Limit this push to one per independently reviewed head `H`, including the fallback.
+Report a blocker if the queue returns `integration-new-event-needed` after that push.
+
+Use these steps for either push route:
+
+Confirm that `HEAD` equals `H`.
+Confirm that nothing is staged.
+Keep `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` and `[actions skip]` out of the commit message.
+Run `git commit --allow-empty -m "<repo-convention message>"`.
+Verify that `HEAD^` equals `H` before the push preflight.
+Verify that `HEAD^{tree}` equals `H^{tree}` before the push preflight.
+Stop if either verification fails.
+Carry the row review at `H` to the new head only through that verified tree match.
+Confirm that the PR stays ready at `H` before the push preflight.
+Apply the push preflight above before you push the empty commit.
+Record `H` and the pushed head in the lane evidence.
+Wait for required CI to pass on the pushed head.
+Send `/merge` only after all merge gates pass on that head.
 
 ## One round
 
@@ -98,3 +146,4 @@ Never use a path grep to find migration conflicts.
 
 Require passing pre-command CI, an empty `threads.sh` result, and successful Better Review on the exact head where its workflow exists. Apply the queue check rule above for checks that start after `/merge`.
 If this run returned a ready PR to draft, obtain independent review on the new head. Restore ready status only with authority after the [readiness gates](../ship/SKILL.md#completion-gate) pass. If another Ship step, authority, or evidence is pending, give the driver the exact head and pending ready transition. Report the PR as draft until GitHub confirms ready status.
+Apply the [ready-state integration check](#ready-state-integration-check) in Push boundary before `/merge` for a protected-row PR in `bettergroupinc/patricia-monorepo` whose last push happened while it was a draft.
