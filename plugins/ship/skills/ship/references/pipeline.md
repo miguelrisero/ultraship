@@ -38,15 +38,15 @@ An explicit repository-root path does not authorize broader discovery.
 |---|---|---|
 | 1 | Guard the branch | driver |
 | 2 | Plan and premises | `planner--opus` (normal), `planner--fable52` (important and P0) |
-| 3 | Slices | `writer--sol`, `reviewer--sol` |
+| 3 | Slices | `writer--sol`, `reviewer--opus` (`reviewer--sol` fallback) |
 | 4 | High panel on the frozen branch | `ship:panel high` |
 | 5 | Simplify and deep review, in parallel | `ship:review simplify`, `ship:review` |
 | 6 | Select findings | `reviewer--sol` |
-| 7 | One fix batch and one fix read | `writer--sol`, `reviewer--sol` |
+| 7 | One fix batch and one fix read | `writer--sol`, `reviewer--opus` (`reviewer--sol` fallback) |
 | 8 | Final panel | `ship:panel final` |
 | 9 | Push, PR, merge main, full checks | driver |
 | 10 | Babysit to green | `ship:babysit` |
-| 11 | Closing pass | `reviewer--sol` |
+| 11 | Closing pass | `reviewer--opus` (`reviewer--sol` fallback) |
 | 12 | Completion gate | driver |
 | 13 | Handoff | driver |
 
@@ -128,9 +128,9 @@ Apply [Loaded instructions and refusals](owner-decisions.md#loaded-instructions-
 
 For each slice, in order:
 
-1. Dispatch `writer--sol` with the slice, worktree, base SHA, tests, and commit authority.
+1. Dispatch `writer--sol` with the driver's spec (Opus-written; `driver--sol` writes it at low Claude quota), the worktree, base SHA, tests, and commit authority.
 2. Confirm the tests pass on the writer's head. When the brief bans local test execution, the writer runs no tests and CI or the coordinator's gated run proves them instead.
-3. Dispatch `reviewer--sol` on the slice diff at that SHA.
+3. Dispatch `reviewer--opus` on the slice diff at that SHA, with `reviewer--sol` as fallback.
 4. Send real P0 and P1 findings back to the same writer. Commit the fixed slice.
 
 ## 4. High panel
@@ -148,7 +148,7 @@ Give `reviewer--sol` every finding from steps 4 and 5 with its evidence. It retu
 ## 7. One fix batch and one fix read
 
 1. Send the accepted list to `writer--sol` as one batch. Follow the [writer brief rules](#3-slices). The writer returns one fix commit.
-2. Dispatch `reviewer--sol` once on the fix diff: did each fix land, and did it break anything?
+2. Dispatch `reviewer--opus` once on the fix diff, with `reviewer--sol` as fallback: did each fix land, and did it break anything?
 3. A new P0 or P1 from the fix read gets one more fix commit and one more read. After that, stop and report.
 
 ## 8. Final panel
@@ -264,7 +264,7 @@ Treat this as an instruction gate; source-contract checks establish zero actual 
 
 ## 11. Closing pass
 
-Dispatch `reviewer--sol` on the first-parent commits since the last reviewed SHA: `git log --first-parent <last-reviewed>..HEAD`. A real finding goes back to step 7, then step 10.
+Dispatch `reviewer--opus` on the first-parent commits since the last reviewed SHA: `git log --first-parent <last-reviewed>..HEAD`. Use `reviewer--sol` as fallback. A real finding goes back to step 7, then step 10.
 
 ## 12. Completion gate
 

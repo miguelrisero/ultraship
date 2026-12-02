@@ -30,6 +30,7 @@ Before every authorized feature push, perform the [resolved destination prefligh
 
 Apply [CI reads and flaky guard locks](../skills/ship/references/ci-and-locks.md) during polling and guard execution.
 
+Write the spec for each `writer--sol` brief as plain text; the writer applies judgement to it.
 Apply [execution admission and cleanup](writer--sol.md#execution-admission-and-cleanup) to each run and writer brief.
 Preserve ordinary touched-file automatic admission and special-run GOs, including paid-run GOs and caps.
 Apply the caller-owned TERM-grace boundary to cleanup commands and repository process helpers.

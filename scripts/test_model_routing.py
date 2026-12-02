@@ -228,9 +228,11 @@ class ModelRoutingTests(unittest.TestCase):
         for seat, use, fallback in (
             ('reviewer--opus-panel', 'Design and final panels (required seat)', 'reviewer--astra'),
             ('verifier--opus', 'Billing and authorization', 'verifier--astra'),
-            ('reviewer--opus', 'High panel, deep review, simplify', 'reviewer--sonnet'),
         ):
             self.assertIn(f'| `ship:{seat}` | `claude-opus-5-5` | xhigh | {use} | `{fallback}` |', roster)
+        self.assertIn('| `ship:reviewer--opus` | `claude-opus-5-5` | xhigh | High panel, deep review, simplify; '
+                      'slice review, fix read, closing pass | `reviewer--sol` (slice review, fix read, closing pass); '
+                      '`reviewer--sonnet` (other routes) |', roster)
         for fallback, primary in (('reviewer--astra', 'reviewer--opus-panel'),
                                   ('verifier--astra', 'verifier--opus')):
             fields = checks.frontmatter((agents / (fallback + '.md')).read_text())
