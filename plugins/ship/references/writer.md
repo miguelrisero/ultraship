@@ -54,6 +54,7 @@ The `owner_ui` answer event is `2adecd1d-fa79-4c29-9baa-2837ba17395c`, dated 202
 
 Run `make api-test`, `make api-test-all`, `make app-test`, `make e2e`, `uv run pytest <paths>` and vitest as plain commands in the worktree, with no per-run CoC GO; run integration tests through remote-run or CI. Run `make api-migrations-check` only when the diff adds a migration, never as a heredoc.
 Check `free -m` and `df -h /` first, and hold new local runs at 90% RAM or 93% disk.
+Preserve runtime caps, timing exclusion, isolated stacks, and cleanup requirements.
 Require GO for timing runs and shared-database runs; retain paid-run GOs and spending caps.
 Removing a guard to prove a test fails is a mutant cycle; it runs only in the repository's mutation CI.
 Honor a no-run brief and every effective permission denial.
