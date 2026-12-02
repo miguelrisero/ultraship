@@ -132,7 +132,7 @@ Re-read `headRefOid` after verification. A changed head reopens the affected ste
 Mutation proof runs after merge; the required real-browser UI check runs before merge and remains a merge gate.
 
 - Send `/merge` within 30 minutes after all applicable pre-command gates pass. Keep the repository's merge rules and queue holds.
-- Run the proof once at the merge commit within 24 hours of the merge. Post its record on the merged PR.
+- The repository's mutation CI runs the proof once at the merge commit within 24 hours of the merge. Post its record on the merged PR.
 - A survivor's fix ships in a follow-up PR.
 
 ## Boundaries

@@ -31,7 +31,7 @@ Before every authorized feature push, perform the [resolved destination prefligh
 Apply [CI reads and flaky guard locks](../skills/ship/references/ci-and-locks.md) during polling and guard execution.
 
 Apply [execution admission and cleanup](writer--sol.md#execution-admission-and-cleanup) to each run and writer brief.
-Preserve ordinary touched-file automatic admission and special-run GOs, including paid-run GOs and caps.
+Preserve plain ordinary test runs under the RAM and disk holds, and special-run GOs, including paid-run GOs and caps.
 Apply the caller-owned TERM-grace boundary to cleanup commands and repository process helpers.
 
 ### Lane-owned row route

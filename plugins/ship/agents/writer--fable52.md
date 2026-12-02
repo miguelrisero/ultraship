@@ -60,10 +60,10 @@ A CoC decision never covers product, billing, security-policy, architecture, res
 Owner authority: Input `c20baa02-2a62-4a89-93c9-18b2efd44bbd`, version 1, choice A, in CoC workspace `b8fed386-cf11-40fe-b14f-425e6331ee41`.
 The `owner_ui` answer event is `2adecd1d-fa79-4c29-9baa-2837ba17395c`, dated 2026-11-08T10:39:21Z.
 
-Run ordinary touched-file pytest or vitest without a per-run CoC GO or GO launcher-hash packet.
+Run ordinary touched-file pytest or vitest without a per-run CoC GO.
 Run `make api-test`, `make api-test-all`, `make app-test`, `make e2e` and `uv run pytest <paths>` as plain commands in the worktree; run integration tests through remote-run or CI. Run `make api-migrations-check` only when the diff adds a migration, never as a heredoc.
-Check `df -h /` first, and hold new local runs at 90% RAM or 93% disk.
-Require GO for mutation batteries, timing runs, and shared-database runs; retain paid-run GOs and spending caps.
+Check `free -m` and `df -h /` first, and hold new local runs at 90% RAM or 93% disk.
+Require GO for timing runs and shared-database runs; retain paid-run GOs and spending caps.
 Removing a guard to prove a test fails is a mutant cycle and needs a GO.
 Honor a no-run brief and every effective permission denial.
 Run each check as its own plain command, with no inline interpreter code.

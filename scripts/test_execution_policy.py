@@ -1094,12 +1094,12 @@ class ReviewerSearchTests(unittest.TestCase):
 
 class ExecutionPolicyTests(unittest.TestCase):
     def test_each_writer_scopes_migration_checks_and_runs_plain_test_commands_under_host_holds(self):
-        for name in ('writer--sol.md', 'writer--fable52.md'):
+        for name in ('writer--sol.md', 'writer--fable52.md', 'writer--opus.md'):
             text = read('plugins/ship/agents/' + name)
             admission = text.partition('### Execution admission and cleanup\n')[2].split('\n### ', 1)[0]
             for requirement in (
                 'Run `make api-test`, `make api-test-all`, `make app-test`, `make e2e` and `uv run pytest <paths>` as plain commands in the worktree; run integration tests through remote-run or CI. Run `make api-migrations-check` only when the diff adds a migration, never as a heredoc.',
-                'Check `df -h /` first, and hold new local runs at 90% RAM or 93% disk.',
+                'Check `free -m` and `df -h /` first, and hold new local runs at 90% RAM or 93% disk.',
             ):
                 with self.subTest(path=name, requirement=requirement):
                     self.assertEqual(admission.splitlines().count(requirement), 1)
@@ -1111,10 +1111,11 @@ class ExecutionPolicyTests(unittest.TestCase):
                 subdirectories.remove('mutation')
             for file in files:
                 with self.subTest(path=file):
-                    self.assertNotIn(b'slot_gate', (Path(directory) / file).read_bytes())
+                    for term in (b'slot_gate', b'launcher-hash', b'battery-make', b'uv-shim'):
+                        self.assertNotIn(term, (Path(directory) / file).read_bytes())
 
     def test_each_writer_requires_plain_checks(self):
-        for name in ('writer--sol.md', 'writer--fable52.md'):
+        for name in ('writer--sol.md', 'writer--fable52.md', 'writer--opus.md'):
             text = read('plugins/ship/agents/' + name)
             admission = text.partition('### Execution admission and cleanup\n')[2].split('\n### ', 1)[0]
             with self.subTest(path=name):
@@ -1122,14 +1123,14 @@ class ExecutionPolicyTests(unittest.TestCase):
                     'Run each check as its own plain command, with no inline interpreter code.'), 1)
 
     def test_each_writer_distinguishes_ordinary_admission_from_special_gos(self):
-        for name in ('writer--sol.md', 'writer--fable52.md'):
+        for name in ('writer--sol.md', 'writer--fable52.md', 'writer--opus.md'):
             text = read('plugins/ship/agents/' + name)
             admission = text.partition('### Execution admission and cleanup\n')[2].split('\n### ', 1)[0]
             for requirement in (
                 'c20baa02-2a62-4a89-93c9-18b2efd44bbd',
                 '2adecd1d-fa79-4c29-9baa-2837ba17395c',
-                'Run ordinary touched-file pytest or vitest without a per-run CoC GO or GO launcher-hash packet.',
-                'Require GO for mutation batteries, timing runs, and shared-database runs; retain paid-run GOs and spending caps.',
+                'Run ordinary touched-file pytest or vitest without a per-run CoC GO.',
+                'Require GO for timing runs and shared-database runs; retain paid-run GOs and spending caps.',
                 'Honor a no-run brief and every effective permission denial.',
                 'The CoC can always issue a GO to unblock a stuck lane or chief within existing authority.',
                 'A GO overrides no permission denial, approval hold, publication rule, or customer safety rule.',
@@ -1139,7 +1140,7 @@ class ExecutionPolicyTests(unittest.TestCase):
             self.assertNotIn('wait for a GO permitted by the brief', text)
 
     def test_each_writer_limits_escalation_to_owned_groups_after_term_grace(self):
-        for name in ('writer--sol.md', 'writer--fable52.md'):
+        for name in ('writer--sol.md', 'writer--fable52.md', 'writer--opus.md'):
             text = read('plugins/ship/agents/' + name)
             for requirement in (
                 'Verify the caller started each target process group and recheck its boot/start identity before every signal.',
@@ -1221,7 +1222,7 @@ class ExecutionPolicyTests(unittest.TestCase):
             )),
         )
         sections = []
-        for name in ('writer--sol.md', 'writer--fable52.md'):
+        for name in ('writer--sol.md', 'writer--fable52.md', 'writer--opus.md'):
             with self.subTest(path=name):
                 text = read('plugins/ship/agents/' + name)
                 heading = '\n### Native file edits\n'
