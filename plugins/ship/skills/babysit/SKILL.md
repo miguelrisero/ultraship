@@ -22,6 +22,18 @@ A reviewer reports a refused call as blocked scope and continues other permitted
 
 Before every authorized feature push, including direct invocation, retries, round fixes, and main merges, apply the [resolved destination preflight](../ship/references/pipeline.md#9-push-and-pr). Use only `git push origin HEAD:refs/heads/<feature-branch>` with the verified literal feature branch substituted. Writers prepare evidence only; the authorized driver executes the preflight and push; writers retain zero push authority, including push dry-runs. Preserve existing push authority, approval holds, merge holds, and verification gates.
 Return a ready PR to draft before any push that needs later CI or independent review.
+Apply the following exception only to an integration push for protected-row changes in `bettergroupinc/patricia-monorepo`.
+
+Wait for the independent row review to pass and the PR to become ready.
+Check the `Integration tier:` line in the `.github/workflows/ci.yml` run log for the current head.
+Use the latest ready-state run when one exists.
+Push one empty commit as the authorized driver while the PR stays ready in either case:
+
+- The log shows `Integration tier: full (not-a-ready-backend-pull-request)`.
+- The current head has no ready-state run.
+
+Wait for required CI to pass on the pushed head.
+Send `/merge` only after all merge gates pass on that head.
 
 Apply [CI reads and flaky guard locks](../ship/references/ci-and-locks.md) during polling and guard execution.
 
