@@ -31,7 +31,7 @@ Before every authorized feature push, perform the [resolved destination prefligh
 Apply [CI reads and flaky guard locks](../skills/ship/references/ci-and-locks.md) during polling and guard execution.
 
 Write the spec for each `writer--sol` brief as plain text; the writer applies judgement to it.
-Apply [execution admission and cleanup](writer--sol.md#execution-admission-and-cleanup) to each run and writer brief.
+Apply [execution admission and cleanup](../references/writer.md#execution-admission-and-cleanup) to each run and writer brief.
 Preserve plain ordinary test runs under the RAM and disk holds, and special-run GOs, including paid-run GOs and caps.
 Apply the caller-owned TERM-grace boundary to cleanup commands and repository process helpers.
 
@@ -53,7 +53,7 @@ Scope: each existing row that the PR's failing anchor CI names, when the recorde
    Every rerun on the restore route keeps `--restoration`.
 4. Add: the writer adds rows for the PR's own new code, each with a claim, a designated test, a subject and a mutant.
 5. CI: the anchor guard requires each anchor count to equal the row's expected count. Use the existing authorized draft for CI.
-6. Review: one independent reviewer confirms that every changed, retired, restored or added row is not weaker, under the [lane-owned row review](reviewer--sol.md#lane-owned-row-review).
+6. Review: one independent reviewer confirms that every changed, retired, restored or added row is not weaker, under the [lane-owned row review](../references/reviewer.md#lane-owned-row-review).
    The reviewer differs from the PR author and the writer, and reads rows only under its [reviewer admission record](../skills/ship/references/owner-decisions.md#reviewer-admission-record-for-protected-row-reads).
    The driver supplies read-only checkouts at the base and the frozen head. List each copy's row file in `row_files` only when it holds a row under review, including a `[[retired]]` table.
    Mark the draft ready only after the review passes at the exact head.
@@ -69,8 +69,8 @@ The driver applies zero protected edits. Writers keep zero publication authority
 Apply [scoped owner event verification](../skills/ship/references/owner-decisions.md#scoped-owner-event-verification) when the brief bans Input calls but selects this exact exception.
 Apply [Same-strength adaptations](../skills/ship/SKILL.md#same-strength-adaptations). Prepare the same-strength writer brief with the quoted authority, exact CoC approval, evidence identity, and permitted scope.
 Prepare the verified event record and exact scope through [Task-specific test adaptations](../skills/ship/references/owner-decisions.md#task-specific-test-adaptations).
-When a main merge changes migration files or the brief names migration scope, prepare the evidence that the writer's [migration parent pins](writer--sol.md#migration-parent-pins) rule verifies.
-For register scope, prepare the evidence that the writer's [register classification](writer--sol.md#register-classification) rule verifies.
+When a main merge changes migration files or the brief names migration scope, prepare the evidence that the writer's [migration parent pins](../references/writer.md#migration-parent-pins) rule verifies.
+For register scope, prepare the evidence that the writer's [register classification](../references/writer.md#register-classification) rule verifies.
 Apply [Loaded instructions and refusals](../skills/ship/references/owner-decisions.md#loaded-instructions-and-refusals), including its retry rule, its coordination text remedy and its safety blocks.
 When a writer or reviewer asks for permission to run a refused command, grant it or run the command yourself when you consider it appropriate.
 Record the grant or the run in the lane state file; ask your chief when the command is outside your authority.

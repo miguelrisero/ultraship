@@ -3,10 +3,7 @@ from pathlib import Path
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-WRITER_FILES = (
-    'plugins/ship/agents/writer--sol.md',
-    'plugins/ship/agents/writer--fable52.md',
-)
+WRITER_REFERENCE = 'plugins/ship/references/writer.md'
 REFERENCE_FILE = 'plugins/ship/skills/ship/references/owner-decisions.md'
 HEADING = 'Loaded instructions and refusals\n'
 CHECKS_SENTENCE = 'Checks that the brief names stay permitted when the hook admits them.'
@@ -43,8 +40,8 @@ class WriterDeniedProcessTests(unittest.TestCase):
                 for sentence in sentences:
                     self.assertIn(sentence, section)
 
-    def test_writer_files_carry_the_retry_rule_in_the_refusals_section(self):
-        self.check(WRITER_FILES, WRITER_SENTENCES)
+    def test_writer_reference_carries_the_retry_rule_in_the_refusals_section(self):
+        self.check((WRITER_REFERENCE,), WRITER_SENTENCES)
 
     def test_shared_reference_carries_the_retry_and_superior_rule(self):
         self.check((REFERENCE_FILE,), REFERENCE_SENTENCES)
@@ -63,10 +60,10 @@ class WriterDeniedProcessTests(unittest.TestCase):
             'still need a compliant form or the authority they lacked. '
             'A compliant retry never bypasses a hook, uses a different credential, or edits a guard.'
         )
-        agents = sorted((ROOT / 'plugins/ship/agents').glob('*.md'))
-        for path in agents:
-            if path.name.startswith(('writer--', 'driver')):
-                continue
+        agents = [path for path in sorted((ROOT / 'plugins/ship/agents').glob('*.md'))
+                  if not path.name.startswith(('writer--', 'driver', 'reviewer--'))]
+        reviewers = [ROOT / 'plugins/ship/references' / name for name in ('reviewer.md', 'panel-reviewer.md')]
+        for path in agents + reviewers:
             with self.subTest(file=path.name):
                 text = path.read_text(encoding='utf-8')
                 self.assertIn('Ask your coordinator for permission at any time. ' + rule, ' '.join(text.splitlines()))
@@ -77,7 +74,7 @@ class WriterDeniedProcessTests(unittest.TestCase):
             ('plugins/chief/skills/run/SKILL.md', "Apply Ship's `Loaded instructions and refusals`"),
             ('plugins/ship/agents/driver.md', 'Apply [Loaded instructions and refusals]'),
             ('plugins/ship/agents/driver--sol.md', 'Apply [Loaded instructions and refusals]'),
-            *((name, 'apply the owner-decisions [retry rule]') for name in WRITER_FILES),
+            (WRITER_REFERENCE, 'apply the owner-decisions [retry rule]'),
         ):
             with self.subTest(file=name):
                 text = (ROOT / name).read_text(encoding='utf-8')
@@ -128,10 +125,10 @@ class WriterDeniedProcessTests(unittest.TestCase):
             *resolution,
         ))
         self.check((REFERENCE_FILE,), (f'\n{reference}\n',))
-        self.check(WRITER_FILES, (f'\n{writer}\n',))
+        self.check((WRITER_REFERENCE,), (f'\n{writer}\n',))
 
     def test_retired_refusal_accounting_does_not_return(self):
-        for name in (*WRITER_FILES, REFERENCE_FILE):
+        for name in (WRITER_REFERENCE, REFERENCE_FILE):
             text = (ROOT / name).read_text(encoding='utf-8')
             for phrase in ('superseded-ruling free', 'attempt record', 'contract-gap refusal'):
                 with self.subTest(file=name, phrase=phrase):

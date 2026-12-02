@@ -137,7 +137,8 @@ class CoordinationRemedyContractTests(unittest.TestCase):
                         'stay final', 'Never resend'):
             with self.subTest(removed=removed):
                 self.assertNotIn(removed, self.refusals)
-        for path in sorted((ROOT / 'plugins/ship/agents').glob('*.md')):
+        ship = ROOT / 'plugins/ship'
+        for path in sorted([*(ship / 'agents').glob('*.md'), *(ship / 'references').glob('*.md')]):
             text = path.read_text()
             for removed in ('once-only', 'remains final', 'substitute an executor', 'Never replay a denied command',
                             'stay final', 'Never resend'):

@@ -70,8 +70,7 @@ Mutation checks, anchor checks and selectors run only in the repository's mutati
 - Writers never push, run `/merge` or `gh pr merge`, deploy, publish, or release; commit grants permit local base-branch merges into their own lane branch.
 - Writers follow the brief's verification rule. When the brief bans tests, writers run no test runner and never bypass Git hooks.
 - Literal one-line `cd`, `find`, `grep`, and `ls` chains joined by ` && ` admit read-only searches containing publication words. Only `ls` paths may contain unquoted globs.
-- Agents keep their pinned model. A hook denies per-call overrides.
-- Researchers get 40 discovery calls per assignment.
+- Agents keep their pinned model.
 - Done means required CI is green on the head, an independent review covers that head, and zero review threads are open.
 
 ## Develop

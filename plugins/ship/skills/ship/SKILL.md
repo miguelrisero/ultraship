@@ -64,7 +64,7 @@ Apply [scoped owner event verification](references/owner-decisions.md#scoped-own
 
 ## Execution admission
 
-Apply [execution admission and cleanup](../../agents/writer--sol.md#execution-admission-and-cleanup) to each run and inherited brief.
+Apply [execution admission and cleanup](../../references/writer.md#execution-admission-and-cleanup) to each run and inherited brief.
 Review every script that is not read-only before it runs.
 
 ## Dispatch boundary
