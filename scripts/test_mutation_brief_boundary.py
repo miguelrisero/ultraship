@@ -18,6 +18,7 @@ class MutationBriefBoundaryTests(unittest.TestCase):
                     'Before dispatch, inspect every brief for `DRY=1`, `--dry-run`, `check_mutation_anchors`, and `select_rows`.',
                     'Remove execution instructions containing those literals; keep the prohibition in words only.',
                     BOUNDARY,
+                    'Preserve the D1160 boundary.',
                     'D6575, 2026-10-29: CoC coordination direction, separate from actual owner receipts.',
                 ):
                     with self.subTest(requirement=requirement):

@@ -1123,6 +1123,7 @@ class ExecutionPolicyTests(unittest.TestCase):
         for requirement in (
             'c20baa02-2a62-4a89-93c9-18b2efd44bbd',
             '2adecd1d-fa79-4c29-9baa-2837ba17395c',
+            'Preserve runtime caps, timing exclusion, isolated stacks, and cleanup requirements.',
             'Require GO for timing runs and shared-database runs; retain paid-run GOs and spending caps.',
             "Removing a guard to prove a test fails is a mutant cycle; it runs only in the repository's mutation CI.",
             'Honor a no-run brief and every effective permission denial.',
