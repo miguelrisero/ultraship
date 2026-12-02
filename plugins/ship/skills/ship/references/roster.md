@@ -28,7 +28,7 @@ Select the plan class before each planning attempt. Within one attempt, stop at 
 
 `claude-sonnet-5-5` at effort high is the last entry in the reviewer and researcher chains that list it. Opus agents never run at effort max. Sol agents run `gpt-6.2-sol` at explicit effort xhigh.
 
-Under a runway alarm (Claude under 2 hours), Opus seats take their fallback chain and the ledger records the substitution. Work never stops for quota.
+Under a runway alarm (Claude under 2 hours), the Opus research, slice review, fix read and closing pass seats take their fallback chain and the ledger records the substitution. Panels keep their seats. Work never stops for quota.
 
 ## Tools
 
