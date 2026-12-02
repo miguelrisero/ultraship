@@ -32,7 +32,8 @@ Require passing independent row review and ready status on the current head `H`.
 
 Use the sole CI reader to find `.github/workflows/ci.yml` `pull_request` runs for this PR at `H` with `gh run view <run-id> --json jobs`.
 Identify ready-state events (`draft: false`) by the `mq-tested-merge-v1:` marker in `tier · integration tier decision`.
-Wait for the newest ready-state tier job to finish. If no ready-state run appears, decide after one 300-second read interval from readiness.
+Wait for the newest ready-state run to finish before using an older run.
+If no ready-state run appears, decide after one 300-second read interval from readiness.
 Check the newest completed run, including cancellations, for a `success` marker. Read the tier log once with `gh run view <run-id> --job <tier-job-id> --log` if present.
 Treat a cancelled run without a tier log as missing `Integration tier:`. Hold on failed reads or unclear evidence.
 

@@ -50,7 +50,7 @@ Retain the result Input ID/version, owner URL, publication receipt, and completi
 - Record the driver, `external_key`, `input_id`, version, cursor, blocked scope, and next action. Use `update_input` for changed context or options with `request_answer:true` for a decision. Reconcile sequence conflicts before retrying.
 - Mark only the dependent scope `BLOCKED`. Continue independent work. Preserve external CI and deploy waits with their run identities.
 - An unanswered Input grants zero permission and never passes a completion gate.
-- Save the continuation and arm a durable wake or scheduled cursor check. Report the saved continuation and gap if monitoring is unavailable.
+- Save the continuation before standing down. Arm a wake that survives the session. Use a durable scheduled cursor check if notifications are unavailable. Report the saved continuation and gap if neither route is available.
 
 ## Consume and finish
 

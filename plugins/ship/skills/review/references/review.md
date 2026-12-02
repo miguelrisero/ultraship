@@ -15,7 +15,7 @@ Apply the [scope and evidence checks](../SKILL.md#scope-and-evidence). Exclude l
 ## Coverage lenses
 
 - Inspect every hunk, enclosing function, and changed contract across callers, callees, wrappers, and proxies. Check language and platform behavior.
-- Locate the remaining enforcement for removed behavior. Check relocated guards, defaults, lock scope, side effects, and test setup and teardown.
+- Locate the remaining enforcement for removed behavior. Check relocated guards, defaults, nondeterministic hashes, lock scope, side effects, and test setup and teardown.
 - Find reusable helpers and simpler equivalent forms. Trace sibling callers for fixes that belong in shared code. Identify concrete maintenance cost or wasted work.
 - Check scoped instructions, comments, history, and prior reviews for invariants. Cite the applicable rule, protecting commit, or direct PR URL.
 
