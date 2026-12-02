@@ -73,6 +73,7 @@ Every chief, lane, and ship brief contains zero copied mutation-check, anchor-ch
 Before dispatch, inspect every brief for `DRY=1`, `--dry-run`, `check_mutation_anchors`, and `select_rows`.
 Remove execution instructions containing those literals; keep the prohibition in words only.
 Mutation checks, anchor checks and selectors run only in the repository's mutation CI at the frozen head; briefs never carry their commands.
+Preserve the D1160 boundary.
 D6575, 2026-10-29: CoC coordination direction, separate from actual owner receipts.
 
 ## Completion gate
