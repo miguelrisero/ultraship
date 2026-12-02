@@ -1485,13 +1485,19 @@ class WriterGuardedWriteTests(unittest.TestCase):
         self.cached = home / '.claude/plugins/cache/m/ship/1.0.0/hooks/ultraship.py'
         self.cached.parent.mkdir(parents=True)
         self.cached.write_text('')
-        self.env = {key: value for key, value in os.environ.items() if key != 'CLAUDE_PLUGIN_ROOT'}
+        self.env = {key: value for key, value in os.environ.items()
+                    if key not in {'CLAUDE_PLUGIN_ROOT', 'XDG_CONFIG_HOME', 'GIT_DIR'}}
         self.env.update(HOME=str(home), XDG_STATE_HOME=str(home / 'state'),
                         GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull)
 
     def pre(self, command, agent_type='ship:writer--sol'):
         return hook('pre', {'cwd': str(self.repo), 'agent_type': agent_type, 'tool_name': 'Bash',
                             'tool_input': {'command': command}}, self.env)
+
+    def assert_allowed(self, commands):
+        for command in commands:
+            with self.subTest(command=command):
+                self.assertFalse(denied(self.pre(command)))
 
     def assert_denied(self, commands, rule):
         for command in commands:
@@ -1530,6 +1536,43 @@ class WriterGuardedWriteTests(unittest.TestCase):
                         'rm -f .git/index.lock', 'echo x > "$out"', 'rm -rf build/*', 'sed s/a/b/ .git/config'):
             with self.subTest(command=command):
                 self.assertFalse(denied(self.pre(command)))
+
+    def test_writer_git_path_queries_and_pwd_globs_fail_closed(self):
+        self.assert_denied(('cp s "$(git rev-parse --git-path hooks)/pre-commit"',
+                            'echo x >> "$(git rev-parse --git-common-dir)/config"', 'echo x > "$GIT_DIR/config"',
+                            'cp x "$PWD"/.g*/config'), 'git control file write rule')
+        self.assert_allowed(('echo x > "$(git rev-parse --show-toplevel)/notes.txt"', 'git rev-parse --git-path hooks',
+                             'cp x "$PWD"/build/'))
+
+    def test_writer_bundled_target_folder_options_name_the_target(self):
+        self.assert_denied(('cp -rt .git/hooks x', 'ln -st .git/hooks /tmp/h', 'cp -vt.git/hooks x',
+                            'mv --target=.git/hooks x', 'install --ta .git/hooks x'), 'git control file write rule')
+        self.assert_allowed(('cp -rt /tmp/out .git/hooks', 'cp -v .git/config /tmp/x', 'ln -st /tmp/out .git/config'))
+
+    def test_writer_cannot_write_nested_or_user_git_config(self):
+        self.assert_denied(('echo x > .git/modules/sub/config', 'cp x .git/modules/sub/hooks/pre-commit',
+                            'cp x .git/worktrees/wt/config.worktree', 'echo x >> ~/.gitconfig',
+                            'cp x ~/.config/git/config'), 'git control file write rule')
+        self.assert_allowed(('echo x > .git/worktrees/wt/notes', 'cat ~/.gitconfig', 'cp ~/.config/git/config /tmp/x'))
+
+    def test_writer_quoted_text_heredoc_bodies_and_exclusions_are_not_targets(self):
+        self.assert_allowed((
+            "grep -rl old --exclude-dir=.git . | xargs sed -i 's/old/new/g'", "sed -i '/\\.git$/d' .dockerignore",
+            "sed -i 's#${CLAUDE_PLUGIN_ROOT}/a#${CLAUDE_PLUGIN_ROOT}/b#' plugins/ship/skills/ship/SKILL.md",
+            "cat > \"$out\" <<'EOF'\nsee .git/hooks/ and .git/config\nEOF\n"))
+        self.assert_denied(("sed -i 's/$/x/' .git/config", 'echo .git/config | xargs sed -i s/a/b/',
+                            "out=.git/config; cat > \"$out\" <<'EOF'\nx\nEOF\n"), 'git control file write rule')
+
+    def test_writer_wrapper_folder_change_reaches_relative_targets(self):
+        self.assert_denied(('env -C .git tee config', 'env --chdir=.git/hooks cp /tmp/x pre-commit',
+                            'env -C.git cp /tmp/x config', 'sudo -D .git tee config', 'env -C "$D" tee .git/config'),
+                           'git control file write rule')
+        self.assert_allowed(('env -C /tmp/w cp x y', 'env -C .git cat config', 'env -C .git cp config /tmp/x'))
+
+    def test_writer_brace_sequence_targets_fail_closed(self):
+        self.assert_denied(('tee .gi{s..u}/hooks/pre-commit', 'cp x .g{h..j}t/config'), 'git control file write rule')
+        self.assert_denied(('tee ~/.claude/plugins/cache/m/s{g..i}p/1.0.0/hooks/x',), 'ship hook file write rule')
+        self.assert_allowed(('rm -f log.{1..9}', 'rm -rf tmp/{1..3}', 'tee out/{a..c}.txt'))
 
     def test_driver_and_main_writes_stay_allowed(self):
         for agent_type in ('ship:driver--sol', ''):

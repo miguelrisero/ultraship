@@ -1799,13 +1799,20 @@ def writer_git_control_path(path):
 
 
 SHIP_HOOKS = os.path.dirname(os.path.realpath(__file__))
-# File-writing programs and their options that take a separate value; `-t` names a target folder for each.
+# File-writing programs and their options that take a separate value; `-t` names the folder for cp, mv, ln, install.
 WRITE_PROGRAMS = {'cp': {'-S', '--suffix'}, 'mv': {'-S', '--suffix'}, 'ln': {'-S', '--suffix'}, 'rm': set(),
                   'install': {'-S', '--suffix', '-m', '--mode', '-o', '--owner', '-g', '--group'},
                   'chmod': set(), 'truncate': {'-s', '--size', '-r', '--reference'}, 'tee': set(),
                   'sed': set(), 'perl': set()}
 GUARDED_WRITE_TEXT = re.compile(r'(CLAUDE_PLUGIN_ROOT|ship/[^\s/]+/hooks|plugins/cache/[^\s/]+/ship(?![\w-]))'
-                                r'|(?<![\w-])\.git(?![\w-])', re.I)
+                                r'|(?<![\w-])\.git(?:config)?(?![\w-])|--git-(?:dir|common-dir|path)\b'
+                                r'|\bGIT_(?:COMMON_)?DIR\b', re.I)
+XDG_GIT = os.path.join(os.environ.get('XDG_CONFIG_HOME') or os.path.expanduser('~/.config'), 'git')
+USER_GIT_CONFIG = {os.path.expanduser('~/.gitconfig'), XDG_GIT, XDG_GIT + '/config'}
+# Names a brace sequence could help form; a sequence yields letters, digits and signs, never `.` or `/`.
+SEQUENCE_PROBES = ('.git', '.gitconfig', 'config', 'config.worktree', 'hooks', 'modules', 'worktrees', '.config',
+                   'git', 'plugins', 'cache', 'ship')
+CHDIR_OPTIONS = {'env': re.compile(r'-[0iv]*C(.*)|--chdir(=.*)?'), 'sudo': re.compile(r'-[A-Za-z]*D(.*)|--chdir(=.*)?')}
 
 
 def guarded_write_rule(path, cwd):
@@ -1816,7 +1823,9 @@ def guarded_write_rule(path, cwd):
         if ((candidate + '/').startswith(SHIP_HOOKS + '/') or SHIP_HOOKS.startswith(candidate.rstrip('/') + '/')
                 or re.search(r'/plugins/cache/[^/]+/ship/[^/]+/hooks(?:/|$)', candidate)):
             return 'ship hook file write rule'
-        if re.search(r'/(?:[^/]*\.git/(?:config|hooks(?:/.*)?)|\.git)$', candidate, re.I):
+        if candidate in USER_GIT_CONFIG or re.search(
+                r'/(?:[^/]*\.git(?:/(?:modules|worktrees)/.+)?/(?:config(?:\.worktree)?|hooks(?:/.*)?)|\.git)$',
+                candidate, re.I):
             return 'git control file write rule'
     return None
 
@@ -1838,14 +1847,21 @@ def glob_write_rule(value, cwd):
         if not group:
             expanded.append(word)
             continue
-        # A sequence such as {a..z} becomes `*`, which matches every name the sequence can produce.
+        # A group without a comma, such as the sequence {a..z}, becomes the marker \0.
         words.extend(word[:group.start()] + part + word[group.end():]
-                     for part in (group[1].split(',') if ',' in group[1] else ['*']))
+                     for part in (group[1].split(',') if ',' in group[1] else ['\0']))
         if len(words) + len(expanded) > 256:
             return 'write target brace limit rule'
     for word in expanded:
-        pattern = os.path.join(glob_escape(cwd), os.path.expanduser(word))
-        for path in glob_paths(pattern) or [pattern]:
+        pattern = os.path.join(glob_escape(cwd), os.path.expanduser(word.replace('\0', '*')))
+        probes = ['']
+        for part in os.path.expanduser(word).split('/') if '\0' in word else []:
+            names = [name for name in SEQUENCE_PROBES if '\0' in part
+                     and re.fullmatch('[^/.]*'.join(map(re.escape, part.split('\0'))), name)]
+            probes = [probe + '/' + name for probe in probes for name in names or [part.replace('\0', '*')]]
+            if len(probes) > 256:
+                return 'write target brace limit rule'
+        for path in (glob_paths(pattern) or [pattern]) + [probe[1:] for probe in probes if probe]:
             rule = guarded_text_rule(word) or guarded_write_rule(path, cwd)
             if rule:
                 return rule
@@ -1879,13 +1895,18 @@ def writer_write_targets(command, depth=0):
 
 def command_write_targets(args, depth):
     """Yield the operands one simple command writes after its wrappers; `sh -c` and `eval` text is parsed again."""
-    stdin = False
+    stdin, chdir = False, None
     while args and os.path.basename(args[0][1]) in WRAPPERS:
         program, args = os.path.basename(args[0][1]), args[1:]
         stdin = stdin or program == 'xargs'
         while args and (args[0][1].startswith('-') or SHELL_ASSIGNMENT.match(args[0][0])
                         or program == 'timeout' and re.fullmatch(r'[\d.]+[smhd]?', args[0][1])):
-            args = args[2:] if args[0][1] in WRAPPERS[program] else args[1:]
+            folder = program in CHDIR_OPTIONS and CHDIR_OPTIONS[program].fullmatch(args[0][1])
+            attached = folder and (folder[1] or (folder[2] or '')[1:])
+            if folder:  # env -C and sudo -D run the program in that folder
+                raw, value = (args[0][0], attached) if attached else args[1] if len(args) > 1 else ('', '')
+                chdir = (chdir[0] + '/' + raw, os.path.join(chdir[1], value)) if chdir else (raw, value)
+            args = args[2:] if args[0][1] in WRAPPERS[program] or folder and not attached else args[1:]
     program, operands = (os.path.basename(args[0][1]) if args else ''), args[1:]
     if program == 'eval':
         yield from writer_write_targets(' '.join(value for _, value in operands), depth + 1)
@@ -1897,23 +1918,34 @@ def command_write_targets(args, depth):
         return
     files, named, pending, options = [], [], None, True
     for raw, value in operands:
+        name, equals, attached = value.partition('=')
+        # A short group with `t` (`-rt DIR`, `-vtDIR`) or a prefix of --target-directory names the target folder.
+        short = re.fullmatch(r'-[A-Za-z]*?t(.*)', value)
         if pending:
-            if pending in {'-t', '--target-directory'}:
+            if pending == '-t':
                 named.append((raw, value))
             pending = None
         elif options and value == '--':
             options = False
         elif options and value.startswith('-') and value != '-':
-            pending = value if value in WRITE_PROGRAMS[program] | {'-t', '--target-directory'} else None
-            if value.startswith('--target-directory=') or re.fullmatch(r'-t.+', value):
-                named.append((raw, value.partition('=')[2] if value.startswith('--') else value[2:]))
+            if program in {'cp', 'mv', 'ln', 'install'} and (
+                    short or len(name) > 2 and '--target-directory'.startswith(name)):
+                if short and short[1] or not short and equals:
+                    named.append((raw, short[1] if short else attached))
+                else:
+                    pending = '-t'
+            else:
+                pending = value if value in WRITE_PROGRAMS[program] else None
         else:
             files.append((raw, value))
-    yield from named
     # cp, install and ln write only their last operand or the `-t` folder; xargs adds operands from standard input.
-    yield from (([] if named else files[-1:]) if program in {'cp', 'install', 'ln'} and not stdin else files)
+    for raw, value in named + (([] if named else files[-1:]) if program in {'cp', 'install', 'ln'} and not stdin
+                               else files):
+        # A relative target sits in the wrapper's folder; an unresolved folder keeps the target unresolved.
+        yield (chdir[0] + '/' + raw, os.path.join(chdir[1], value)) if chdir and not value.startswith(('/', '~')) \
+            else (raw, value)
     if stdin:
-        yield '$xargs', '$xargs'
+        yield '$unresolved', '$unresolved'
 
 
 def writer_write_denial(command, cwd):
@@ -1921,17 +1953,24 @@ def writer_write_denial(command, cwd):
     shortcut: matches these programs and redirections only, so an interpreter, find -delete, a symlink made in an
     earlier call, an unlisted wrapper or a `cd` inside the command can still write; upgrade with a sandbox that
     mounts these folders read-only for writers."""
+    # Heredoc bodies and exclusion operands such as `--exclude-dir=.git` name no write target.
+    text = re.sub(r'--exclude(?:-dir)?(?:=|\s+)\S*', '', shell_without_heredoc_bodies(command))
     try:
         targets = list(writer_write_targets(command))
     except ValueError:
-        return guarded_text_rule(command)
+        return guarded_text_rule(text)
     for raw, value in targets:
-        if not unresolved_shell_word(raw):
-            rule = guarded_write_rule(value, cwd)
-        elif '$' in raw or '`' in raw:
-            rule = guarded_write_rule(os.path.expandvars(value), cwd) or guarded_text_rule(command)
-        else:
+        spans = single_quoted_spans(raw)
+        # `$` and backticks inside single quotes are text; an escaped quote outside them keeps the whole word.
+        bare = raw if spans is None or any('\\' in span for span, quoted in spans if not quoted) else ''.join(
+            "''" if quoted else span for span, quoted in spans)
+        if '$' in bare or '`' in bare:
+            value = os.path.expandvars(re.sub(r'\$\{?PWD\}?(?!\w)', lambda _: cwd, value))
+            rule = glob_write_rule(value, cwd) or guarded_text_rule(text)
+        elif unresolved_shell_word(bare):
             rule = glob_write_rule(value, cwd)
+        else:
+            rule = guarded_write_rule(value, cwd)
         if rule:
             return rule
     return None
