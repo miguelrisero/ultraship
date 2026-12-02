@@ -447,6 +447,12 @@ class MergeCommentGateTests(unittest.TestCase):
         (self.home / 'sub' / 'mutation.md').write_text('/merge fix: y\n')
         result = self.pre('env -C sub gh pr comment 7 -R o/r --body-file mutation.md', cwd=self.home)
         self.assertIn('o/r#7 is a draft', result['permissionDecisionReason'])
+        result = self.pre(f'chroot /jail gh pr comment 7 -R o/r --body-file {self.home}/mutation.md', cwd=self.home)
+        self.assertIn('o/r#7 is a draft', result['permissionDecisionReason'])
+        (self.home / '~+').mkdir()
+        (self.home / '~+' / 'mutation.md').write_text('/mutation-check rows=a\n')
+        result = self.pre('gh pr comment 7 -R o/r --body-file ~+/mutation.md', cwd=self.home)
+        self.assertIn('o/r#7 is a draft', result['permissionDecisionReason'])
 
     def test_red_or_pending_checks_are_refused(self):
         for code in (1, 2, 3):

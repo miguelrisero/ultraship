@@ -3207,10 +3207,11 @@ def merge_comment_targets(command, cwd=None):
             else:
                 # Bash expands only an unquoted tilde prefix that ends at the first slash.
                 file = os.path.expanduser(argument) if re.match(r'~[A-Za-z0-9_.-]*/', raw) else argument
-                if cwd and index == 0 and not os.path.isabs(file):
-                    file = os.path.join(cwd, file)  # A leading gh reads a relative body file from the session cwd; a launcher such as `env -C` may not.
+                if cwd and not raw.startswith('~') and not os.path.isabs(file):
+                    file = os.path.join(cwd, file)  # The Bash tool resolves a relative body file against the session cwd.
                 text = '/merge'  # Fail closed: only a read of a regular file that nothing else can write replaces it.
-                if (alone and [token[1] for token in tokens].count(argument) == 1
+                # Only a leading gh reads the file the hook reads; a launcher such as `env -C` or `chroot` may not.
+                if (alone and index == 0 and [token[1] for token in tokens].count(argument) == 1
                         and not re.search(r'[$`*?[]', visible) and os.path.isabs(file) and os.path.isfile(file)
                         and not any(re.match(r'/(?:dev|proc)(?:/|$)', name)
                                     for name in (os.path.normpath(file), os.path.realpath(file)))):
