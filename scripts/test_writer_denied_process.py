@@ -5,20 +5,14 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 WRITER_REFERENCE = 'plugins/ship/references/writer.md'
 REFERENCE_FILE = 'plugins/ship/skills/ship/references/owner-decisions.md'
+LINK = '(../skills/ship/references/owner-decisions.md#loaded-instructions-and-refusals)'
 HEADING = 'Loaded instructions and refusals\n'
 CHECKS_SENTENCE = 'Checks that the brief names stay permitted when the hook admits them.'
-WRITER_SENTENCES = (
-    'After a hook or permission refusal, retry in another form only when the refusal reason is fixed or the new form meets the rule the refusal names.',
-    'A script file, another interpreter, a module flag or a wrapper command is another form; it must meet that rule too.',
-    'Keep the work pending after a hook refusal.',
-    'Ask the driver for permission to run the refused command at any time.',
-    'The driver may grant it or run the command within its authority.',
-    CHECKS_SENTENCE,
-)
 REFERENCE_SENTENCES = (
     'Retry rule: after a hook or permission refusal, an agent may retry in another form when the refusal reason is fixed or the new form meets the rule the refusal names.',
     'A script file, another interpreter, a module flag or a wrapper command is another form; it must meet that rule too.',
     'An agent may always ask its superior for permission to run the refused command.',
+    'Keep the refused step pending and continue independent work.',
     'A writer asks its driver, a reviewer asks its coordinator, a driver asks its chief, and a chief asks the CoC.',
     'The superior may grant the request, or run the command itself when it considers that appropriate.',
     'The superior records the grant or the run in the lane state file.',
@@ -41,7 +35,10 @@ class WriterDeniedProcessTests(unittest.TestCase):
                     self.assertIn(sentence, section)
 
     def test_writer_reference_carries_the_retry_rule_in_the_refusals_section(self):
-        self.check((WRITER_REFERENCE,), WRITER_SENTENCES)
+        self.check((WRITER_REFERENCE,), (
+            'Apply the [shared scope-refusal and retry rules]' + LINK,
+            'Quote the refusal and its cause to your driver.',
+        ))
 
     def test_shared_reference_carries_the_retry_and_superior_rule(self):
         self.check((REFERENCE_FILE,), REFERENCE_SENTENCES)
@@ -117,15 +114,7 @@ class WriterDeniedProcessTests(unittest.TestCase):
             'Quote the refusal and its cause to your superior, who relays them up the superior chain to the CoC.',
             *resolution,
         ))
-        writer = '\n'.join((
-            'This [scope-refusal rule](../skills/ship/references/owner-decisions.md#loaded-instructions-and-refusals) '
-            f'applies only to your own refusal {eligible}',
-            cause,
-            'Quote the refusal and its cause to your driver.',
-            *resolution,
-        ))
         self.check((REFERENCE_FILE,), (f'\n{reference}\n',))
-        self.check((WRITER_REFERENCE,), (f'\n{writer}\n',))
 
     def test_retired_refusal_accounting_does_not_return(self):
         for name in (WRITER_REFERENCE, REFERENCE_FILE):

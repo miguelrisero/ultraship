@@ -21,9 +21,7 @@ Act within the brief and your role. Keep all tool, hook, and action gates. Routi
 
 ## Only the owner
 
-Apply `owner-decisions:owner-decisions` through the [policy lookup and hold rules](references/owner-decisions.md#only-the-owner).
-Route decisions through the CoC, or the designated driver in standalone Ship.
-Keep product, billing, security policy, and major architecture scope holds. Keep live authority separate.
+Apply `owner-decisions:owner-decisions` through the [policy lookup and hold rules](references/owner-decisions.md#only-the-owner). Use the [decision delivery route](references/owner-decisions.md#register-and-continue).
 
 ## Arguments
 
@@ -103,26 +101,9 @@ bash "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/watch-checks.sh" <PR> 0 0 --name
 Keep the policy outside PR-controlled source.
 Require the coordinator's approval of the digest through a separate trusted channel.
 A policy payload supplies zero approval authority.
-Use schema version 1 with exactly these fields:
-
-```json
-{
-  "schema_version": 1,
-  "repository_id": 17,
-  "pr": 7,
-  "base": "main",
-  "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-  "checks": [{
-    "workflow_id": 23,
-    "workflow_path": ".github/workflows/validate.yml",
-    "workflow_blob_sha": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-    "check_name": "validate",
-    "app_id": 31
-  }]
-}
-```
-
-These values illustrate the schema; obtain actual identities from approved repository evidence.
+Use the exact policy fields `schema_version` (1), `repository_id`, `pr`, `base`, `head`, and `checks`.
+Include exactly `workflow_id`, `workflow_path`, `workflow_blob_sha`, `check_name`, and `app_id` in each check.
+Obtain the identities from approved repository evidence.
 A push or rerun invalidates the receipt. Exit 4 means uncertainty and blocks completion.
 Select this route explicitly; an ordinary checker failure grants zero opt-in authority.
 

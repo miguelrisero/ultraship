@@ -51,13 +51,12 @@ class ImportantPlanningContractTests(unittest.TestCase):
             if line.startswith('| `ship:planner--'):
                 seat, model, effort, _, fallback = (cell.strip() for cell in line.split('|')[1:-1])
                 rows[seat.removeprefix('`ship:').removesuffix('`')] = (model, effort, fallback)
-        step, = (line for line in self.pipeline.splitlines() if line.startswith('| 2 | Plan and premises |'))
         for plan_class, expected in (
             ('normal', ('planner--opus', 'planner--sol')),
             ('important and P0', ('planner--fable52', 'planner--sol', 'planner--opus')),
         ):
             with self.subTest(plan_class=plan_class):
-                self.assertIn(f'`{expected[0]}` ({plan_class})', step)
+                self.assertIn(f'Start {plan_class} plans with `ship:{expected[0]}`', self.plan)
                 chain = (expected[0], *re.findall(r'`(planner--[\w-]+)`', rows[expected[0]][2]))
                 self.assertEqual(len(chain), len(set(chain)), 'planner chain repeats a seat')
                 self.assertEqual(chain, expected)

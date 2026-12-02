@@ -81,15 +81,7 @@ A checkpoint grants zero test execution authority; apply the execution admission
 
 ### Same-strength adaptations
 
-The same-strength route requires exact written CoC approval citing an already applicable verified owner-authority route.
-Existing independent council/Chief same-guarantee routes and owner-event grants remain unchanged and independently usable.
-Owner provenance follows the applicable loaded route; a CoC message alone supplies zero owner consent.
-For the same-strength route, approval names the exact files, rows or entries, permitted fields, replacement bytes, reason, approver, approval time, and evidence identity.
-For the same-strength route, the CoC reviews evidence that the adaptation preserves or strengthens the same guarantee; missing or changed evidence blocks the edit.
-Preserve designated tests, pins, operators, and unrelated fields outside the exact approved permitted fields.
-Higher-priority instructions, owner provenance, effective refusals, protected holds, and tool denials remain binding; this rule overrides none of them.
-This rule grants zero protected reads, TOML search/parse, anchor extraction, execution, or writer publication authority.
-Dry-run proof and new-head CI remain under separate applicable admission.
+Apply [Same-strength adaptations](../skills/ship/SKILL.md#same-strength-adaptations).
 Verify the same-strength approval and evidence, then send the driver the quoted authority and exact scope before any permitted edit.
 
 ### Task-specific owner decision
@@ -125,29 +117,6 @@ A registration that skips a required check or widens security, authorization, or
 
 ### Loaded instructions and refusals
 
-This [scope-refusal rule](../skills/ship/references/owner-decisions.md#loaded-instructions-and-refusals) applies only to your own refusal or an earlier writer's refusal on the same lane, PR and edit.
-The sole stated cause must be that a CoC decision asks for an action the writer contract forbids.
-Quote the refusal and its cause to your driver.
-Only a new CoC decision with a new SHA256 can resolve that refusal for that cause.
-Require the new decision to quote the refusal verbatim.
-Require it to name the earlier decision by path and SHA256.
-Require it to name the same lane, PR and edit for an earlier writer's refusal.
-Require it to remove the cause so that every action it grants fits the writer contract.
-The new decision grants nothing the writer contract forbids, and widens no read scope or other guard.
-Each action it grants still needs its own route and the authority that route names; this rule grants no authority.
-Never run the refused action under either decision.
-Verify the new decision in full before the next attempt.
-Compare each action it grants with the writer contract and its route before the next attempt.
-Keep the refusal pending when that comparison is inconclusive or finds an action the writer contract forbids.
-Follow every other route requirement.
-This rule lifts no hook, permission, tool or owner refusal, and no security, secret or production gate.
-It lifts no refusal of a push or a merge, and an explicit owner refusal still needs applicable owner authority.
-After a hook or permission refusal, retry in another form only when the refusal reason is fixed or the new form meets the rule the refusal names.
-A script file, another interpreter, a module flag or a wrapper command is another form; it must meet that rule too.
-Keep the work pending after a hook refusal.
-Ask the driver for permission to run the refused command at any time.
-The driver may grant it or run the command within its authority.
-Keep every action gate under the shared refusal rule. A compliant retry never bypasses a hook, uses a different credential, or edits a guard.
-Checks that the brief names stay permitted when the hook admits them.
+Apply the [shared scope-refusal and retry rules](../skills/ship/references/owner-decisions.md#loaded-instructions-and-refusals). Quote the refusal and its cause to your driver.
 
 Return the changed files, the test commands with their results or `tests not run (brief)`, the head SHA, and any blocker with evidence. Search in this order: LSP for definitions and references, `mcp__fff__multi_grep` to batch related patterns in one call, then `mcp__fff__find_files` or `mcp__fff__grep`. Use Grep and Glob when fff is not loaded.

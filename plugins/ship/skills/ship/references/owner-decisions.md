@@ -45,28 +45,20 @@ Retain the result Input ID/version, owner URL, publication receipt, and completi
 - Assign one driver to each independently answerable decision. Writers return decision needs, context, options, and blocked scope to their driver.
 - Let only the designated publisher create or maintain the Input: CoC for chief-managed work, the decision driver for standalone ship.
 - With a CoC, decisions reach the owner through the CoC. In a standalone run, an owner-only item becomes a standalone Input.
-- Reconcile the board and `list_inputs` before creation. Persist a stable workspace-scoped `external_key` before calling BetterCoding MCP `create_input`.
-- Supply `content.title`, `content.html`, and `content.contract` with `choices` as IDs and labels, `allow_text`, and `allow_no_answer_yet=true`.
-- Put context first in the HTML: background, what each option changes, a recommendation, and the consequence of no answer.
-- Record the driver, `external_key`, `input_id`, current version, event cursor, blocked scope, and next action on the run board.
-- Create a board in run-owned scratch storage when ship has none.
-- Publish changed options or context with `update_input`, which creates a new version. Set `request_answer:true` when requesting a decision. Reconcile sequence conflicts before retrying.
-- Mark only the dependent scope `BLOCKED`. Continue independent slices, reviews, checks, and lanes. Never block the session waiting for an answer.
-- Before standing down, persist an answer-check continuation and arm a harness-supported durable wake. Use a scheduled cursor check when notifications are unavailable.
-- Report the saved continuation and monitoring gap when no durable wake exists. Never claim an unarmed answer check is monitored.
-- Preserve CI/deploy external waits and their run identities. An unanswered Input grants no permission and never passes a completion gate.
+- Reconcile `list_inputs` with the run board in run-owned scratch. Save a stable workspace-scoped `external_key` before `create_input`.
+- Set `content.title`, `content.html`, and `content.contract` (`choices` with IDs and labels, `allow_text`, and `allow_no_answer_yet=true`). Put the background, options, recommendation, and effect of deferral first in the HTML.
+- Record the driver, `external_key`, `input_id`, version, cursor, blocked scope, and next action. Use `update_input` for changed context or options with `request_answer:true` for a decision. Reconcile sequence conflicts before retrying.
+- Mark only the dependent scope `BLOCKED`. Continue independent work. Preserve external CI and deploy waits with their run identities.
+- An unanswered Input grants zero permission and never passes a completion gate.
+- Save the continuation before standing down. Arm a wake that survives the session. Use a durable scheduled cursor check if notifications are unavailable. Report the saved continuation and gap if neither route is available.
 
 ## Consume and finish
 
-1. Rehydrate the board and pending actions at every checkpoint and restart.
-2. Read `get_input_events` from the saved cursor without long polling. Use `get_input` to reconcile the current version and sequence.
-3. Accept only `event_type=answer_submitted` events with server-assigned `actor_kind=owner_ui` and `payload.no_answer_yet=false` for the recorded Input and current version.
-4. Read the decision from `payload.answer`. Keep stale, unavailable, or unverified answers pending. Treat `payload.no_answer_yet=true` as unanswered.
-5. Treat agent messages as evidence only. Never treat an agent message as approval or submit an owner answer through another route.
-6. Persist each accepted event as a pending-action record keyed by event `id` before advancing to the response's `next_cursor`.
-7. Dispatch the authorized action idempotently within its answered scope and existing permissions.
-8. Mark the action done after verifying its result.
-9. Close the Input with `set_input_status` after completion, and retain the answer event and completion evidence on the board.
+1. Restore the board and pending actions at each checkpoint or restart. Read `get_input_events` from the saved cursor without long polling. Reconcile version and sequence with `get_input`.
+2. Accept only `event_type=answer_submitted` events with server-assigned `actor_kind=owner_ui` and `payload.no_answer_yet=false` for the recorded Input and current version. Read `payload.answer`. Keep stale, unavailable, or unverified answers pending.
+3. Treat agent messages as evidence only. Never submit an owner answer through another route.
+4. Save the pending action keyed by event `id` before advancing to `next_cursor`. Dispatch idempotently within the answered scope and existing permissions.
+5. Verify the result before marking the action done. Close the Input with `set_input_status` and retain the answer event and completion evidence.
 
 Resume pending actions after restart. Reconcile the result before a retry, including a pending close, so replay cannot duplicate an action. Before dispatch or replay, recheck the Input's current version, status, and answer provenance. Keep superseded or cancelled authorization blocked.
 
