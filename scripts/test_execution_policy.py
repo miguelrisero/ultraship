@@ -1147,8 +1147,6 @@ class ExecutionPolicyTests(unittest.TestCase):
                 'Send TERM first. Allow the existing TERM grace period before SIGKILL to a surviving caller-owned process group.',
                 "Never signal another caller's process or a reused PID/PGID.",
                 'Apply this boundary to cleanup commands and repository process helpers; preserve their existing grace periods and runtime caps.',
-                'Require actual ownership evidence in reviewed launcher cleanup; a command string supplies zero process-group ownership proof.',
-                'Refuse unknown or unowned targets and raw `timeout -k` commands without that proof; preserve the command lint refusal.',
             ):
                 with self.subTest(path=name, requirement=requirement):
                     self.assertIn(requirement, text)

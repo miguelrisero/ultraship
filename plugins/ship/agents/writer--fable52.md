@@ -74,8 +74,6 @@ Verify the caller started each target process group and recheck its boot/start i
 Send TERM first. Allow the existing TERM grace period before SIGKILL to a surviving caller-owned process group.
 Never signal another caller's process or a reused PID/PGID.
 Apply this boundary to cleanup commands and repository process helpers; preserve their existing grace periods and runtime caps.
-Require actual ownership evidence in reviewed launcher cleanup; a command string supplies zero process-group ownership proof.
-Refuse unknown or unowned targets and raw `timeout -k` commands without that proof; preserve the command lint refusal.
 
 ### Source checkpoints
 
