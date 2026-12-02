@@ -34,22 +34,6 @@ Report a failed or empty scoped search to the coordinator; never widen the searc
 Triage and verifier briefs follow these reviewer search rules.
 An explicit repository-root path does not authorize broader discovery.
 
-| # | Step | Agents |
-|---|---|---|
-| 1 | Guard the branch | driver |
-| 2 | Plan and premises | `planner--opus` (normal), `planner--fable52` (important and P0) |
-| 3 | Slices | `writer--sol`, `reviewer--opus` (`reviewer--sol` fallback) |
-| 4 | High panel on the frozen branch | `ship:panel high` |
-| 5 | Simplify and deep review, in parallel | `ship:review simplify`, `ship:review` |
-| 6 | Select findings | `reviewer--sol` |
-| 7 | One fix batch and one fix read | `writer--sol`, `reviewer--opus` (`reviewer--sol` fallback) |
-| 8 | Final panel | `ship:panel final` |
-| 9 | Push, PR, merge main, full checks | driver |
-| 10 | Babysit to green | `ship:babysit` |
-| 11 | Closing pass | `reviewer--opus` (`reviewer--sol` fallback) |
-| 12 | Completion gate | driver |
-| 13 | Handoff | driver |
-
 ## 1. Guard and open
 
 1. Confirm the repository, a clean owned worktree, GitHub access, and a branch based on current remote main.
@@ -203,7 +187,7 @@ Return a ready PR to draft before an early CI push. Keep it in draft until all a
      Repeat the complete preflight after any change; evidence applies only to this push attempt.
      To execute, remove only `--dry-run --porcelain`: use `git push origin HEAD:refs/heads/<feature-branch>`.
      Never use an abbreviated or default push. Never target a default branch.
-4. Open one PR at the first push with PR authority, or update the open PR. Use a draft for early CI. Open it before mutation batteries or live checks. Put scope, behavior, verification steps, and risks in the body.
+4. Open one PR at the first push with PR authority, or update the open PR. Use a draft for early CI. Open it before live checks. Put scope, behavior, verification steps, and risks in the body.
 
 ## 10. Babysit
 
@@ -268,18 +252,11 @@ Dispatch `reviewer--opus` on the first-parent commits since the last reviewed SH
 
 ## 12. Completion gate
 
-Run the gate in `SKILL.md`.
+Apply the [completion gate](../SKILL.md#completion-gate).
 
 ## 13. Handoff
 
-Report in chat:
-
-- The direct PR URL and head SHA.
-- What changed for the user, in two or three sentences.
-- A `Deferred` list: findings the applicable gates permit deferring, each with a reason.
-- Remaining owner actions, each with a link.
-
-Consolidate duplicate deferred security findings by mechanism. Give each distinct finding a concise hardening proposal.
-Reuse an existing Linear ticket for the same issue. Create one only in the verified, authorized Linear team.
-Include its URL in the `Deferred` entry. If custody or access is unclear, keep the entry and report the routing gap.
-Send the list to the chief for batched owner review. In a standalone run, include it in the result handoff.
+Report the direct PR URL, head SHA, user outcome, and links for remaining owner actions.
+List permitted deferred findings under `Deferred` with reasons. Group security findings by mechanism and give a hardening proposal for each.
+Link existing Linear tickets. Create missing tickets only in the verified, authorized team. Keep entries with routing gaps and report the gaps.
+Send the list to the chief for batched owner review. Include it in the standalone result.

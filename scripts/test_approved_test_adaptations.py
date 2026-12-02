@@ -22,10 +22,9 @@ class ApprovedTestAdaptationsTests(unittest.TestCase):
             'plugins/ship/skills/ship/SKILL.md',
         ):
             text = (ROOT / name).read_text()
-            policy = text
-            if Path(name).name.startswith('driver'):
+            policy = section((SHIP / 'skills/ship/SKILL.md').read_text(), '### Same-strength adaptations')
+            if name != 'plugins/ship/skills/ship/SKILL.md':
                 self.assertIn('Apply [Same-strength adaptations](../skills/ship/SKILL.md#same-strength-adaptations).', text)
-                policy = section((SHIP / 'skills/ship/SKILL.md').read_text(), '### Same-strength adaptations')
             for phrase in (
                 'The same-strength route requires exact written CoC approval citing an already applicable verified owner-authority route.',
                 'Existing independent council/Chief same-guarantee routes and owner-event grants remain unchanged and independently usable.',

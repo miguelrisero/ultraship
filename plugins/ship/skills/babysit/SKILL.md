@@ -27,24 +27,14 @@ Apply [CI reads and flaky guard locks](../ship/references/ci-and-locks.md) durin
 
 ### Ready-state integration check
 
-Apply this exception only to a protected-row PR whose last push happened while it was a draft.
-Use it only in `bettergroupinc/patricia-monorepo`.
-Wait for the independent row review to pass on the current head.
-Record the reviewed head SHA as `H`.
-Confirm that the PR is ready at `H`.
+Apply only to protected-row PRs in `bettergroupinc/patricia-monorepo` whose last push occurred in draft.
+Require passing independent row review and ready status on the current head `H`. Record `H`.
 
-Use the sole CI reader to find `.github/workflows/ci.yml` `pull_request` runs for this PR at `H`.
-Read the jobs with `gh run view <run-id> --json jobs`.
-A ready-state run has a marker step in the `tier · integration tier decision` job.
-The marker name starts with `mq-tested-merge-v1:` and its conclusion is `success`.
-The workflow runs this step only when the PR event has `draft: false`.
-Wait for the tier job of the newest ready-state run to complete before deciding.
-Wait for any newer ready-state run to complete before using an older completed run.
-Decide after one 300-second read interval from the time the PR became ready if no ready-state run appears.
-Use the newest completed run for the decision, including a cancelled run.
-Read the tier log once with `gh run view <run-id> --job <tier-job-id> --log` if the log exists.
-Treat a cancelled run with no tier log as a run with no `Integration tier:` line.
-Hold the decision if a read fails or the evidence is unclear.
+Use the sole CI reader to find `.github/workflows/ci.yml` `pull_request` runs for this PR at `H` with `gh run view <run-id> --json jobs`.
+Identify ready-state events (`draft: false`) by the `mq-tested-merge-v1:` marker in `tier · integration tier decision`.
+Wait for the newest ready-state tier job to finish. If no ready-state run appears, decide after one 300-second read interval from readiness.
+Check the newest completed run, including cancellations, for a `success` marker. Read the tier log once with `gh run view <run-id> --job <tier-job-id> --log` if present.
+Treat a cancelled run without a tier log as missing `Integration tier:`. Hold on failed reads or unclear evidence.
 
 Push one empty commit as the authorized driver while the PR stays ready when either condition holds:
 
@@ -52,26 +42,14 @@ Push one empty commit as the authorized driver while the PR stays ready when eit
 - The log lacks an `Integration tier:` line with a reason other than `not-a-ready-backend-pull-request`.
   The log can show `Integration tier: full (not-a-ready-backend-pull-request)`.
 
-Otherwise, continue to the merge gates on the current head.
-Apply the same single ready-state push if `/merge` returns `integration-new-event-needed`.
-Limit this push to one per independently reviewed head `H`, including the fallback.
-Report a blocker if the queue returns `integration-new-event-needed` after that push.
+Also use this route if `/merge` returns `integration-new-event-needed`. Limit it to one push per independently reviewed head `H`. Report a blocker if the queue returns that signal again.
 
-Use these steps for either push route:
-
-Confirm that `HEAD` equals `H`.
-Confirm that nothing is staged.
+Confirm `HEAD` equals `H` and the staging area has zero changes.
 Keep `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` and `[actions skip]` out of the commit message.
 Run `git commit --allow-empty -m "<repo-convention message>"`.
-Verify that `HEAD^` equals `H` before the push preflight.
-Verify that `HEAD^{tree}` equals `H^{tree}` before the push preflight.
-Stop if either verification fails.
-Carry the row review at `H` to the new head only through that verified tree match.
-Confirm that the PR stays ready at `H` before the push preflight.
-Apply the push preflight above before you push the empty commit.
-Record `H` and the pushed head in the lane evidence.
-Wait for required CI to pass on the pushed head.
-Send `/merge` only after all merge gates pass on that head.
+Before preflight, require `HEAD^` equal to `H`, `HEAD^{tree}` equal to `H^{tree}`, and the PR still ready at `H`.
+Carry the row review forward only through that verified tree match. Apply the push preflight. Record `H` and the pushed head.
+Require green CI and all merge gates on the pushed head before `/merge`.
 
 ## One round
 
