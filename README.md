@@ -23,7 +23,7 @@ Then set up the tools the agents use:
   └─ plan (ship:planner--opus; ship:planner--fable52 for important or P0) → freeze lanes → panel
   └─ per lane: ship:driver runs /ship:ship light
        ├─ ship:writer--sol writes each slice
-       ├─ ship:reviewer--sol reviews each slice
+       ├─ ship:reviewer--opus reviews each slice
        ├─ /ship:review simplify + /ship:review (Opus)
        ├─ one fix batch, one fix read
        ├─ push, PR, /ship:babysit (CI + Better Review)
@@ -41,11 +41,12 @@ Use `/ship:ship <task>` alone for one task. Full mode adds a plan, a high panel,
 | Important planner, including P0 | `claude-fable-5-2` | xhigh | `gpt-6.2-sol` (xhigh), then `claude-opus-5-5` (xhigh) |
 | Writer | `gpt-6.2-sol` | xhigh | `claude-opus-5-5` (xhigh) |
 | Opt-in Fable 5.2 writer and reviewer, only when the brief or the owner names Fable 5.2 | `claude-fable-5-2` | high (writer), xhigh (reviewer) | `gpt-6.2-sol` (writer, xhigh), then `claude-opus-5-5` (writer, xhigh); `claude-opus-5-5` (reviewer) |
-| Slice review, selection, fix read, high and final panels, closing pass | `gpt-6.2-sol` | xhigh | `claude-opus-5-5` (xhigh), `claude-sonnet-5-5` |
+| Slice review, fix read, closing pass | `claude-opus-5-5` | xhigh | `gpt-6.2-sol` (xhigh) |
+| Selection, high and final panels | `gpt-6.2-sol` | xhigh | `claude-opus-5-5` (xhigh), `claude-sonnet-5-5` |
 | Deep review, simplify | `claude-opus-5-5` | xhigh | `claude-sonnet-5-5` |
 | Required panel seat, billing and authorization verifier | `claude-opus-5-5` | xhigh | `gpt-6.2-astra` (xhigh) |
 | Babysit triage | `gpt-6.2-sol` | xhigh | `gpt-6.2-sol` (reviewer, xhigh), `claude-sonnet-5-5` (reviewer) |
-| Research | `gpt-6-luna` | medium | `claude-sonnet-5-5` |
+| Research | `claude-opus-5-5` | xhigh | `gpt-6-luna` (medium), `claude-sonnet-5-5` |
 | Chief | session model (`claude-opus-5-5`) | — | — |
 | Driver | `claude-opus-5-5` | xhigh | `gpt-6.2-sol` (xhigh), at low Claude quota only |
 
