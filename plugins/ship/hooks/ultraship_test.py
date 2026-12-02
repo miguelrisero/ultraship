@@ -453,6 +453,12 @@ class MergeCommentGateTests(unittest.TestCase):
         (self.home / '~+' / 'mutation.md').write_text('/mutation-check rows=a\n')
         result = self.pre('gh pr comment 7 -R o/r --body-file ~+/mutation.md', cwd=self.home)
         self.assertIn('o/r#7 is a draft', result['permissionDecisionReason'])
+        # An unsplit no-break space and a kept backslash-newline each make Bash name another file.
+        for name, command in (('m', 'm\xa0x.md'), ('m\\', '"m\\\\\nx.md"')):
+            with self.subTest(command=command):
+                (self.home / name).write_text('/mutation-check rows=a\n')
+                result = self.pre(f'gh pr comment 7 -R o/r --body-file {command}', cwd=self.home)
+                self.assertIn('o/r#7 is a draft', result['permissionDecisionReason'])
 
     def test_red_or_pending_checks_are_refused(self):
         for code in (1, 2, 3):

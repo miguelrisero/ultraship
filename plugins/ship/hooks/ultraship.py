@@ -3154,7 +3154,8 @@ def merge_comment_targets(command, cwd=None):
             start = previous[2]
         tokens.append((raw, value, start, end))
     # With no separator, input redirect or substitution, nothing in the command can write or feed a body file.
-    alone = not re.search(r'\$\(|`', outside_single_quotes(command)) and not any(
+    # Whitespace that Bash does not split on (such as U+00A0) can make the word split differ from Bash's.
+    alone = not re.search(r'\$\(|`', outside_single_quotes(command)) and not re.search(r'[^\S \t\n]', command) and not any(
         set(raw) <= set(';&|()`\n') and not set(raw) & set('<>') or set(raw) <= set('<>&|') and '<' in raw
         for raw, _, _, _ in tokens)
     targets = []
