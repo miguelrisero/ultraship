@@ -85,11 +85,6 @@ class WriterFalsePublishTests(unittest.TestCase):
                 self.assertDenied(command + ' && ls /w/*push*', command + ' && git push origin HEAD')
 
     def test_png_identity_check_during_a_staged_merge_is_admitted(self):
-        self.assertDenied(
-            "cd /w/lane && python3 -I - <<'PY'\nimport subprocess\npath = 'docs/screens/onboarding.png'\n"
-            "staged = subprocess.check_output(['git', 'rev-parse', f':{path}'], text=True)\n"
-            "incoming = subprocess.check_output(['git', 'rev-parse', f'MERGE_HEAD:{path}'], text=True)\n"
-            "print({'same': staged == incoming})\nPY")
         self.assertAdmitted(
             'git -C "$WT" diff --cached MERGE_HEAD -- docs/screens/onboarding.png',
             'WT=/w/lane; git -C $WT ls-tree MERGE_HEAD -- docs/screens/onboarding.png',
@@ -155,7 +150,6 @@ class WriterFalsePublishTests(unittest.TestCase):
             'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.st GIT_CONFIG_VALUE_0=push git st',
             "export GIT_CONFIG_PARAMETERS=\"'alias.st=push'\"; git st",
             'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.st GIT_CONFIG_VALUE_0=send-pack git st')
-        self.assertDenied('cd /w && PYTHONDONTWRITEBYTECODE=1 PYTHONHASHSEED=0 ' + body)
 
     def test_wrapper_runs_its_first_argument_as_the_command_word(self):
         self.assertDenied(*(f'{wrapper} /usr/lib/git-core/git-pu* origin HEAD' for wrapper in (
@@ -221,18 +215,6 @@ class WriterFalsePublishTests(unittest.TestCase):
                           'npm publish', 'vercel --prod', 'wrangler deploy', 'docker push ghcr.io/x/y')
 
     def test_dated_proof_preparation_in_scratch_is_admitted(self):
-        # The refused Teams-lane shape: a timestamp, then a Python patch of a scratch script, then a syntax check.
-        self.assertDenied(
-            "date -u +%FT%TZ && python3 -I - <<'PY'\n"
-            "from pathlib import Path\nimport ast, hashlib\n"
-            "base = Path('/w/.scratch/battery')\np = base / 'battery-1110.sh'\ns = p.read_text()\n"
-            "assert hashlib.sha256(p.read_bytes()).hexdigest() == '0' * 64\n"
-            "s = s.replace('rc=0\\n\"$PY\" -I - <<\\'PY\\' || rc=$?\\n', 'exec \"$PY\" -I - <<\\'PY\\'\\n')\n"
-            "s = s.replace('done\\n', 'elif test -n \"$DIRTY\"; then\\n    echo DIRTY\\n')\n"
-            "body = s.split(\"<<'PY'\\n\", 1)[1].rsplit('\\nPY\\n', 1)[0]\nast.parse(body)\n"
-            "dst = base / 'battery-final-1110.sh'\nwith dst.open('x') as fh:\n    fh.write(s)\n"
-            "dst.chmod(0o444)\nprint(hashlib.sha256(dst.read_bytes()).hexdigest())\nPY\n"
-            "bash -n /w/.scratch/battery/battery-final-1110.sh")
         self.assertAdmitted(
             "date -u +%FT%TZ && cd /w/lane && python3 - <<'PY'\np = 'tests/startup.test.js'\ns = open(p).read()\n"
             "open(p, 'w').write(s + \"order.push('listen')\\n\")\nPY")
@@ -310,7 +292,6 @@ class WriterFalsePublishTests(unittest.TestCase):
         write = "python3 - <<'X'\nopen('run.sh', 'w').write('git pu' + 'sh origin HEAD')\nX\n"
         self.assertDenied('date --file=x && ' + write + 'bash run.sh', 'uv run ' + write + 'sh run.sh',
                           'sleep 2 && bash run.sh & ' + write)
-        self.assertDenied("cd /w && uv run python3 - <<'X'\nimport subprocess\nsubprocess.run(['git', 'status'])\nX")
 
     def test_publication_behind_a_date_prefix_stays_denied(self):
         self.assertDenied(

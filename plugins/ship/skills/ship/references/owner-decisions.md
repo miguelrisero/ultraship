@@ -125,7 +125,6 @@ Use this record for the [lane-owned row review](../../../agents/reviewer--sol.md
 7. Delete the file when the review ends.
 
 In Bash, name the record by its literal absolute path for `chmod 600` and the final delete.
-The hook refuses a Bash command that puts `$`, `{`, `*`, `?`, `[` or a backtick near the state folder, or names that folder with `cd` or `pushd` (state folder custody rule).
 The hook admits only the reads in [protected row admission](../../../agents/reviewer--sol.md#protected-row-admission).
 Only the driver and the main session write the record folders. The record grants zero authority by itself.
 

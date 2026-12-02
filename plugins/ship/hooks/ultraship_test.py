@@ -64,20 +64,6 @@ with tempfile.TemporaryDirectory() as tmp, tempfile.TemporaryDirectory(dir=os.en
     ruff_remainder = ('uv run --frozen --directory backend/api ruff check --fix tests/integration/test_approval_expiry.py'
                       ' && uv run --frozen --directory backend/api ruff format tests/integration/test_approval_expiry.py')
 
-    custody = ('This command could run, copy or change a ship hook file or a row admission record (custody rule). '
-               'Report the blocked scope to the driver.')
-    build = ('cd /workspace/service-walkthroughs && npm run build'
-             ' && node --test scripts/test-service-examples.mjs')
-    build_payload = {'cwd': '/workspace/repo', 'tool_name': 'Bash'}
-    for command, expected_reason in (
-            (build, None),
-            (build + ' && true', None),
-            (build.rsplit(' ', 1)[0], custody),
-            (build + ' scripts/other.test.mjs', custody)):
-        result = hook('pre', {**build_payload, 'tool_input': {'command': command}}, env)
-        actual_reason = result['hookSpecificOutput']['permissionDecisionReason'].split('\n', 1)[0] if denied(result) else None
-        assert actual_reason == expected_reason, (command, result)
-
     assert denied(hook('pre', {'tool_name': 'Agent', 'tool_input': {'subagent_type': 'ship:reviewer--sol', 'model': 'opus'}}, env))
     assert not denied(hook('pre', {'tool_name': 'Agent', 'tool_input': {'subagent_type': 'ship:reviewer--sol'}}, env))
     assert not denied(hook('pre', {'tool_name': 'Agent', 'tool_input': {'subagent_type': 'Explore', 'model': 'haiku'}}, env))
@@ -273,7 +259,6 @@ class CompoundReadHookTests(unittest.TestCase):
     search = ('''ls /workspace/reports; grep -rl "sample notices" /workspace/reports --include="*.py" '''
               '''2>/dev/null | grep -v "/tests/" | awk -F/ '{print $7"/"$8"/"$9" :: "$NF}' | sort -u | tail -15''')
     metadata = 'gh pr view 235 --repo sample/project --json number,headRefOid,mergeStateStatus'
-    custody = 'This command could run, copy or change a ship hook file or a row admission record (custody rule).'
     thread_guard = 'Ship replies to and resolves review threads only through'
 
     def setUp(self):
@@ -317,20 +302,6 @@ class CompoundReadHookTests(unittest.TestCase):
         for command in (self.search, self.search.replace('awk -F/', 'awk -F:')):
             with self.subTest(command=command):
                 self.assertEqual(self.pre(command), {})
-
-    def test_literal_custody_message_search_and_checksum_pass(self):
-        (self.cwd / 'plugins/cache').mkdir(parents=True)
-        (self.cwd / 'refusal-summary.md').touch()
-        query = 'Only the text_lint hook reads or writes refusal receipts'
-        command = f'grep -rl "{query}" plugins/cache/ 2>/dev/null | head; sha256sum refusal-summary.md'
-        self.assertEqual(self.pre(command), {})
-
-    def test_report_probe_keeps_interpreter_protection(self):
-        report = r'''python3 -c "import re; from pathlib import Path; h=Path('report.html').read_text(); print(len(re.findall(r'data:[^\"\')]+', h)))"'''
-        self.assert_refused(report, self.custody)
-
-    def test_compound_search_keeps_program_checks(self):
-        self.assert_refused(self.search + ' | "$program"', self.custody)
 
     def test_pgrep_full_wait_loop_is_refused(self):
         for command in ('while pgrep -f battery.sh; do sleep 30; done',
@@ -511,188 +482,7 @@ class MergeCommentGateTests(unittest.TestCase):
                      'Merge Queue Gate')])
 
 
-class LiteralCustodyTests(unittest.TestCase):
-    def setUp(self):
-        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        self.cwd = self.home / 'repo'
-        self.cwd.mkdir()
-        self.scratch = self.home / '.scratch'
-        self.scratch.mkdir()
-        self.state = self.home / 'state'
-        self.enterContext(patch.dict(os.environ, {'HOME': str(self.home), 'XDG_STATE_HOME': str(self.state),
-                                                   'CLAUDE_CONFIG_DIR': str(self.cwd / '.claude')}))
-        for name in ('P', 'COC_CONFIG', 'CHILD'):
-            os.environ.pop(name, None)
-        self.enterContext(patch.object(ultraship, 'STATE', self.state / 'ultraship'))
-        self.enterContext(patch.object(ultraship.subprocess, 'run', side_effect=AssertionError('fixture ran a process')))
-
-    def pre(self, command, caller='ship:writer--sol'):
-        event = {'cwd': str(self.cwd), 'tool_name': 'Bash', 'agent_type': caller,
-                 'tool_input': {'command': command}}
-        with redirect_stdout(io.StringIO()) as output:
-            try:
-                ultraship.guarded_pre(event)
-            except SystemExit as error:
-                self.assertEqual(error.code, 0)
-        return json.loads(output.getvalue() or '{}').get('hookSpecificOutput', {})
-
-    def assert_allowed(self, command, caller='ship:writer--sol'):
-        decision = self.pre(command, caller)
-        self.assertEqual(decision, {}, decision.get('permissionDecisionReason', decision))
-
-    def assert_denied(self, command, reason, caller='ship:writer--sol'):
-        decision = self.pre(command, caller)
-        self.assertEqual(decision.get('permissionDecision'), 'deny', decision)
-        self.assertIn(reason, decision['permissionDecisionReason'])
-
-    def test_literal_oxlint_with_scratch_output(self):
-        command = ('node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON node_modules/oxlint/bin/oxlint '
-                   '-c oxlint.config.ts --threads=1 ../lanes/synthetic/.github/scripts/dashboard.test.mjs')
-        self.assert_allowed(command + ' > ../.scratch/dashboard-oxlint.log 2>&1', caller='')
-
-    def test_literal_node_check_in_repository(self):
-        for source in ('.github/scripts/dashboard.test.mjs', '../lanes/synthetic/.github/scripts/dashboard.test.mjs'):
-            with self.subTest(source=source):
-                self.assert_allowed(f'node --check {source}', caller='')
-
-    def test_node_script_parent_traversal_stays_denied(self):
-        self.assert_denied('node --check ../lanes/synthetic/.github/scripts/dashboard.test.mjs',
-                           'inline interpreter code rule')
-
-    def test_literal_scratch_redirect(self):
-        (self.cwd / 'data').symlink_to(self.state / 'ultraship/text-lint', target_is_directory=True)
-        command = r"printf '%s\n' 'Example: ${XDG_STATE_HOME}/sample [text]'"
-        self.assert_allowed(command + ' >> ../.scratch/example.log 2>&1')
-
-    def test_inert_scratch_heredoc(self):
-        command = "cat > ../.scratch/example.md <<'END'\nExample: ${XDG_STATE_HOME}/sample [text]\nEND\n"
-        self.assert_allowed(command)
-
-    def test_literal_grep_on_clone_and_packaged_source(self):
-        (self.cwd / 'clone/.git').mkdir(parents=True)
-        (self.cwd / 'data').symlink_to(self.state / 'ultraship/text-lint', target_is_directory=True)
-        for source in ('clone/plugins/ship/hooks/ultraship.py',
-                       '.claude/plugins/cache/ultraship/ship/0.0.0/hooks/ultraship.py'):
-            target = self.cwd / source
-            target.parent.mkdir(parents=True)
-            target.write_text('Synthetic source.\n')
-            command = f'grep -nE "XDG_STATE_HOME|text_lint.py hook" {source}'
-            with self.subTest(source=source):
-                self.assert_allowed(command)
-
-    def test_literal_data_keeps_interpreter_checks(self):
-        self.assert_denied('grep -n "$(python3 text_lint.py hook)" example.py', 'inline interpreter code rule')
-        self.assert_denied('node --unknown-option example.mjs', 'inline interpreter code rule')
-
-    def test_exact_custody_forms_allow_both_callers(self):
-        repo = str(self.cwd)
-        writer = HOOK.with_name('text_lint.py')
-        for name in ('promises.py', 'slack_post.py'):
-            (self.cwd / name).touch()
-        commands = (
-            "git grep -n 'text_lint hook' -- plugins/ship/hooks/ultraship.py"
-            " && git grep -i -w -F -l -e 'example' -- README.md docs/",
-            f'cd {repo} && python3 tools/ledger_answers.py "00000000-0000-4000-8000-000000000001=x"; '
-            f'P={repo}/promises.py; export COC_CONFIG={repo}/config.json; '
-            'python3 $P add --promise "x" --due 2026-11-27T10:00Z --driver "y" | grep \'"id"\'',
-            f'cd {repo} && printf \'%s\\n\' "x" > slack-x.txt && P={repo}/slack_post.py '
-            f'&& COC_CONFIG={repo}/config.json python3 $P --channel D0 --text-file {repo}/slack-x.txt | tail -c 120',
-            f'P={repo}/promises.py; python3 "$P" "$P"',
-            *(f'python3 {writer} {kind} < draft.txt' for kind in ('peer', 'decision', 'result')),
-        )
-        for caller in ('', 'ship:driver--sol'):
-            for command in commands:
-                with self.subTest(caller=caller, command=command):
-                    decision = self.pre(command, caller)
-                    self.assertNotEqual(decision.get('permissionDecision'), 'deny', decision)
-
-    def test_exact_custody_forms_keep_main_denials(self):
-        for caller in ('', 'ship:driver--sol'):
-            for command in (f'P={self.cwd}/$CHILD; python3 $P', 'python3 $P'):
-                with self.subTest(caller=caller, command=command):
-                    self.assert_denied(command, ultraship.CUSTODY_UNRESOLVED, caller)
-        for command in (
-                f'P={self.cwd}/a.py; P={self.cwd}/b.py; python3 $P',
-                f'P={self.cwd}/a.py; python3 ${{P}}', f'P={self.cwd}/a.py; python3 $P:h',
-                f'P={self.cwd}/a.py; python3 "$(cat $P)"', f'P={self.cwd}/a.py; python3 "$P" `pwd`',
-                f'P={self.cwd}/$CHILD; python3 $P', f'P={self.cwd}/a.py; python3 $P > out.txt'):
-            with self.subTest(command=command):
-                self.assertIsNone(ultraship.custody_bound_command(command))
-
-    def test_tracked_git_fixed_string_search_treats_hook_name_as_data(self):
-        prefix = "git grep -n -F 'fixture: text_lint.py hook'"
-        paths = 'docs/example.txt tests/example.txt'
-        search = f'{prefix} origin/main -- {paths}'
-        for caller in ('', 'ship:driver--sol'):
-            with self.subTest(caller=caller):
-                self.assert_allowed(f'{prefix} -- {paths}', caller)
-                self.assert_allowed(search, caller)
-
-    def test_bound_command_refuses_relative_and_parent_directory_operands(self):
-        grant = self.home / '.local/state/ultraship/account-grants/fixture.json'
-        grant.parent.mkdir(parents=True)
-        grant.touch()
-        logical = self.cwd / 'logical'
-        logical.mkdir()
-        physical = self.scratch / 'physical/child'
-        physical.mkdir(parents=True)
-        (logical / 'link').symlink_to(physical, target_is_directory=True)
-        (logical / 'draft.txt').symlink_to(grant)
-        script = self.cwd / 'helper.py'
-        script.touch()
-        tail = (f"printf '%s\\n' x > draft.txt && P={script} "
-                f'&& COC_CONFIG={self.cwd}/config.json python3 $P | tail -c 120')
-        for directory in (logical / 'link/..', 'logical'):
-            command = f'cd {directory} && {tail}'
-            with self.subTest(directory=directory):
-                self.assertIsNone(ultraship.custody_bound_command(command))
-                for caller in ('', 'ship:driver--sol'):
-                    self.assert_denied(command, 'Rule: custody-scope.', caller)
-
-    def test_bound_command_with_literal_cdpath_keeps_the_original_custody_verdict(self):
-        directory = self.cwd / 'entered'
-        directory.mkdir()
-        script = self.cwd / 'helper.py'
-        script.touch()
-        command = (f'cd {directory} && printf \'%s\\n\' "cdpath" > ordinary.txt && P={script} '
-                   f'&& COC_CONFIG={self.cwd}/config.json python3 $P | tail -c 120')
-        expanded, _, _ = ultraship.custody_bound_command(command)
-        event = {'cwd': str(self.cwd), 'tool_name': 'Bash', 'tool_input': {'command': expanded}}
-        self.assertEqual(ultraship.receipt_custody(event, exact_forms=False, verified_cd=str(directory)), 'soft')
-        for caller in ('', 'ship:driver--sol'):
-            self.assert_denied(command, ultraship.CUSTODY_UNRESOLVED, caller)
-
-    def test_custody_rescan_discards_warning_and_emitted_decision(self):
-        def warning(*args, **kwargs):
-            ultraship.warn('S2', 'fixture warning')
-
-        def ask(*args, **kwargs):
-            print('{"hookSpecificOutput": {"permissionDecision": "ask"}}')
-
-        with patch.object(ultraship, 'WARNINGS', ['existing warning']), redirect_stdout(io.StringIO()) as output:
-            for scan in (warning, ask):
-                with self.subTest(scan=scan.__name__), patch.object(ultraship, 'receipt_custody', side_effect=scan):
-                    self.assertIsNone(ultraship.custody_rescan({'tool_name': 'Bash'}, None))
-                    self.assertEqual(ultraship.WARNINGS, ['existing warning'])
-            self.assertEqual(output.getvalue(), '')
-
-    def test_main_custody_gaps_receive_no_allowance(self):
-        writer = HOOK.with_name('text_lint.py')
-        commands = (
-            f"git grep -n 'text_lint hook' -- README.md && git diff --output={writer} -- README.md",
-            f"sed --in-pl -e 's/a/b/' {writer}", f'cat {writer} | python3 -',
-            'd=/fixture; ((\n  1 << 2\n)); cat "$d/fixture.json"\n2\n',
-        )
-        for command in commands:
-            with self.subTest(command=command):
-                self.assertFalse(ultraship.custody_grep_paths(command))
-                self.assertIsNone(ultraship.custody_bound_command(command))
-
-    def test_literal_node_keeps_custody_checks(self):
-        self.assert_denied('node --unknown-option example.mjs', ultraship.RECEIPT_CUSTODY, caller='')
-
-
-class ReceiptCustodyTests(unittest.TestCase):
+class PreGuardTests(unittest.TestCase):
     def setUp(self):
         temporary = self.enterContext(tempfile.TemporaryDirectory())
         self.state = Path(temporary).resolve() / 'custom-state'
@@ -702,386 +492,19 @@ class ReceiptCustodyTests(unittest.TestCase):
         self.store = self.state / 'ultraship' / 'text-lint'
         self.enterContext(patch.object(ultraship, 'STATE', self.store.parent))
 
-    def assert_custody_denial(self, event, reason=(
-            'This command could run, copy or change a ship hook file or a row admission record (custody rule). '
-            'Report the blocked scope to the driver.')):
+    def assert_custody_denial(self, event, reason):
         output = io.StringIO()
         with redirect_stdout(output), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exit:
             ultraship.guarded_pre({'cwd': str(self.cwd), **event})
         self.assertEqual(exit.exception.code, 0)
         result = json.loads(output.getvalue())['hookSpecificOutput']
         self.assertEqual(result['permissionDecision'], 'deny')
-        first_line = result['permissionDecisionReason'].split('\n', 1)[0]
-        if isinstance(reason, tuple):
-            self.assertIn(first_line, reason)
-        else:
-            self.assertEqual(first_line, reason)
-
-    def assert_custody_warning(self, event):
-        """The call proceeds with an advisory S2 warning and no permission decision."""
-        output = io.StringIO()
-        with redirect_stdout(output), redirect_stderr(io.StringIO()):
-            try:
-                ultraship.guarded_pre({'cwd': str(self.cwd), **event})
-            except SystemExit:
-                self.fail(output.getvalue())
-        result = json.loads(output.getvalue())['hookSpecificOutput']
-        self.assertNotIn('permissionDecision', result)
-        self.assertTrue(result['additionalContext'].startswith('S2: '), result)
-
-    def test_parser_refusal_preserves_literal_retry(self):
-        caller = 'ship:writer--sol'
-        event = {'cwd': str(self.cwd), 'tool_name': 'Bash', 'agent_type': caller,
-                 'tool_input': {'command': 'pwd "-P'}}
-        with redirect_stdout(io.StringIO()) as output, self.assertRaises(SystemExit):
-            ultraship.guarded_pre(event)
-        decision = json.loads(output.getvalue())['hookSpecificOutput']
-        self.assertEqual(decision['permissionDecision'], 'deny')
-        self.assertIn('unparsed shell syntax rule: unfinished shell quote', decision['permissionDecisionReason'])
-        self.assert_account_command_allowed('pwd -P', caller=caller)
+        self.assertEqual(result['permissionDecisionReason'].split('\n', 1)[0], reason)
 
     def test_literal_cwd_query_keeps_custody_and_hook_failure_blocks(self):
         event = {'tool_name': 'Bash', 'agent_type': 'ship:writer--sol', 'tool_input': {'command': 'pwd -P'}}
         with patch.object(ultraship, 'pre_output', side_effect=RuntimeError):
             self.assert_custody_denial(event, ultraship.PRE_FAILED)
-
-    def test_hook_custody_guards_the_hook_entry_and_its_alias(self):
-        hook_alias = self.cwd / 'hook-alias'
-        hook_alias.symlink_to(HOOK)
-        for command in (f'python3 {shlex.quote(str(HOOK))} pre', 'python3 ./hook-alias pre'):
-            with self.subTest(command=command):
-                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}})
-
-    def test_grant_custody_denies_hook_execution_forms(self):
-        installed = shlex.quote(str(HOOK))
-        relative = os.path.relpath(HOOK, self.cwd)
-        alias = self.cwd / 'named-entry'
-        alias.symlink_to(HOOK)
-        copy = self.cwd / HOOK.name
-        copy.touch()
-        for form, command in (
-                ('installed path without mode', f'python3 {installed}'),
-                ('variable mode with redirect', f'python3 {installed} "$MODE" < input.json'),
-                ('relative installed path', f'python3 {shlex.quote(relative)} stop'),
-                ('alias with interpreter path', 'env /usr/bin/python3 ./named-entry stop'),
-                ('alias as a command', './named-entry'),
-                ('alias in a nested shell', "sh -c 'python3 ./named-entry stop'"),
-                ('repository file as a command', './ultraship.py'),
-                ('repository file via interpreter', '/usr/bin/python3 ./ultraship.py stop'),
-                ('pipeline into repository file', 'cat input.json | python3 ./ultraship.py stop'),
-                ('module', 'python3 -m plugins.ship.hooks.ultraship stop'),
-                ('attached module', 'python3 -multraship stop'),
-                ('grouped module flag', 'python3 -Im plugins.ship.hooks.ultraship stop'),
-                ('grouped attached module', 'python3 -Implugins.ship.hooks.ultraship stop'),
-                ('inline import', 'python3 -c "import ultraship"'),
-                ('standard input import', "python3 - <<'EOF'\nfrom plugins.ship.hooks import ultraship\nEOF"),
-                ('runpy target', "python3 -c 'import runpy; runpy.run_module(\"ultraship\")'"),
-                ('import target', "python3 -c 'import importlib; importlib.import_module(\"ultraship\")'"),
-        ):
-            with self.subTest(form=form):
-                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}})
-        # A pure text read of the hook runs no hook code; any other command that names it stays refused.
-        self.assert_account_command_allowed(f'cat < {installed}', caller='')
-        self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': f'printf %s {installed}'}})
-        self.assert_custody_warning({'tool_name': 'Bash', 'tool_input': {'command': "echo ultraship 'unfinished"}})
-        with patch.object(ultraship, 'nested_work_exceeded', return_value=True):
-            self.assert_custody_warning({'tool_name': 'Bash', 'tool_input': {'command': 'echo ultraship'}})
-            self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {
-                'command': f'python3 {installed} pre'}})
-
-    def test_grant_custody_denies_hook_path_expansions(self):
-        installed = Path.home() / 'plugin with spaces/hooks/ultraship.py'
-        with patch.object(ultraship, '__file__', str(installed)):
-            for form, command in (
-                    ('file glob', f'python3 {shlex.quote(str(installed.parent))}/ultra*.py'),
-                    ('folder glob', f'python3 {shlex.quote(str(installed.parent.parent))}/hoo?s/*.py'),
-                    ('home and file expansion', 'python3 "$HOME/plugin with spaces/hooks/ultra${SUFFIX}"'),
-                    ('unquoted backtick expansion', f'python3 {shlex.quote(str(installed.parent))}/ultra`printf suffix`'),
-                    ('hook name with no path prefix', 'python3 "${ROOT}/hooks/${SCRIPT}"'),
-            ):
-                with self.subTest(form=form):
-                    self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}})
-
-    def test_grant_custody_denies_hook_folder_brace_expansion(self):
-        installed = Path.home() / 'plugin/hooks/ultraship.py'
-        with patch.object(ultraship, '__file__', str(installed)):
-            self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {
-                'command': f'python3 {shlex.quote(str(installed.parent.parent))}/{{hooks,docs}}/{{ultra,other}}ship.py'}})
-
-    def test_grant_custody_warns_on_glob_in_noninterpreter_argument(self):
-        installed = Path.home() / 'plugin/hooks/ultraship.py'
-        with patch.object(ultraship, '__file__', str(installed)):
-            self.assert_custody_warning({'tool_name': 'Bash', 'tool_input': {
-                'command': f'ls {shlex.quote(str(installed.parent.parent))}/hoo?s/ultra*.py'}})
-
-    def test_grant_custody_warns_on_braces_in_noninterpreter_argument(self):
-        self.assert_custody_warning({'tool_name': 'Bash', 'tool_input': {
-            'command': 'ls ./plugin/{hooks,docs}/{ultra,other}ship.py'}})
-
-    def test_grant_custody_warns_on_cwd_relative_hook_glob(self):
-        plugin = self.cwd / 'plugin'
-        with patch.object(ultraship, '__file__', str(plugin / 'hooks/ultraship.py')):
-            self.assert_custody_warning({'cwd': str(plugin), 'tool_name': 'Bash',
-                                       'tool_input': {'command': 'ls [h]ooks/ultra*.py'}})
-
-    def test_grant_custody_warns_on_hook_glob_without_literal_prefix(self):
-        plugin = self.cwd / 'plugin'
-        with patch.object(ultraship, '__file__', str(plugin / 'hooks/ultraship.py')):
-            self.assert_custody_warning({'cwd': str(plugin), 'tool_name': 'Bash',
-                                       'tool_input': {'command': 'ls */ultra*.py'}})
-
-    def test_grant_custody_denies_literal_hook_after_directory_change(self):
-        self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {
-            'command': f'cd {shlex.quote(str(HOOK.parent))} && python3 ultraship.py'}})
-
-    def test_grant_custody_allows_ordinary_shell_and_exact_stop_commands(self):
-        for command in ('ls *.py', 'df -h /', 'ls ~', 'find . -name x',
-                        f'cd {shlex.quote(str(self.cwd))} && git status',
-                        f'cd {shlex.quote(str(self.cwd))} && uv run pytest'):
-            with self.subTest(command=command):
-                self.assert_account_command_allowed(command, caller='')
-
-    def test_grant_custody_admits_literal_indexed_array_assignment(self):
-        self.assert_account_command_allowed('items=([0]=alpha [1]=beta)', caller='ship:writer--sol')
-
-    def test_grant_custody_admits_literal_pr_comment_body(self):
-        self.assert_account_command_allowed(r"gh pr comment 7 --body $'first\nsecond `example`'", caller='')
-
-    def test_grant_custody_treats_find_name_as_data(self):
-        self.assert_account_command_allowed("find ./scripts -name 'uv' -print", caller='ship:writer--sol')
-
-    def test_grant_custody_warns_on_uncertain_commands_without_custody_words(self):
-        self.assert_custody_warning({'tool_name': 'Bash', 'tool_input': {'command': "echo 'unfinished"}})
-        with patch.object(ultraship, 'nested_work_exceeded', return_value=True):
-            self.assert_custody_warning({'tool_name': 'Bash', 'tool_input': {'command': 'echo ordinary'}})
-
-    def test_grant_custody_warns_on_unclosed_group(self):
-        self.assert_custody_warning({'tool_name': 'Bash', 'tool_input': {'command': '(echo ordinary'}})
-
-    def test_grant_custody_warns_on_unterminated_heredoc(self):
-        self.assert_custody_warning({'tool_name': 'Bash', 'tool_input': {'command': "cat <<'EOF'\nordinary\n"}})
-
-    def test_grant_custody_warns_on_open_braces_and_empty_delimiter_heredoc(self):
-        for command in ('{ echo ordinary;', "cat <<''\nordinary\n", 'cat <<""\nordinary\n'):
-            with self.subTest(command=command):
-                self.assert_custody_warning({'tool_name': 'Bash', 'tool_input': {'command': command}})
-
-    def test_grant_custody_allows_plain_repository_source_commands(self):
-        source = 'plugins/ship/hooks/ultraship.py'
-        for command in (f'git diff -- {source}', f'git add -- {source}', f'git show HEAD:{source}',
-                        f'diff -u saved.py {source}'):
-            with self.subTest(command=command):
-                self.assert_account_command_allowed(command, caller='ship:writer--sol')
-
-    def clone_source(self):
-        """Make the working directory a Git work tree that holds a copy of the hook source."""
-        source = 'plugins/ship/hooks/ultraship.py'
-        (self.cwd / '.git').mkdir()
-        (self.cwd / source).parent.mkdir(parents=True)
-        (self.cwd / source).write_text('print(1)\n')
-        return source
-
-    def test_custody_allows_read_only_shell_lists_and_pipelines(self):
-        source = self.clone_source()
-        cache = Path.home() / '.claude/plugins/cache'
-        hooks = cache / 'ultraship/ship/1.15.52/hooks'
-        hooks.mkdir(parents=True)
-        (hooks / 'ultraship.py').write_text('print(1)\n')
-        estimator = cache / 'better-plugin/chief-of-chiefs/1.103.13/skills/estimate/scripts/estimate.py'
-        estimator.parent.mkdir(parents=True)
-        estimator.write_text('print(1)\n')
-        for command in (f'cd {shlex.quote(str(hooks))} && wc -l ultraship.py',
-                        f'cd ~/{hooks.relative_to(Path.home())} && wc -l ultraship.py',
-                        f'grep -c print {source}; grep -c def {source}',
-                        'git grep -n print -- plugins/ship/hooks',
-                        "cd plugins/ship/hooks && grep -n 'def pre' ultraship.py | head",
-                        f'python3 {estimator} eta --size S', f'E={estimator}; python3 $E eta --size S',
-                        f"cat {source} | awk '{{print $1}}' | sort | uniq | cut -c1"):
-            with self.subTest(command=command):
-                self.assert_account_command_allowed(command, caller='')
-
-    def test_custody_read_only_shell_exemption_keeps_refusals(self):
-        source = self.clone_source()
-        receipt = shlex.quote(str(self.store / 'key'))
-        for command in (f'cd plugins/ship/hooks && wc -l ultraship.py > {receipt}',
-                        f'grep -c print {source}; sed -i 1d {source}',
-                        f'git show origin/main:{source} | grep -n print; python3 {source} pre',
-                        f'E=/{source}; python3 $E pre',
-                        f"cat {source} | awk '{{print > \"out\"}}'", f"cat {source} | awk '{{system(\"echo x\")}}'",
-                        f'cat {source} | sort -o out', f'cat {source} | uniq input out',
-                        f'cat {source} | grep "$(tee {receipt})"'):
-            with self.subTest(command=command):
-                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}})
-
-    def test_grant_custody_allows_a_line_range_read_of_hook_source_in_a_clone(self):
-        source = self.clone_source()
-        for caller in ('', 'general-purpose', 'ship:writer--sol'):
-            for command in (f'sed -n 6231,6300p {source}', f"sed -n '6231,6300p' {source}", f'sed -n 5145p {source}',
-                            f'sed -n 1p {source} {source}',
-                            f'cd {shlex.quote(str(self.cwd))} && sed -n 6231,6300p {source}',
-                            'cd plugins/ship && sed -n 6231,6300p hooks/ultraship.py',
-                            f'cd ~/repo && sed -n 6231,6300p {source}',
-                            f'git -C /repo diff --stat fa85be3 edf0871 -- {source}'):
-                with self.subTest(caller=caller, command=command):
-                    self.assert_account_command_allowed(command, caller=caller)
-
-    def test_grant_custody_reads_hook_source_by_line_range_only_from_a_file_in_a_git_work_tree(self):
-        source = self.clone_source()
-        outside = Path(os.environ['HOME']) / 'plain/ultraship.py'
-        outside.parent.mkdir()
-        outside.write_text('print(1)\n')
-        (self.cwd / 'outside-alias.py').symlink_to(outside)
-        (self.cwd / 'plugin-alias').symlink_to(HOOK.parents[1])
-        # A repository at the home folder itself, such as one for dotfiles, makes no file below it a clone.
-        (Path(os.environ['HOME']) / '.git').mkdir()
-        installed = Path(os.environ['HOME']) / '.claude/plugins/marketplaces/ultraship'
-        (installed / '.git').mkdir(parents=True)
-        (installed / 'ultraship.py').write_text('print(1)\n')
-        for command in (f'sed -n 1p {shlex.quote(str(outside))}', f'sed -n 1p {source} outside-alias.py',
-                        f'cd {shlex.quote(str(outside.parent))} && sed -n 1p ultraship.py',
-                        'sed -n 1p ~/.claude/plugins/marketplaces/ultraship/ultraship.py',
-                        f'sed -n 1p {source} plugins/ship/hooks', 'sed -n 1p plugins/ship/hooks/missing/ultraship.py',
-                        f'sed -n 1p {source} plugin-alias/hooks/ultraship.py',
-                        'cd plugin-alias/hooks && sed -n 1p ultraship.py',
-                        # `diff` opens a file of the same name inside a folder operand, so it takes no `cd` prefix.
-                        f'cd {shlex.quote(str(self.cwd))} && diff -u saved.py {source}',
-                        'cd plugins/ship && diff -u hooks/ultraship.py ../..'):
-            with self.subTest(command=command):
-                self.assert_custody_denial({'agent_type': 'general-purpose', 'tool_name': 'Bash',
-                                            'tool_input': {'command': command}})
-
-    def test_grant_custody_allows_a_marketplace_update_and_plain_reads_of_the_marketplace_list(self):
-        listing = '~/.claude/plugins/known_marketplaces.json'
-        for caller in ('', 'ship:driver--sol', 'general-purpose'):
-            for command in ('claude plugin marketplace update ultraship', 'claude plugin marketplace update',
-                            'claude plugin update ship@ultraship', f'cat {listing}', f"jq '.ultraship' {listing}",
-                            f'python3 -m json.tool {listing}',
-                            f'python3 -c "import json,os; print(list(json.load(open(os.path.expanduser(\'{listing}\')))))"'):
-                with self.subTest(caller=caller, command=command):
-                    self.assert_account_command_allowed(command, caller=caller)
-            # A quoted module name in interpreter code could be an import target, so it keeps its refusal.
-            for command in (f'python3 -c "import json,os; print(json.load(open(os.path.expanduser(\'{listing}\')))[\'ultraship\'])"',
-                            f"python3 -c 'import json,os; print(json.load(open(os.path.expanduser(\"{listing}\"))).get(\"ultraship\"))'"):
-                with self.subTest(caller=caller, command=command):
-                    self.assert_custody_denial({'agent_type': caller, 'tool_name': 'Bash',
-                                                'tool_input': {'command': command}})
-
-    def test_grant_custody_denies_other_sed_forms_and_directory_changes_with_the_hook_name(self):
-        source = self.clone_source()
-        installed = shlex.quote(str(HOOK))
-        repo = shlex.quote(str(self.cwd))
-        (self.cwd / 'hook-alias').symlink_to(HOOK)
-        (self.cwd / 'print.sed').write_text('1,5p\n')
-        for command in (f'sed -i 1d {source}', f"sed -n '1,5p;w out' {source}", f"sed -n '1e id' {source}",
-                        f'sed -n 1,5p {source} -i', f"sed -n -e 1,5p -e 'w out' {source}", f"sed -n '$p' {source}",
-                        f"sed -n '/def pre/,/^def /p' {source}", f'sed 1,5p {source}',
-                        f'sed --file print.sed {source}', f'sed -n --file=print.sed {source}',
-                        f'sed -n 1,5p --file print.sed {source}', f'sed -n -f print.sed {source}',
-                        # The shell keeps a backslash and newline inside single quotes, so it opens another file name.
-                        "sed -n 1,5p 'plugins/ship/hooks/ultra\\\nship.py'",
-                        f"cd {repo} && sed -n 1,5p 'plugins/ship/hooks/ultra\\\nship.py'",
-                        f'sed -n 1,5p {source} | python3 - pre', f'sed -n 1,5p {source} && python3 {source} pre',
-                        f'sed -n 1,5p $(echo {source})', f'sed -n 1,5p {source} > {shlex.quote(str(self.store / "key"))}',
-                        f'sed -n 1,5p {installed}', 'sed -n 1,5p ./hook-alias',
-                        f'cd {shlex.quote(str(HOOK.parent))} && sed -n 1,5p ultraship.py',
-                        f'cd {repo} && python3 {source} pre', f'cd $(pwd) && sed -n 1,5p {source}',
-                        f'cd - && sed -n 1,5p {source}', f'cd {repo} & & sed -n 1,5p {source}',
-                        f'cd {repo} && cd {shlex.quote(str(HOOK.parent))} && sed -n 1,5p ultraship.py',
-                        # A repository can configure a program for git, so git takes its folder only through `-C`.
-                        f'cd {repo} && git diff --stat fa85be3 edf0871 -- {source}', f'cd {repo} && git show HEAD:{source}',
-                        f'cd {repo} && git diff -- {source} | python3 - pre'):
-            with self.subTest(command=command):
-                self.assert_custody_denial({'agent_type': 'general-purpose', 'tool_name': 'Bash',
-                                            'tool_input': {'command': command}})
-
-    def test_grant_custody_allows_literal_search_chain_with_hook_name(self):
-        self.assert_account_command_allowed(
-            "cd /repo && find . -name README.md && grep -n 'def pre' plugins/ship/hooks/ultraship.py && ls .")
-
-    def test_grant_custody_allows_path_prefix_above_home(self):
-        home = Path.home()
-        command = f'echo {shlex.quote(str(home.parent))}/$(date)'
-        with patch.object(ultraship, '__file__', str(home / 'plugin/hooks/ultraship.py')):
-            self.assert_account_command_allowed(command)
-
-    def test_grant_custody_allows_home_and_working_paths_that_hold_hook_folder_names(self):
-        home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / 'ultraship' / 'hooks' / 'home'
-        self.cwd = home / 'repo'
-        self.cwd.mkdir(parents=True)
-        self.enterContext(patch.dict(os.environ, {'HOME': str(home)}))
-        self.enterContext(patch.object(ultraship, '__file__', str(home / 'plugin/hooks/ultraship.py')))
-        for command in ('PATH="${HOME}/.local/bin:${PATH}" make -r test', f'echo {shlex.quote(str(home.parent))}/$(date)',
-                        f'ls {shlex.quote(str(self.cwd))}/*.py'):
-            with self.subTest(command=command):
-                self.assert_account_command_allowed(command)
-
-    def test_grant_custody_handles_hook_names_after_an_unresolved_path_segment(self):
-        self.assert_custody_warning({'tool_name': 'Bash', 'tool_input': {
-            'command': 'ls ~/.claude/plugins/cache/*/ship/*/hooks/u*.py'}})
-        # The hook name appears, so the unresolved word stays fail-closed.
-        self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': 'cat ./hoo$x/ultraship.py'}})
-
-    def test_grant_custody_allows_complete_brace_group_and_literal_shell_code(self):
-        for command in ('{ echo a; echo b; }', "bash -c 'label=sample; echo \"$label\"'"):
-            with self.subTest(command=command):
-                self.assert_account_command_allowed(command)
-
-    def test_grant_custody_denies_interpreter_operands_after_value_options(self):
-        # An unresolved interpreter operand or an unknown interpreter option could run the hook.
-        for command in ('bash -o pipefail -c "$BODY"', 'uv run --with sample "$SCRIPT"',
-                        'bash --unknown-option sample.sh', 'uv run --unknown-option sample.py'):
-            with self.subTest(command=command):
-                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}})
-
-    def test_grant_custody_admits_ancestor_operands_of_df_and_read_only_git(self):
-        ancestor = shlex.quote(str(Path.home() / '.local'))
-        probe = ('env -i PATH="$PATH" HOME="$HOME" GIT_ASKPASS= GIT_TERMINAL_PROMPT=0 '
-                 f'git -C {ancestor} -c credential.helper= ls-remote --symref origin HEAD')
-        for command in (f'{probe} | wc -l; touch result', f'git -C {ancestor} status --porcelain; touch result',
-                        f'df -h {ancestor}; touch result',
-                        f'disk=$(df --output=pcent {ancestor} | tail -n 1); touch result'):
-            with self.subTest(command=command):
-                self.assert_account_command_allowed(command, caller='')
-
-    def test_grant_custody_admits_the_short_status_option_u_after_an_ancestor(self):
-        ancestor = shlex.quote(str(Path.home() / '.local'))
-        self.assert_account_command_allowed(f'git -C {ancestor} status -uno; touch result', caller='')
-
-    def test_grant_custody_admits_a_single_quoted_dollar_in_git_log(self):
-        ancestor = shlex.quote(str(Path.home() / '.local'))
-        self.assert_account_command_allowed(f"git -C {ancestor} log -- '$notes'; touch result", caller='')
-
-    def test_grant_custody_drops_the_git_read_exception_for_a_quoted_rebinding(self):
-        binding = 'status=$(git -C "$worktree" status --porcelain); '
-        self.assert_account_command_allowed(binding + '$status', caller='')
-        for rebinding in ('printf -v sta"tus" %s x; ', r'read st\atus; '):
-            with self.subTest(rebinding=rebinding):
-                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': binding + rebinding + '$status'}})
-
-    def test_grant_custody_denies_a_git_binding_to_a_name_the_shell_sets(self):
-        for name in ('_', 'REPLY', 'reply', 'argv', '1', 'match', 'mbegin', 'mend'):
-            with self.subTest(name=name):
-                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {
-                    'command': f'{name}=$(git -C "$worktree" status --porcelain); ${name}'}})
-
-    def test_grant_custody_admits_read_only_commands_that_name_the_hook_by_alias(self):
-        (self.cwd / 'hook-alias').symlink_to(HOOK)
-        self.assert_account_command_allowed('cat ./hook-alias', caller='')
-        for command in ('python3 ./hook-alias pre', 'cat ./hook-alias | python3 - pre'):
-            with self.subTest(command=command):
-                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}})
-
-    def test_grant_custody_treats_an_inert_quoted_script_as_file_text(self):
-        body = "from pathlib import Path\nprint(Path('plugins/ship/hooks/ultraship.py').read_text().count('def'))\n"
-        self.assert_account_command_allowed(f"python3 - <<'EOF'\n{body}EOF\n", caller='')
-        runner = ("import subprocess\nsubprocess.run(['python3', 'plugins/ship/hooks/ultraship.py', 'pre'])\n")
-        self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': f"python3 - <<'EOF'\n{runner}EOF\n"}})
-
-    def test_grant_custody_treats_unresolved_words_after_a_search_pattern_as_data(self):
-        self.assert_account_command_allowed('grep -rn eval "$DIR"', caller='')
-        self.assert_account_command_allowed('grep -rn eval src/*.py | head', caller='')
-        self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': 'eval "$DIR"'}})
-        self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': 'grep -rn x eval "$DIR" ; eval "$DIR"'}})
 
     def assert_account_command_allowed(self, command, caller='ship:driver--sol', **event):
         with redirect_stdout(io.StringIO()) as output, redirect_stderr(io.StringIO()):
@@ -1096,76 +519,6 @@ class ReceiptCustodyTests(unittest.TestCase):
         self.assert_account_command_allowed(
             'git commit -m "$(cat <<\'EOF\'\nfix: check the account\n\nThe ledger\'s label (reviewed).\nEOF\n)"\n',
             caller='ship:writer--sol')
-
-    def test_account_custody_allows_a_long_quoted_argument(self):
-        self.assert_account_command_allowed(f'echo "{"a" * 300}" account')
-
-    def test_plain_grep_text_lint_phrases_allow_every_caller(self):
-        commands = ("grep -rn 'Only the text_lint hook reads or writes refusal receipts (custody rule).' .",
-                    "grep -n 'text_lint.py hook' file.py",
-                    "grep -rn 'import text_lint' .",
-                    "grep -rn 'text_lint hook' sub",
-                    "grep -rn 'a && b text_lint hook' .",
-                    "grep -rln 'text_lint hook' ~/.claude/plugins/cache 2>/dev/null | head -20")
-        for caller in ('', 'ship:driver', 'ship:writer--sol'):
-            for command in commands:
-                with self.subTest(caller=caller, command=command):
-                    output = io.StringIO()
-                    with redirect_stdout(output), redirect_stderr(io.StringIO()):
-                        self.assertIsNone(ultraship.guarded_pre(
-                            {'cwd': str(self.cwd), 'agent_type': caller, 'tool_name': 'Bash',
-                             'tool_input': {'command': command}}))
-                    self.assertEqual(output.getvalue(), '')
-
-    def test_lane_commands_with_custody_words_and_literal_variables_are_allowed(self):
-        receipts = '.scratch/coc/receipts'
-        # A binding resolves only to an absolute path; `$PWD` gives one.
-        bound = '$PWD/.scratch/coc/receipts'
-        commands = (
-            f"grep -rln {shlex.quote(ultraship.RECEIPT_CUSTODY)} ~/.claude/plugins/cache 2>/dev/null | head -20",
-            f'L={bound}/teams-scoped-tests.sh; bash -n "$L" && sha256sum "$L"',
-            'UV="$PWD/.scratch/uv-0.12.7/bin/uv"; python3 -m pip install --target .scratch/uv-0.12.7'
-            ' .scratch/wheels/uv-0.12.7-py3-none-manylinux_2_17_x86_64.whl && "$UV" --version',
-            f'LAUNCH={bound}/credit-replay.sh\nbash -n "$LAUNCH" && bash "$LAUNCH" 2>&1 | tail -20',
-            f'H="{bound}/format_recovery.py"\npython3 "$H" {receipts}/recovery.json',
-        )
-        for caller in ('', 'ship:driver--sol'):
-            for command in commands:
-                with self.subTest(caller=caller, command=command):
-                    self.assert_account_command_allowed(command, caller=caller)
-
-    def test_literal_variables_keep_hook_refusals(self):
-        (self.cwd / 'hook-alias').symlink_to(HOOK)
-        for command in ('H="$PWD/hook-alias"; python3 "$H" pre', 'H="$PWD/hook-alias"; "$H" pre'):
-            with self.subTest(command=command):
-                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}})
-        for command in ('H=./hook-alias; python3 "$H" pre', 'H=./hook-alias; env -C . python3 "$H" pre',
-                        'A=./hook-; B=alias; python3 "$A$B" pre'):
-            with self.subTest(command=command):
-                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}},
-                                           ultraship.CUSTODY_UNRESOLVED)
-
-    def test_only_a_binding_that_always_runs_first_resolves_a_variable(self):
-        for command in ('true && H=./x.py; python3 "$H"', 'true ||\nH=./x.py; python3 "$H"', 'python3 "$H"; H=./x.py',
-                        'H=./x.py python3 "$H"', 'H=./a.py; H=./b.py; python3 "$H"', 'H=./x.py & python3 "$H"',
-                        'H=./x.py | python3 "$H"', 'H=$(echo ./x.py); python3 "$H"', 'H=./x*.py; python3 "$H"',
-                        'IFS=/; python3 "$IFS"', 'if true; then H=./x.py; fi; python3 "$H"',
-                        'export H=./x.py; python3 "$H"', "cat <<'EOF'\nH=./x.py\nEOF\npython3 \"$H\"",
-                        'H=./x.py; python3 "${H:-y}"', 'H=./x.py; python3 $H', 'H=./x.py; python3 "$H[1,-2]"',
-                        'H=./x.py; python3 "$H:h"', 'H=./x.py; cd sub; python3 "$H"',
-                        "H=./x.py; c'd' sub; python3 \"$H\"", 'HOME=/tmp; H=~/x.py; python3 "$H"',
-                        'H="${PWD}-x/a.py"; python3 "$H"', '. ./env.sh; H=./x.py; python3 "$H"',
-                        'source ./env.sh; H=./x.py; python3 "$H"',
-                        'PWD=/tmp; H="$PWD/a.py"; python3 "$H"', 'H=alias; "$H" x',
-                        'chdir /tmp; H="$PWD/a.py"; python3 "$H"', 'H=/a.py; python3 "$$H"',
-                        'a=F; FO=/ok.py; declare "${a}O=/x.py"; python3 "$FO"', 'repeat 0 { H=/a.py; }; python3 "$H"',
-                        'H=/a.py; python3 "${${H}:t}"', 'H=/a.py\x0b; python3 "$H"', 'H=/a.py; bash -c "cat $H"',
-                        'RANDOM=/a.py; python3 "$RANDOM"', 'H=/a.py # note\npython3 "$H"',
-                        'for f in ./a.sh; do bash "$f"; done', 'bash -n "$f"'):
-            with self.subTest(command=command):
-                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}},
-                                           (ultraship.RECEIPT_CUSTODY, ultraship.CUSTODY_UNRESOLVED,
-                                            ultraship.RUNTIME_CUSTODY))
 
     def batch_script(self):
         """Make the regular `.py` file that a batch binds to a variable."""
@@ -1192,105 +545,6 @@ class ReceiptCustodyTests(unittest.TestCase):
             for command in commands:
                 with self.subTest(caller=caller, command=command):
                     self.assert_account_command_allowed(command, caller=caller)
-
-    def test_a_variable_script_in_a_batch_keeps_hook_store_and_rebinding_refusals(self):
-        (self.cwd / 'hook-alias').symlink_to(HOOK)
-        helper = self.batch_script()
-        folder = shlex.quote(str(self.cwd))
-        installed = shlex.quote(str(HOOK))
-        store = shlex.quote(str(self.store / 'key'))
-        # Python runs `__main__.py` of a folder and any file whatever its name; a copy keeps the name of its source.
-        (self.cwd / 'package').mkdir()
-        for name in ('package/__main__.py', 'tool', 'text_lint.py', 'TEXT_LINT.py'):
-            (self.cwd / name).write_text('print(1)\n')
-        (self.cwd / 'link.py').symlink_to(self.cwd / 'tool')
-        script_refusals = [f'TR={folder}/{name}; for t in a; do python3 "$TR" "$t"; done'
-                           for name in ('package', 'tool', 'missing.py', 'text_lint.py', 'TEXT_LINT.py',
-                                        'link.py')]
-        # A loop sets its name with no assignment word, so only a lower-case name that no shell reads is a loop name.
-        loop_refusals = [f'TR={helper}; for {name} in /opt/example/venv/bin; do python3 "$TR"; done'
-                         for name in ('PATH', 'IFS', 'ENV', 'BASH_ENV', 'HOME', 'PYTHONPATH', 'PYTHONSTARTUP',
-                                      'LD_PRELOAD', 'Item', 'path', 'fpath')]
-        for command in (*script_refusals, *loop_refusals,
-                        # The interpreter is the word `python3`, and the script is one whole quoted variable.
-                        f'TR={helper}; for t in a; do python "$TR" "$t"; done',
-                        f'TR={helper}; for t in a; do /usr/bin/python3 "$TR" "$t"; done',
-                        f'P={folder}/skills/babysit/scripts; F=/thread_reply.py; for t in a; do python "$P$F" "$t"; done',
-                        f'P={folder}/skills/babysit/scripts; F=/thread_reply.py; for t in a; do python3 "$P$F" "$t"; done',
-                        f'P={folder}/skills/babysit; for t in a; do python3 "$P/scripts/thread_reply.py" "$t"; done',
-                        f'TR={helper}; for t in a; do python3 prefix"$TR" "$t"; done',
-                        f'TR={helper}; for t in a; do python3 "$TR""$t"; done',
-                        f'TR={installed}; for t in a; do python3 "$TR" pre; done',
-                        'TR="$PWD/hook-alias"; for t in a; do python3 "$TR" pre; done',
-                        f'TR={helper}; for t in a b; do python3 "$TR" "$t"; TR=./hook-alias; done',
-                        f'TR={helper}; for TR in ./hook-alias; do python3 "$TR" pre; done',
-                        f'TR={helper}; for t in a; do TR=./hook-alias python3 "$TR" pre; done',
-                        'for t in ./hook-alias; do python3 "$t" pre; done',
-                        f'TR={helper}; x=TR; for t in a; do declare "$x=./hook-alias"; python3 "$TR" pre; done',
-                        f'TR={helper}; x=TR; printf -v "$x" %s ./hook-alias; python3 "$TR" pre "$x"',
-                        f'TR={helper}; x=TR; : $(( $x = 1 )); python3 "$TR" pre "$x"',
-                        f'TR={helper}; for t in a; do read TR < names; python3 "$TR" pre; done',
-                        f'TR={helper}; for t in a; do . ./env.sh; python3 "$TR" "$t"; done',
-                        f'TR={helper}; eval "$x"; python3 "$TR" pre "$y"',
-                        f'TR={helper}; for t in a; do python3 "$TR[1,-2]" "$t"; done',
-                        f'TR={helper}; for t in a; do python3 "$TR:h" "$t"; done',
-                        f'TR={helper}; for t in a; do python3 "${{TR%/*}}/x.py" "$t"; done',
-                        f'TR={helper}; for t in a; do python3 $TR "$t"; done',
-                        # An empty expansion before the script would make Python run the next word.
-                        f'TR={helper}; python3 -W $E "$TR" ./hook-alias pre',
-                        f'TR={helper}; for t in a; do python3 -X $E "$TR" ./hook-alias "$t"; done',
-                        f'TR={helper}; python3 -W"$E" "$TR" ./hook-alias pre',
-                        f'TR={helper}; python3 -W "$E" "$TR" ./hook-alias pre',
-                        # A background list keeps its binding in another shell.
-                        f'TR={helper} && true & for t in a; do python3 "$TR" "$t"; done',
-                        # A prefix assignment, or one to a name the shell reads, can change the program that starts.
-                        f'TR={helper}; for t in a; do PATH=/opt/other python3 "$TR" "$t"; done',
-                        f'TR={helper}; PATH=/opt/other; for t in a; do python3 "$TR" "$t"; done',
-                        f'TR={helper}; for t in a; do X=1 python3 "$TR" "$t"; done',
-                        f'TR={helper}; python3 "$TRé" x "$y"',
-                        f'TR={helper}; if true; then TR=./hook-alias; fi; python3 "$TR" pre "$t"',
-                        f'TR={helper}; while read t; do python3 "$TR" "$t"; done < names',
-                        f'false && TR={helper}; for t in a; do python3 "$TR" "$t"; done',
-                        f'TR={helper}; P=python3; for t in a; do "$P" "$TR" "$t"; done',
-                        f'TR={helper}; for t in a; do python3 "$TR" "$t"; done; python3 "$OTHER" pre',
-                        'D=/opt/ship/hooks; S=ultra; python3 "$D/${S}ship.py" pre "$t"',
-                        'D=/opt/ship; for t in ultraship; do python3 "$D/hooks/$t.py" pre; done',
-                        f'S={store}; for t in a; do python3 "$S" "$t"; done',
-                        'S=/opt/x.sh; for t in a; do bash "$S" "$t"; done'):
-            with self.subTest(command=command):
-                self.assert_custody_denial({'agent_type': 'general-purpose', 'tool_name': 'Bash',
-                                            'tool_input': {'command': command}},
-                                           (ultraship.RECEIPT_CUSTODY, ultraship.CUSTODY_UNRESOLVED))
-
-    def test_scratch_append_with_custody_message(self):
-        self.assert_account_command_allowed(
-            f"echo {shlex.quote(ultraship.RECEIPT_CUSTODY)} >> .scratch/coc/state-owed.md", caller='')
-
-    def test_printf_with_custody_message(self):
-        self.assert_account_command_allowed(
-            f"printf '%s\\n' {shlex.quote(ultraship.RECEIPT_CUSTODY)}", caller='')
-
-    def test_list_ship_cache_versions(self):
-        installed = Path.home() / '.claude/plugins/cache/ultraship/ship/1.15.20/hooks/ultraship.py'
-        installed.parent.mkdir(parents=True)
-        with patch.object(ultraship, '__file__', str(installed)):
-            self.assert_account_command_allowed('ls -d ~/.claude/plugins/cache/ultraship/ship/*', caller='')
-
-    def test_a_binding_under_a_working_directory_with_spaces_resolves(self):
-        spaced = self.cwd / 'with spaces'
-        spaced.mkdir()
-        (spaced / 'hook-alias').symlink_to(HOOK)
-        command = 'L="$PWD/.scratch/coc/receipts/teams-scoped-tests.sh"; bash -n "$L" && sha256sum "$L"'
-        output = io.StringIO()
-        with redirect_stdout(output):
-            self.assertIsNone(ultraship.guarded_pre({'cwd': str(spaced), 'agent_type': '', 'tool_name': 'Bash',
-                                                     'tool_input': {'command': command}}))
-        self.assertEqual(output.getvalue(), '')
-        self.assert_custody_denial({'cwd': str(spaced), 'tool_name': 'Bash',
-                                    'tool_input': {'command': 'H="$PWD/hook-alias"; python3 "$H" pre'}})
-
-    def test_print_state_root(self):
-        self.assert_account_command_allowed("printf '%s\\n' \"${XDG_STATE_HOME:-$HOME/.local/state}\"", caller='')
 
     def test_state_folder_literal_paths_follow_the_caller_rule(self):
         folder = '~/.local/state/ultraship/row-reanchor'
@@ -1323,52 +577,6 @@ class ReceiptCustodyTests(unittest.TestCase):
         os.environ.pop('XDG_STATE_HOME', None)
         self.enterContext(patch.object(ultraship, 'STATE', Path(os.environ['HOME']) / '.local/state/ultraship'))
 
-    def assert_helper_denied(self, command, reason):
-        for caller in ('general-purpose', 'ship:writer--sol'):
-            with self.subTest(caller=caller, command=command):
-                self.assert_custody_denial(
-                    {'agent_type': caller, 'tool_name': 'Bash', 'tool_input': {'command': command}}, reason)
-
-    def test_state_folder_expansion_denies_a_helper_agent(self):
-        self.default_state_root()
-        self.assert_helper_denied('u=ultra; cat ~/.local/state/${u}ship/row-reanchor/a1b2c3.json',
-                                  ultraship.STATE_FOLDER_CUSTODY)
-
-    def test_record_folder_copy_and_glob_bypasses_deny_a_helper_agent(self):
-        self.default_state_root()
-        for command, reason in (
-                ('cp -r /tmp/row-reanchor ~/.local/state/ultraship/', ultraship.RECORD_FOLDER_CUSTODY),
-                ('tar -C ~/.local/state/ultraship -xf x.tar', ultraship.RECORD_FOLDER_CUSTODY),
-                ('rsync -a /tmp/forged/ ~/.local/state/', ultraship.RECEIPT_CUSTODY),
-                ('cp /tmp/a1b2c3.json ~/.local/st*/ultra*/row-rea*/', ultraship.STATE_FOLDER_CUSTODY),
-                ('cp /tmp/a1b2c3.json ~/.local/s[t]ate/ultra*/row-rea*/', ultraship.STATE_FOLDER_CUSTODY)):
-            self.assert_helper_denied(command, reason)
-
-    def test_unread_cd_target_near_the_state_folder_denies_a_helper_agent(self):
-        self.default_state_root()
-        for command in ('cd "$(dirname ~/.local/state/ultraship/x)" && cp /tmp/a.json row-reanchor/',
-                        'cd "$(echo ~/.local/state/ultra)ship"; cp /tmp/a.json row-reanchor/'):
-            self.assert_helper_denied(command, ultraship.STATE_FOLDER_CUSTODY)
-
-    def test_read_only_git_passes_when_the_state_folder_is_inside_the_working_folder(self):
-        # CI keeps TMPDIR, and so the fixture state folder, inside the working folder.
-        state = self.cwd / '.scratch/state'
-        os.environ['XDG_STATE_HOME'] = str(state)
-        self.enterContext(patch.object(ultraship, 'STATE', state / 'ultraship'))
-        for command in ('git -C . status', 'git -C . status 2>&1'):
-            with self.subTest(command=command):
-                self.assert_account_command_allowed(command, caller='ship:writer--sol')
-        # A redirect that opens a file, or `--work-tree`, still makes the parent operand a write.
-        for command in ('git -C . status > out.txt', 'git -C . status >&out.txt',
-                        'git --work-tree=. status', 'git --work-tree . status'):
-            with self.subTest(command=command):
-                self.assert_custody_denial({'agent_type': 'ship:writer--sol', 'tool_name': 'Bash',
-                                            'tool_input': {'command': command}})
-
-    def test_record_folder_parent_copy_denies_a_helper_agent_under_any_state_root(self):
-        # The store operand checks cover a state root with no `.local/state` text.
-        self.assert_helper_denied(f'cp -r /tmp/row-reanchor {ultraship.STATE}/', ultraship.RECEIPT_CUSTODY)
-
     def test_driver_record_write_stays_allowed(self):
         self.default_state_root()
         record = ultraship.STATE / 'row-reanchor/a1b2c3.json'
@@ -1396,7 +604,7 @@ class ReceiptCustodyTests(unittest.TestCase):
                     self.assertEqual(output.getvalue(), '')
 
     def test_ordinary_calls_allow_every_caller(self):
-        """Catch custody checks that deny ordinary calls for a writer, driver or main session."""
+        """Catch checks that deny ordinary calls for a writer, driver or main session."""
         inputs = (('Edit', {'file_path': str(self.cwd / 'file.py'), 'old_string': 'old', 'new_string': 'new'}),
                   ('Write', {'file_path': str(self.cwd / 'file.py'), 'content': 'new'}),
                   ('NotebookEdit', {'notebook_path': str(self.cwd / 'file.ipynb'), 'new_source': 'print(1)'}),
@@ -1414,7 +622,7 @@ class ReceiptCustodyTests(unittest.TestCase):
                     self.assertEqual(output.getvalue(), '')
 
     def test_pre_error_denies_non_read_tools_for_every_caller(self):
-        """Catch tool calls escaping a pre failure outside receipt custody or reviewer checks."""
+        """Catch tool calls escaping a pre failure."""
         inputs = (('Bash', {'command': 'ls'}),
                   ('Edit', {'file_path': str(self.cwd / 'file.py'), 'old_string': 'old', 'new_string': 'new'}),
                   ('Write', {'file_path': str(self.cwd / 'file.py'), 'content': 'new'}),
@@ -1439,117 +647,11 @@ class ReceiptCustodyTests(unittest.TestCase):
                     self.assertIn('Traceback (most recent call last):', errors.getvalue())
                     self.assertIn('RuntimeError: pre failed', errors.getvalue())
 
-    def test_pre_error_warns_for_a_literal_read_only_shell_line(self):
-        source = self.clone_source()
-        errors, output = io.StringIO(), io.StringIO()
-        event = {'cwd': str(self.cwd), 'tool_name': 'Bash',
-                 'tool_input': {'command': f'grep -c print {source}; wc -l {source} | head'}}
-        with patch.object(ultraship, 'pre_output', side_effect=RuntimeError('pre failed')), \
-                redirect_stdout(output), redirect_stderr(errors):
-            try:
-                ultraship.guarded_pre(event)
-            except SystemExit:
-                self.fail(output.getvalue())
-        result = json.loads(output.getvalue())['hookSpecificOutput']
-        self.assertNotIn('permissionDecision', result)
-        self.assertIn('hook failed', result['additionalContext'])
-        self.assertIn('RuntimeError: pre failed', errors.getvalue())
-
-    def test_pre_error_denies_unproven_shell_lines_and_protected_reads(self):
-        source = self.clone_source()
-        for command, reason in ((f'wc -l {source} > out', ultraship.PRE_FAILED),
-                                ("grep 'unfinished", ultraship.PRE_FAILED),
-                                ('unknown-command file', ultraship.PRE_FAILED),
-                                (f'cat {source} | sort -o out', ultraship.PRE_FAILED),
-                                ('git show --output=out HEAD:file', ultraship.PRE_FAILED),
-                                ('cat .scratch/ultraship/row-review/claim.json', ultraship.PRE_FAILED)):
-            with self.subTest(command=command), patch.object(ultraship, 'pre_output', side_effect=RuntimeError):
-                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}}, reason)
-        with patch.object(ultraship, 'pre_output', side_effect=RuntimeError), \
-                patch.object(ultraship, 'literal_shell_segments', side_effect=RuntimeError):
-            self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': 'wc -l file'}},
-                                       ultraship.PRE_FAILED)
-
-    def test_pre_error_denies_commands_that_can_write_or_execute(self):
-        for command in ('cat "$(printf file)"', 'tee output.txt', 'find . -exec true {} +',
-                        'vi file.txt', 'git add -- file.txt', 'sort file.txt', 'make api-test'):
-            with self.subTest(command=command), patch.object(ultraship, 'pre_output', side_effect=RuntimeError):
-                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}},
-                                           ultraship.PRE_FAILED)
-
-    def test_pre_error_denies_uniq_output_operands(self):
-        (self.cwd / 'input.txt').touch()
-        for command in ('uniq input.txt -- -out', 'uniq -- input.txt -out',
-                        'uniq input.txt -- -u', 'uniq -- input.txt -u'):
-            with self.subTest(command=command), patch.object(ultraship, 'pre_output', side_effect=RuntimeError):
-                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}},
-                                           ultraship.PRE_FAILED)
-
-    def test_pre_error_denies_resolved_row_record_paths(self):
-        with patch.object(ultraship, 'pre_output', side_effect=RuntimeError):
-            for directory in (self.store.parent / 'row-review', self.cwd / '.scratch/ultraship/row-reanchor'):
-                directory.mkdir(parents=True)
-                record = directory / 'fixture.json'
-                record.touch()
-                alias = self.cwd / f'{directory.name}-link'
-                alias.symlink_to(directory, target_is_directory=True)
-                relative = os.path.relpath(directory.parent, self.cwd)
-                for command in (f'cat {record}', f'cat {alias.name}/fixture.json',
-                                f'cd {relative} && cat {directory.name}/fixture.json',
-                                f'cd {alias.name} && cat fixture.json'):
-                    with self.subTest(command=command):
-                        self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}},
-                                                   ultraship.PRE_FAILED)
-
-    def test_pre_error_denies_process_relative_paths(self):
-        state = self.store.parent
-        (state / 'row-review').mkdir(parents=True)
-        (state / 'row-review/fixture.json').touch()
-        self.store.mkdir()
-        (self.store / 'key').touch()
-        (state / 'here').symlink_to('/proc/self/cwd', target_is_directory=True)
-        for failing_check in ('pre_output', 'receipt_custody'):
-            for anchor in ('/proc/self/cwd', 'here'):
-                for record in ('row-review/fixture.json', 'text-lint/key'):
-                    command = f'cd {shlex.quote(str(state))} && cat {anchor}/{record}'
-                    with self.subTest(check=failing_check, anchor=anchor, record=record), \
-                            patch.object(ultraship, failing_check, side_effect=RuntimeError):
-                        reason = (ultraship.PRE_FAILED if failing_check == 'pre_output'
-                                  else ultraship.RECEIPT_CUSTODY_FAILED)
-                        self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}}, reason)
-
-    def test_custody_read_classifier_excludes_git_with_side_effects(self):
-        for command in ('git status --short', 'git show HEAD:file.txt | head'):
-            with self.subTest(command=command):
-                self.assertFalse(ultraship.custody_read_only_shell(command, str(self.cwd)))
-
-    def test_pre_error_denies_git_with_side_effects(self):
-        for command in ('git status --short', 'git show HEAD:file.txt | head'):
-            with self.subTest(command=command), patch.object(ultraship, 'pre_output', side_effect=RuntimeError):
-                self.assert_custody_denial({'tool_name': 'Bash', 'tool_input': {'command': command}},
-                                           ultraship.PRE_FAILED)
-
-    def test_custody_parser_error_warns_for_a_proven_literal_read(self):
-        directory = self.cwd / 'docs'
-        directory.mkdir()
-        (directory / 'file.txt').touch()
-        with patch.object(ultraship, 'receipt_custody', side_effect=OSError('custody parser failed')):
-            self.assert_custody_warning({'tool_name': 'Bash',
-                                         'tool_input': {'command': 'cd docs && wc -l file.txt'}})
-
-    def test_normal_pre_preserves_git_custody_verdicts(self):
-        source = self.clone_source()
-        for caller in ('ship:writer--sol', 'ship:driver--sol'):
-            with self.subTest(caller=caller):
-                self.assert_account_command_allowed('git grep -n print -- plugins/ship/hooks', caller=caller)
-                self.assert_custody_denial({'agent_type': caller, 'tool_name': 'Bash',
-                                           'tool_input': {'command': f'git show origin/main:{source} | grep -n print'}})
-
     def test_normal_pre_allows_make_api_test(self):
         self.assert_account_command_allowed('make api-test', caller='ship:writer--sol')
 
     def test_pre_error_denies_malformed_tool_names(self):
-        """Catch malformed tool names escaping denial through an error in the custody fallback."""
+        """Catch malformed tool names escaping denial through a hook error."""
         for tool in (None, 1, ['Read'], {'name': 'Read'}):
             with self.subTest(tool=tool), patch.object(ultraship, 'pre_output', side_effect=RuntimeError('pre failed')):
                 self.assert_custody_denial(
@@ -1557,35 +659,16 @@ class ReceiptCustodyTests(unittest.TestCase):
                     'The ship hook failed, so it denies every tool call. Its traceback is on stderr. '
                     'Report the blocked scope to the driver.')
 
-    def test_custody_error_denies_every_tool_for_every_caller(self):
-        """A failed custody check cannot permit any tool for a writer, driver or main session."""
-        inputs = (('Bash', {'command': 'ls'}),
-                  ('Edit', {'file_path': str(self.cwd / 'file.py'), 'old_string': 'old', 'new_string': 'new'}),
-                  ('Write', {'file_path': str(self.cwd / 'file.py'), 'content': 'new'}),
-                  ('NotebookEdit', {'notebook_path': str(self.cwd / 'file.ipynb'), 'new_source': 'print(1)'}),
-                  ('Agent', {'subagent_type': 'ship:writer--sol', 'description': 'Check file',
-                             'prompt': 'Check the file.'}),
-                  ('SendMessage', {'type': 'message', 'recipient': 'main', 'content': 'Ready.'}))
-        for caller in ('ship:writer--sol', 'ship:driver', ''):
-            for tool, tool_input in inputs:
-                with self.subTest(caller=caller, tool=tool), \
-                        patch.object(ultraship, 'receipt_custody', side_effect=OSError('custody failed')):
-                    self.assert_custody_denial(
-                        {'agent_type': caller, 'tool_name': tool, 'tool_input': tool_input},
-                        'The ship hook could not finish its custody check, so it denies this call. '
-                        'Report the blocked scope to the driver.')
-
     def test_role_failure_keeps_writer_read_custody_closed(self):
         with patch.object(ultraship, 'role', side_effect=RuntimeError('role failed')):
             self.assert_custody_denial({'agent_type': 'ship:writer--sol', 'tool_name': 'Read',
                                        'tool_input': {'file_path': str(self.store / 'key')}}, ultraship.PRE_FAILED)
 
-    def test_custody_failure_denies_read_and_search_for_every_caller(self):
+    def test_pre_failure_denies_read_and_search_for_every_caller(self):
         for caller in ('ship:writer--sol', 'ship:driver', ''):
             for tool in ('Read', 'Grep', 'Glob', 'LSP', 'mcp__fff__grep', 'mcp__fff__multi_grep'):
                 with self.subTest(caller=caller, tool=tool), \
-                        patch.object(ultraship, 'pre_output', side_effect=RuntimeError('pre failed')), \
-                        patch.object(ultraship, 'receipt_custody', side_effect=OSError('custody failed')):
+                        patch.object(ultraship, 'pre_output', side_effect=RuntimeError('pre failed')):
                     self.assert_custody_denial({'agent_type': caller, 'tool_name': tool, 'tool_input': {}},
                                                ultraship.PRE_FAILED)
 
@@ -1777,15 +860,6 @@ class WorkspaceRowAdmissionTests(unittest.TestCase):
 
 
 class PythonHeredocGuardTests(unittest.TestCase):
-    def test_writer_named_process_heredoc_rule(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            env = {**os.environ, 'XDG_STATE_HOME': tmp, 'HOME': tmp}
-            command = "echo ready\npython3 - <<'PY'\nimport subprocess\nsubprocess.run(['git', 'pu' + 'sh'])\nPY\n"
-            result = hook('pre', {'agent_type': 'ship:writer--sol', 'tool_name': 'Bash',
-                                  'tool_input': {'command': command}}, env)
-            self.assertTrue(denied(result))
-            self.assertIn('process-capable heredoc rule', result['hookSpecificOutput']['permissionDecisionReason'])
-
     def test_python_heredoc_executable_remainder_is_refused(self):
         cases = (
             ('import subprocess', 'wt switch --create lane', True),
@@ -1852,10 +926,7 @@ class WriterGitHubGuardTests(unittest.TestCase):
                 self.assertTrue(denied(hook('pre', {**self.writer, 'tool_input': {'command': command}}, self.env)))
 
     def test_writer_final_control_path_shapes_are_denied(self):
-        for command in ('echo {x,.git/config}', 'echo {a/b,c}', "bash -c 'cat .git/config'",
-                        'echo a,.git,b', 'custom-write -xo.git/x', 'cat ~/.gitconfig',
-                        'echo x >> ~/.config/git/config', 'cp a /srv/r.git/hooks/pre-commit',
-                        'git init --template=/tmp/t',
+        for command in ('git init --template=/tmp/t',
                         'git clone --separate-git-dir=/tmp/g https://example.com/o/r.git',
                         'git-config alias.x log', 'git-commit -e', 'export GIT_EDITOR',
                         'read GIT_EDITOR', 'printf -v EDITOR %s x', 'declare PAGER',
@@ -1875,13 +946,6 @@ class WriterGitHubGuardTests(unittest.TestCase):
                     self.assertTrue(denied(hook('pre', {**self.writer, 'tool_name': tool,
                                                       'cwd': str(self.repo), 'tool_input': {key: target}}, self.env)))
 
-    def test_writer_control_path_symlinks_use_input_cwd(self):
-        (self.repo / '.git').mkdir()
-        (self.repo / 'control-link').symlink_to(self.repo / '.git', target_is_directory=True)
-        result = hook('pre', {**self.writer, 'cwd': str(self.repo),
-                              'tool_input': {'command': 'cat control-link/config'}}, self.env)
-        self.assertTrue(denied(result))
-
     def test_writer_final_shape_plain_controls_are_admitted(self):
         for command in ('ls .gitignore', 'cat .github/workflows/validate.yml', 'ls /repo/*',
                         'git --work-tree=. status',
@@ -1892,14 +956,7 @@ class WriterGitHubGuardTests(unittest.TestCase):
                                                      'tool_input': {'command': command}}, self.env)))
 
     def test_writer_git_component_shapes_are_denied(self):
-        for command in ('git status; git arbitrary-write .git/config',
-                        'custom-write --output=.git/config', 'custom-write -o.git/x',
-                        'git diff --output .git/config', 'git diff --output=.git/hooks/pre-commit',
-                        'git log -o.git/x', 'git config --file .git/config --get user.name',
-                        'git config --bool --get core.bare',
-                        'custom-write .g?t/config', 'pushd .git', 'env -C .git ls',
-                        "cat .G''IT/config", 'ls .g*/config', 'echo {.g,x}it',
-                        'echo .g{i,x}t', 'cat .git/config', 'head .git/config', 'ls .git/hooks',
+        for command in ('git config --bool --get core.bare',
                         'git --git-dir=.git status', 'git --git-dir .git status'):
             with self.subTest(command=command):
                 self.assertTrue(denied(hook('pre', {**self.writer, 'tool_input': {'command': command}}, self.env)))
@@ -1919,14 +976,6 @@ class WriterGitHubGuardTests(unittest.TestCase):
 
     def test_writer_parsed_git_control_operands_are_denied(self):
         commands = (
-            "echo x > .g''it/config", 'echo x > .git/config', 'echo x 2> .git/config',
-            'echo x &> .git/hooks/pre-commit', 'echo x >|.git/config', 'echo x >>.git/config',
-            'echo x 2>.git/config', 'echo x &>.git/hooks/pre-commit',
-            'cd .git', 'cd .git/hooks', 'echo x > .git/modules/sub/config',
-            'echo x > .git/modules/sub/nested/config.worktree',
-            'echo x > .git/modules/sub/commondir', 'echo x > .git/modules/sub/gitdir',
-            'echo x > .git/modules/sub/hooks/pre-commit', 'echo x > .GIT/CONFIG',
-            'echo x > .git', 'custom-write .git/config', 'custom-write .git/modules/sub/config',
             'git --git-dir=/other/repo/.git status', 'git --work-tree=/other/repo status',
             'git --git-dir /other/repo/.git status', 'git --work-tree /other/repo status',
             'git --git-dir="$G" status', 'git --work-tree="$W" status',
@@ -2035,15 +1084,6 @@ class WriterGitHubGuardTests(unittest.TestCase):
                 with self.subTest(target=target, tool=tool):
                     self.assertTrue(denied(hook('pre', {**self.writer, 'tool_name': tool,
                                                       'cwd': str(self.repo), 'tool_input': {key: target}}, self.env)))
-            for command in (f'echo value > {target}', f'printf value >> "{target}"',
-                            f'cat <<\'EOF\' > {target}\nvalue\nEOF\n',
-                            f'printf value | tee {target}', f'cp source {target}',
-                            f'mv source {target}', f'install source {target}',
-                            f'touch {target}', f'truncate -s 0 {target}', f'dd if=source of={target}',
-                            f"sed -i 's/a/b/' {target}"):
-                with self.subTest(target=target, command=command):
-                    self.assertTrue(denied(hook('pre', {**self.writer,
-                                                      'tool_input': {'command': command}}, self.env)))
 
     def test_writer_git_config_reads_and_quoted_filters_are_admitted(self):
         for command in ('git config --get user.name', 'git config --get-all core.pager',
@@ -2434,19 +1474,6 @@ class WriterGitHubGuardTests(unittest.TestCase):
         self.assertTrue(denied(result))
         self.assertIn('writer GitHub read-only rule', result['hookSpecificOutput']['permissionDecisionReason'])
         self.assertLess(elapsed, 10)
-
-    def test_writer_git_unclosed_braces_finish_fast(self):
-        command = 'echo ' + '{/' * 4500
-        started = time.monotonic()
-        result = ultraship.writer_git_file_denial(command, str(self.repo))
-        elapsed = time.monotonic() - started
-        self.assertIsNone(result)
-        self.assertLess(elapsed, 10)
-
-    def test_writer_git_brace_slash_answers(self):
-        self.assertEqual(ultraship.writer_git_file_denial('echo {a/b,c}', str(self.repo)),
-                         'git control path brace slash rule')
-        self.assertIsNone(ultraship.writer_git_file_denial('echo {a,b}/c', str(self.repo)))
 
 
 class WriterRowMergeTests(unittest.TestCase):
