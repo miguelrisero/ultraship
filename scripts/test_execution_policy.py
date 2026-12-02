@@ -1065,15 +1065,6 @@ class ReviewerSearchTests(unittest.TestCase):
         decision = self.decision('Bash', {'command': 'git push origin HEAD'}, 'ship:writer--sol')
         self.assertEqual(decision['permissionDecision'], 'deny')
         self.assertIn('Writers never push', decision['permissionDecisionReason'])
-        decision = self.decision('Agent', {'subagent_type': 'ship:reviewer--sol', 'model': 'opus'})
-        self.assertEqual(decision['permissionDecision'], 'deny')
-        self.assertIn('ship agents pin their own model.', decision['permissionDecisionReason'])
-        with tempfile.TemporaryDirectory(dir=ROOT.parent) as state, patch.object(ultraship, 'STATE', Path(state)):
-            for _ in range(40):
-                self.assertEqual(self.decision('Grep', {'pattern': 'identifier'}, 'ship:researcher--luna'), {})
-            decision = self.decision('Grep', {'pattern': 'identifier'}, 'ship:researcher--luna')
-            self.assertEqual(decision['permissionDecision'], 'deny')
-            self.assertIn('Research budget of 40 discovery calls is spent.', decision['permissionDecisionReason'])
 
     def test_dispatch_contract_covers_replacements_and_failed_searches(self):
         self.assertIn('[reviewer search rules](../ship/references/pipeline.md#reviewer-search-rules)',

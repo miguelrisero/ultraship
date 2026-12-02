@@ -21,8 +21,8 @@ Select the plan class before each planning attempt. Within one attempt, stop at 
 | `ship:reviewer--astra` | `gpt-6.2-astra` | xhigh | Design, high and light panels | `reviewer--sol`, `reviewer--sonnet` |
 | `ship:reviewer--luna` | `gpt-6-luna` | medium | Design, light and final panels | `reviewer--sonnet` |
 | `ship:triage--sol` | `gpt-6.2-sol` | xhigh | Babysit triage | `reviewer--sol`, `reviewer--sonnet` |
-| `ship:researcher--opus` | `claude-opus-5-5` | xhigh | Research (40-call budget), first seat | `researcher--luna`, then `researcher--sonnet` |
-| `ship:researcher--luna` | `gpt-6-luna` | medium | Research (40-call budget), fallback | `researcher--sonnet` |
+| `ship:researcher--opus` | `claude-opus-5-5` | xhigh | Research, first seat | `researcher--luna`, then `researcher--sonnet` |
+| `ship:researcher--luna` | `gpt-6-luna` | medium | Research, fallback | `researcher--sonnet` |
 | `ship:verifier--opus` | `claude-opus-5-5` | xhigh | Billing and authorization | `verifier--astra` |
 | `ship:verifier--astra` | `gpt-6.2-astra` | xhigh | Billing and authorization, fallback | none |
 

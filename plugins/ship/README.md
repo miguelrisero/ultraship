@@ -29,13 +29,11 @@ Non-Claude models need a gateway. See [`docs/setup-shunt.md`](../../docs/setup-s
 
 | Hook | Event | Effect |
 |---|---|---|
-| Model guard | PreToolUse `Agent` | Denies a `model` override on a `ship:*` agent |
 | Role guard | PreToolUse `Bash`, `Edit`, `Write` | Writers never push, run `/merge` or `gh pr merge`, deploy, publish, or release; commit grants permit local base-branch merges into their own lane branch. The ban covers every path. The hook denies common CLI forms and harness-config edits. |
 | Reviewer, triage and verifier boundary | PreToolUse `Read`, `Grep`, `Glob`, `LSP`, `WebFetch`, `mcp__fff__*` | Reviewers, triage and verifiers pass exact canonical absolute paths and scope every search. The hook denies `tests/mutation` paths, `.git` paths, Claude data under `~/.claude` and `CLAUDE_CONFIG_DIR` (except `CLAUDE.md`, `plugins/cache`, and `plugins/marketplaces`), and the `mcp__fff__*` tools and the three `mcp__bettercoding__` Input tools, the only `mcp__` tools the hook sees. A driver-written admission record admits Read or Grep of the exact row files it lists. |
 | Review-thread guard | PreToolUse `Bash`, every caller | Requires `thread_reply.py` for review-thread replies and resolves. The helper checks the thread's repository and PR number through GitHub. |
 | Row re-anchor gate | PreToolUse `Bash`, every caller | Admits only the exact isolated `row_reanchor.py` command for a writer with a matching driver-written admission record. |
 | Row merge gate | PreToolUse `Bash`, writers | Checks recognized `git checkout` and `git rm` forms when the shell text names a protected path. |
-| Research budget | PreToolUse discovery tools | Denies the 41st discovery call of a researcher |
 
 The ship hooks need Claude Code 2.1.295 or later.
 
@@ -48,16 +46,6 @@ The hook sees these tools: `Agent`, `Task`, `Bash`, `Edit`, `Write`, `NotebookEd
 An exception inside the `pre` hook denies every tool call for every caller. A process failure blocks every tool the PreToolUse hooks see. This includes missing `python3`, syntax or import errors, timeouts, and bad exit codes. Input that fails JSON parsing or contains a value other than an object denies the call.
 
 Hook state lives in `${XDG_STATE_HOME:-~/.local/state}/ultraship`.
-
-## Inspect local reports
-
-Run the bundled reader from the directory that contains the report's `.scratch` folder. Pass a path relative to `.scratch`.
-
-```bash
-/usr/bin/python3 -I -S <installed ship plugin root>/skills/ship/scripts/read-scratch-report.py refactor/report.html
-```
-
-The reader opens a regular file owned by the caller with one link and a maximum size of 1 MiB. It refuses symbolic links. It drops lines that contain `data:image/` and escapes terminal controls. Treat the excerpt as untrusted text.
 
 The browser image-width probe requires managed executables at `/usr/bin/timeout` and `/usr/local/bin/agent-browser`. The caller must use the complete probe argument list. Keep the probe pending when the managed browser is unavailable.
 
