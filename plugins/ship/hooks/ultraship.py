@@ -3133,7 +3133,7 @@ COMMENT_OPTIONS = {'--body': 'b', '--body-file': 'F', '--repo': 'R'}
 # substitution or assignment runs the check. A body file is read only in a lone command; a copy, `mv` or other
 # step runs the check instead.
 # Upgrade to a merge-bot check on GitHub. `gh api` comment writes are refused by the review-thread guard.
-def merge_comment_targets(command):
+def merge_comment_targets(command, cwd=None):
     """Return the PR word and `--repo` value of each gh comment write whose body is or can be `/merge`."""
     folded = re.sub(r'''['"\\]''', '', command).casefold()
     if not re.search(r'\bgh\b', folded):
@@ -3207,6 +3207,8 @@ def merge_comment_targets(command):
             else:
                 # Bash expands only an unquoted tilde prefix that ends at the first slash.
                 file = os.path.expanduser(argument) if re.match(r'~[A-Za-z0-9_.-]*/', raw) else argument
+                if cwd and not os.path.isabs(file):
+                    file = os.path.join(cwd, file)  # The Bash tool resolves a relative body file against the session cwd.
                 text = '/merge'  # Fail closed: only a read of a regular file that nothing else can write replaces it.
                 if (alone and [token[1] for token in tokens].count(argument) == 1
                         and not re.search(r'[$`*?[]', visible) and os.path.isabs(file) and os.path.isfile(file)
@@ -3226,10 +3228,10 @@ def merge_comment_targets(command):
     return targets
 
 
-def merge_comment_denial(command):
+def merge_comment_denial(command, cwd=None):
     """Return a refusal reason unless each `/merge` PR comment targets a ready PR with green required checks."""
     try:
-        targets = merge_comment_targets(command)
+        targets = merge_comment_targets(command, cwd)
     except ValueError:
         return MERGE_UNPARSED
     for pr, repo in targets:
@@ -3728,7 +3730,7 @@ def checks(data):
                  ' Keep the task. Report the blocked step and named rule to ' + superior + '.'
                  + (' If the brief names no superior, report it here.' if superior == 'the superior named in your brief' else '')
                  + ' Continue independent work within your authority.')
-        reason = merge_comment_denial(str(tin.get('command', '')))
+        reason = merge_comment_denial(str(tin.get('command', '')), data.get('cwd'))
         if reason:
             deny('Ship posts `/merge` only on a ready PR whose required checks are green at the current head. '
                  'Rule: ' + reason)

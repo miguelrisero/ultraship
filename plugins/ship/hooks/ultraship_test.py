@@ -346,8 +346,10 @@ class MergeCommentGateTests(unittest.TestCase):
             return subprocess.CompletedProcess(argv, self.checks_exit, self.checks_out, '')
         raise AssertionError(f'unexpected process {argv}')
 
-    def pre(self, command):
+    def pre(self, command, cwd=None):
         event = {'tool_name': 'Bash', 'agent_type': 'ship:driver', 'tool_input': {'command': command}}
+        if cwd:
+            event['cwd'] = str(cwd)
         with redirect_stdout(io.StringIO()) as output:
             try:
                 ultraship.guarded_pre(event)
@@ -432,6 +434,15 @@ class MergeCommentGateTests(unittest.TestCase):
                 self.calls.clear()
                 self.assertEqual(self.pre(command), {})
                 self.assertEqual(self.calls, [])
+
+    def test_a_relative_body_file_is_read_from_the_session_cwd(self):
+        (self.home / 'mutation.md').write_text('/mutation-check rows=a,b\n')
+        (self.home / 'merge.md').write_text('/merge fix: y\n')
+        self.assertEqual(self.pre('gh pr comment 9908 -R o/r --body-file mutation.md', cwd=self.home), {})
+        self.assertEqual(self.calls, [])
+        self.view = '{"isDraft": true, "headRefOid": "abc123"}'
+        result = self.pre('gh pr comment 7 -R o/r --body-file merge.md', cwd=self.home)
+        self.assertIn('o/r#7 is a draft', result['permissionDecisionReason'])
 
     def test_red_or_pending_checks_are_refused(self):
         for code in (1, 2, 3):
