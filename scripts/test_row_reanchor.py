@@ -1300,6 +1300,28 @@ class HookTests(unittest.TestCase):
     def test_exact_writer_form(self):
         self.assertFalse(self.denied(), self.reason)
 
+    def test_writer_hook_loads_driver_record_from_another_working_directory(self):
+        state_home = self.root / 'shared-state'
+        self.record = state_home / 'ultraship' / 'row-reanchor' / 'agent-1.json'
+        self.record.parent.mkdir(parents=True)
+        self.write_record()
+        writer_cwd = self.root / 'writer'
+        writer_cwd.mkdir()
+        payload = {'agent_type': 'ship:writer--sol', 'agent_id': 'agent-1', 'cwd': str(writer_cwd),
+                   'tool_name': 'Bash', 'tool_input': {'command': self.command}}
+        hook_path = ROOT / 'plugins/ship/hooks/ultraship.py'
+
+        def run_hook():
+            return subprocess.run([sys.executable, '-I', str(hook_path), 'pre'], cwd=writer_cwd,
+                                  env={**os.environ, 'XDG_STATE_HOME': str(state_home)},
+                                  input=json.dumps(payload), text=True, capture_output=True, check=True, timeout=10).stdout
+
+        self.assertEqual(run_hook(), '')
+        self.record.unlink()
+        denied = json.loads(run_hook())['hookSpecificOutput']
+        self.assertEqual(denied['permissionDecision'], 'deny')
+        self.assertIn('admission record', denied['permissionDecisionReason'])
+
     def test_exact_restoration_suffix(self):
         sha = 'a' * 40
         suffix = f' --restoration {sha}'

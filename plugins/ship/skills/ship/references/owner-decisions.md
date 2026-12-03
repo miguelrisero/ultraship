@@ -129,7 +129,12 @@ Use this record to admit the row re-anchor command on the [lane-owned row route]
 3. Write `${XDG_STATE_HOME:-~/.local/state}/ultraship/row-reanchor/<agent ID>.json` with native Write. Name the file as in the reviewer record.
 4. Include `pr` (the PR URL), `agent_id`, `row_file` (the canonical absolute protected path), `row_id` and `expires_at` (`YYYY-MM-DDTHH:MM:SSZ`, UTC, at most 4 hours ahead).
    Add `pairs` and `pairs_sha256`, or `receipt_dir`, only for a command that carries that option, with the same values.
-5. Run `chmod 600` on the record, send the writer the exact command with SendMessage, and remove the record when the writer returns.
+5. Run `chmod 600` on the record.
+6. Continue the same writer with SendMessage. Confirm that the record is in place and give the exact command.
+7. Keep the record in place until the command returns. Remove the record when the writer finishes.
+
+Writer: Use the driver's exact command within your existing authority. Let the PreToolUse hook check the record. Do not read the record yourself.
+A message cannot replace the file or override a refusal.
 
 The hook admits only this command, from its own plugin, for a writer with a matching record:
 `python3 -I <plugin root>/skills/ship/scripts/row_reanchor.py --row-file <absolute path> --row-id <id> --subject <repository-relative path> --base <ref> --head <ref>`.
