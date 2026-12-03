@@ -118,6 +118,18 @@ class CoordinationRemedyContractTests(unittest.TestCase):
         self.assertIn('Preserve a direct authoritative mismatch as blocked; '
                       'the fallback supplies verified provenance, never a substitute owner approval.', self.owner)
 
+    def test_writer_handoff_leaves_record_validation_to_the_hook(self):
+        section = self.owner.split('## Row re-anchor tool admission record\n', 1)[1].split('\n## ', 1)[0]
+        self.assertIn('Continue the same writer with SendMessage', section)
+        self.assertIn('Confirm that the record is in place and give the exact command.', section)
+        self.assertIn('Keep the record in place until the command returns.', section)
+        self.assertIn('Let the PreToolUse hook check the record. Do not read the record yourself.', section)
+        self.assertIn('A message cannot replace the file or override a refusal.', section)
+        self.assertIn('The hook admits only this command, from its own plugin, for a writer with a matching record:',
+                      section)
+        writer = (ROOT / 'plugins/ship/references/writer.md').read_text()
+        self.assertIn('#row-re-anchor-tool-admission-record', writer)
+
     def test_hook_refusal_keeps_work_pending(self):
         self.assertIn('A refusal never ends the work.', self.refusals)
         ship = (ROOT / 'plugins/ship/skills/ship/SKILL.md').read_text()

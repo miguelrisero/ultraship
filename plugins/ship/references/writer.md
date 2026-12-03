@@ -81,7 +81,7 @@ A checkpoint grants zero test execution authority; apply the execution admission
 
 ### Lane-owned re-anchors
 
-Use the [lane-owned row route](../agents/driver.md#lane-owned-row-route) for a row the lane's own diff breaks. Verify the owner's standing grant directly. Use the driver's exact-row tool admission. Keep the mutant edit identical and obtain independent not-weaker review at the exact head. Preserve session restrictions and tool denials.
+Use the [lane-owned row route](../agents/driver.md#lane-owned-row-route) for a row the lane's own diff breaks. Verify the owner's standing grant directly. Follow the [writer handoff](../skills/ship/references/owner-decisions.md#row-re-anchor-tool-admission-record). Keep the mutant edit identical and obtain independent not-weaker review at the exact head. Preserve session restrictions and tool denials.
 
 ### Same-strength adaptations
 
