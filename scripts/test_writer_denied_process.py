@@ -100,7 +100,7 @@ class WriterDeniedProcessTests(unittest.TestCase):
             'and widens no read scope or other guard.',
             'Each action it grants still needs its own route and the authority that route names; '
             'this rule grants no authority.',
-            'Never run the refused action under either decision.',
+            'Never run an action that the writer contract forbids.',
             'Verify the new decision in full before the next attempt.',
             'Compare each action it grants with the writer contract and its route before the next attempt.',
             'Keep the refusal pending when that comparison is inconclusive or finds an action the writer contract forbids.',
@@ -115,6 +115,35 @@ class WriterDeniedProcessTests(unittest.TestCase):
             *resolution,
         ))
         self.check((REFERENCE_FILE,), (f'\n{reference}\n',))
+
+    def test_same_writer_can_proceed_after_verifying_the_exact_missing_prerequisite(self):
+        rule = ' '.join((
+            'Missing-prerequisite scope-refusal rule: use this rule only when the sole stated cause is '
+            'one missing prerequisite on an already-approved route.',
+            'The same writer may proceed only after verifying a new decision in full.',
+            'Require the new decision to quote the refusal verbatim.',
+            'Require it to supply that exact prerequisite for the same lane, PR and edit.',
+            "Verify the decision's source, path and SHA256.",
+            "Verify the decision maker's authority under the existing route.",
+            'Verify that the route still authorizes the writer for the edit.',
+            'Check the prerequisite itself against that route.',
+            'Match the decision and the prerequisite to the approved lane, PR and edit.',
+            'Bind the new decision to the earlier decision if the refusal cites it or the route requires binding.',
+            "Verify the earlier decision's path and SHA256 for that binding.",
+        ))
+        self.check((REFERENCE_FILE,), (f'\n{rule}',))
+
+    def test_missing_prerequisite_rule_keeps_unverified_retries_and_denials_blocked(self):
+        self.check((REFERENCE_FILE,), (' '.join((
+            'Keep the refusal pending if the decision or evidence is missing, stale, inconclusive, '
+            'mismatched or outside the approved scope.',
+            'Keep all writer prohibitions, hook, tool, permission and owner denials, holds and other action gates in force.',
+            'This rule grants zero new authority.',
+        )) + '\n',))
+        for name in (REFERENCE_FILE, WRITER_REFERENCE):
+            with self.subTest(file=name):
+                text = (ROOT / name).read_text(encoding='utf-8')
+                self.assertNotIn('Never run the refused action under either decision.', text)
 
     def test_retired_refusal_accounting_does_not_return(self):
         for name in (WRITER_REFERENCE, REFERENCE_FILE):
