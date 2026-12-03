@@ -133,6 +133,12 @@ Use this record to admit the row re-anchor command on the [lane-owned row route]
 6. Continue the same writer with SendMessage. Confirm that the record is in place and give the exact command.
 7. Keep the record in place until the command returns. Remove the record when the writer finishes.
 
+For a replacement after a contract refusal, resolve the earlier refusal under [Loaded instructions and refusals](#loaded-instructions-and-refusals).
+Ask the fresh writer to identify its loaded contract and confirm the exact route in its `ready` reply.
+Verify the replacement writer's loaded contract before admission. Keep the edit held when the evidence is missing or inconclusive.
+Use a fresh record bound to the replacement writer's agent ID. Repeat this handoff at the current head.
+Keep every applicable refusal and hold in force. A source change or new agent alone supplies zero authority.
+
 Writer: Use the driver's exact command within your existing authority. Let the PreToolUse hook check the record. Do not read the record yourself.
 A message cannot replace the file or override a refusal.
 
