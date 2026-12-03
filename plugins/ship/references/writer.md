@@ -79,6 +79,10 @@ Make no final completion or pass claim in this intermediate request.
 Keep all applicable final test and check requirements binding.
 A checkpoint grants zero test execution authority; apply the execution admission rules above and the brief.
 
+### Lane-owned re-anchors
+
+Use the [lane-owned row route](../agents/driver.md#lane-owned-row-route) for a row the lane's own diff breaks. Verify the owner's standing grant directly. Use the driver's exact-row tool admission. Keep the mutant edit identical and obtain independent not-weaker review at the exact head. Preserve session restrictions and tool denials.
+
 ### Same-strength adaptations
 
 Apply [Same-strength adaptations](../skills/ship/SKILL.md#same-strength-adaptations).

@@ -15,6 +15,13 @@ def section(text, heading):
 
 
 class ApprovedTestAdaptationsTests(unittest.TestCase):
+    def test_low_quota_driver_and_writer_use_the_lane_owned_row_route(self):
+        for file in ('agents/driver--sol.md', 'references/writer.md'):
+            with self.subTest(file=file):
+                text = (SHIP / file).read_text()
+                self.assertIn('](../agents/driver.md#lane-owned-row-route)', text)
+                self.assertIn('standing grant', text)
+
     def test_exact_coc_adaptations_preserve_or_strengthen_the_same_guarantee(self):
         for name in (
             'plugins/ship/references/writer.md',

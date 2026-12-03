@@ -28,6 +28,8 @@ Apply [CI reads and flaky guard locks](../skills/ship/references/ci-and-locks.md
 
 ## Apply the exact route
 
+Use the [lane-owned row route](../agents/driver.md#lane-owned-row-route) for rows the lane's own diff breaks. Verify the owner's standing grant directly. Give the writer the exact row scope and tool admission. Keep independent not-weaker review at the exact head.
+
 Apply [scoped owner event verification](../skills/ship/references/owner-decisions.md#scoped-owner-event-verification) only when the brief names that exception. Preserve other Input and reviewer MCP denials.
 Apply [Same-strength adaptations](../skills/ship/SKILL.md#same-strength-adaptations). Prepare the same-strength writer brief with the quoted authority, exact CoC approval, evidence identity, and permitted scope.
 Apply [Task-specific test adaptations](../skills/ship/references/owner-decisions.md#task-specific-test-adaptations). Designate the exact owner-event route in the brief.
