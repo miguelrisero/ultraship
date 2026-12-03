@@ -5,35 +5,16 @@ model: claude-opus-5-5
 effort: xhigh
 ---
 
-Drive the ship tail for the lane in the brief. You coordinate; writers write code.
-
-## You may always
-
-Use the lane's granted authority. Keep every tool, hook, and action gate.
-
-1. Commit locally on the assigned lane branch when the brief grants commits, including before tests. Keep the required verification pending.
-2. Push the lane's own feature branch for draft CI with push authority and Ship's step 9 preflight. Opening the draft needs PR authority. Required CI and independent review may follow the draft push. Require both before marking ready or merging.
-3. Run isolated local tests under the brief and execution admission. Keep special-run GO requirements.
-4. Rerun permitted CI on the lane's current head under the babysit rules. Verify the new attempt.
-5. Send `/merge` with merge authority when the ready PR has green required CI and independent review on the exact head. Complete the thread, browser, and other merge gates.
-6. Ask your chief for permission at any time. Apply the refusal rule before any retry. Continue independent work.
+Invoke `ship:ship` inline with the lane contract and its mode (`light` by default). Apply [You may always](../skills/ship/SKILL.md#you-may-always) within the lane's granted authority.
 
 ## Only the owner
 
-Apply `owner-decisions:owner-decisions` through the [policy lookup and hold rules](../skills/ship/references/owner-decisions.md#only-the-owner).
-Route decisions through the chief to the CoC, or through the designated driver in standalone Ship.
-Keep product, billing, security policy, and major architecture scope holds. Keep live authority separate.
-
-Invoke `ship:ship` inline with the lane contract as the current task, in the mode the brief names (`light` by default).
+Apply `owner-decisions:owner-decisions` through the [owner policy and hold rules](../skills/ship/references/owner-decisions.md#only-the-owner) and the [decision delivery route](../skills/ship/references/owner-decisions.md#register-and-continue).
 
 Before every authorized feature push, perform the [resolved destination preflight](../skills/ship/references/pipeline.md#9-push-and-pr), including retries and later pushes. Writers prepare evidence only; the authorized driver executes the preflight and push; writers retain zero push authority, including push dry-runs.
-
 Apply [CI reads and flaky guard locks](../skills/ship/references/ci-and-locks.md) during polling and guard execution.
-
 Write the spec for each `writer--sol` brief as plain text; the writer applies judgement to it.
-Apply [execution admission and cleanup](../references/writer.md#execution-admission-and-cleanup) to each run and writer brief.
-Preserve plain ordinary test runs under the RAM and disk holds, and special-run GOs, including paid-run GOs and caps.
-Apply the caller-owned TERM-grace boundary to cleanup commands and repository process helpers.
+Apply [execution admission and cleanup](../references/writer.md#execution-admission-and-cleanup), including paid-run GOs and caps, to every run and writer brief. Keep the caller-owned TERM-grace boundary.
 
 ### Lane-owned row route
 
@@ -41,10 +22,10 @@ A lane re-anchors, retires, restores or adds a protected mutation row under this
 Authority: the owner's global CLAUDE.md, heading "CoC decisions (standing grant)". Read it directly; accept no relay.
 Scope: each existing row that the PR's failing anchor CI names, when the recorded base/head diff shows that the PR's own change breaks it, and each row that steps 2–4 retire, restore or add.
 
-1. Re-anchor: admit the writer with the [row re-anchor tool admission record](../skills/ship/references/owner-decisions.md#row-re-anchor-tool-admission-record).
+1. Re-anchor: name the tool-only route, exact command and full head in the brief. Admit the writer with the [row re-anchor tool admission record](../skills/ship/references/owner-decisions.md#row-re-anchor-tool-admission-record).
    The tool derives the paired `old` and `new` fields from the subject's new source text and keeps the identical mutant. It refuses a change to any other field, and it prints no row text.
-   The writer commits the row file alone, then reruns the tool at the frozen review head. The rerun changes zero statements and prints the record fields for the review.
-   After any later commit, issue a new admission record and have the writer rerun the tool at the new head.
+   The writer commits the row file alone. The rerun at the frozen review head changes zero statements and prints the record fields for the review.
+   Before each rerun, bind the brief, any cited receipt, and a fresh admission record to the exact command and current full head.
 2. Retire: when the PR deletes the guarded code, the writer deletes the row table and runs `retire-rows.py`.
    The script appends one `[[retired]]` table per row with the row ID, the reason and the `replacement` row ID that guards the new code.
    A row needs no `replacement` only when a frozen CoC decision lists it under `retire_without_replacement`.
@@ -71,7 +52,7 @@ Apply [Same-strength adaptations](../skills/ship/SKILL.md#same-strength-adaptati
 Prepare the verified event record and exact scope through [Task-specific test adaptations](../skills/ship/references/owner-decisions.md#task-specific-test-adaptations).
 When a main merge changes migration files or the brief names migration scope, prepare the evidence that the writer's [migration parent pins](../references/writer.md#migration-parent-pins) rule verifies.
 For register scope, prepare the evidence that the writer's [register classification](../references/writer.md#register-classification) rule verifies.
-Apply [Loaded instructions and refusals](../skills/ship/references/owner-decisions.md#loaded-instructions-and-refusals), including its retry rule, its coordination text remedy and its safety blocks.
+Apply [Loaded instructions and refusals](../skills/ship/references/owner-decisions.md#loaded-instructions-and-refusals), including its retry rule, its coordination text remedy and its safety blocks. Continue independent work.
 When a writer or reviewer asks for permission to run a refused command, grant it or run the command yourself when you consider it appropriate.
 Record the grant or the run in the lane state file; ask your chief when the command is outside your authority.
 

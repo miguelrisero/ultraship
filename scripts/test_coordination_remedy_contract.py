@@ -130,6 +130,25 @@ class CoordinationRemedyContractTests(unittest.TestCase):
         writer = (ROOT / 'plugins/ship/references/writer.md').read_text()
         self.assertIn('#row-re-anchor-tool-admission-record', writer)
 
+    def test_tool_only_scope_is_separate_from_manual_same_strength_edits(self):
+        ship = ROOT / 'plugins/ship'
+        skill = (ship / 'skills/ship/SKILL.md').read_text()
+        writer = (ship / 'references/writer.md').read_text()
+        manual = skill.split('### Same-strength adaptations\n', 1)[1].split('\n### ', 1)[0]
+        lane = writer.split('### Lane-owned re-anchors\n', 1)[1].split('\n### ', 1)[0]
+        self.assertIn('The tool-only re-anchor uses the lane-owned route.', manual)
+        self.assertIn('replacement bytes', manual)
+        self.assertIn('The tool derives the replacement bytes.', lane)
+        self.assertIn('Keep replacement bytes out of the brief and receipt.', lane)
+        self.assertIn('independent not-weaker review at the exact head', lane)
+
+    def test_replacement_writer_needs_current_contract_and_fresh_admission(self):
+        section = self.owner.split('## Row re-anchor tool admission record\n', 1)[1].split('\n## ', 1)[0]
+        self.assertIn('resolve the earlier refusal under [Loaded instructions and refusals]', section)
+        self.assertIn('Verify the replacement writer\'s loaded contract', section)
+        self.assertIn('Use a fresh record bound to the replacement writer\'s agent ID.', section)
+        self.assertIn('Keep every applicable refusal and hold in force.', section)
+
     def test_hook_refusal_keeps_work_pending(self):
         self.assertIn('A refusal never ends the work.', self.refusals)
         ship = (ROOT / 'plugins/ship/skills/ship/SKILL.md').read_text()
