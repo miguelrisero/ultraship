@@ -146,15 +146,21 @@ Apply the [writer brief rules](#3-slices) to every writer dispatched here.
 Use this step early for authorized draft CI on the lane's own feature branch. Keep the other pipeline steps pending.
 Return a ready PR to draft before an early CI push. Keep it in draft until all applicable readiness gates pass.
 
-1. Merge current remote main into the branch. Resolve conflicts and rerun the affected tests that the brief admits.
-   Verify the repository identity of `origin` without exposing credentials.
-   After the fetch, record the `refs/heads/main` SHA from `git ls-remote --exit-code origin refs/heads/main` before starting the merge.
-   Match that SHA to `origin/main`. Match it to the sole `MERGE_HEAD` during resolution.
+1. Verify the repository identity of `origin` without exposing credentials.
+   Fetch `main` from `origin`. Record the fetched commit SHA before the merge and tests.
+   Merge that commit into the feature branch. Match it to the sole `MERGE_HEAD` during conflict resolution.
+   Resolve conflicts and rerun the affected tests that the brief admits.
    Require an empty `refs/replace` namespace when collecting evidence.
-2. Run the full lint and test suite locally when the brief admits it. When the brief bars local tests, use authorized CI or the coordinator's gated run for that proof. Keep any check that the repository requires before push.
+2. Record the feature head SHA and the fetched base SHA used for that head. Reuse the recorded base if this round needs no merge.
+   If the branch has no base record, use step 1 to establish one and run the applicable checks.
+   Bind the test results to that feature head. Record pending checks for authorized draft CI or an authorized ready-state exception.
+   Run the full lint and test suite locally when the brief admits it. When the brief bars local tests, use authorized CI or the coordinator's gated run for that proof. Keep any check that the repository requires before push.
 3. Before every authorized feature push, including retries and later pushes, the driver performs this resolved destination preflight in the lane worktree.
    Writers prepare repository, branch, and command evidence only; the authorized driver executes the preflight and push.
    Preserve existing push authority, approval holds, merge holds, and verification gates; writers retain zero push authority, including push dry-runs.
+   Match `HEAD` to the recorded feature head. Verify the base with `git merge-base --is-ancestor <recorded-base-sha> HEAD`.
+   If `HEAD` changes, establish evidence for the new head before pushing. Apply any explicit evidence carry-forward rule.
+   An advance of remote main stays a merge-time check.
 
    - Before recording or capturing any resolved push URL, require supported, permitted credential-safe inspection of the resolved endpoint.
      The inspection must report credential presence and repository identity without exposing raw credential values to tool output, logs, or evidence.
