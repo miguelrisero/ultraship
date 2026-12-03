@@ -2964,6 +2964,12 @@ def review_thread_scan(command, normalized, data_mode):
             if write and (not visible or full_url and host != 'api.github.com'
                           or re.search(r'(?:^|/)pulls/[^/]+/comments(?:/|$)', route)):
                 return 'REST review-comment write or opaque endpoint'
+            # A literal ruleset update cannot write a review thread or post a merge command.
+            if (methods == ['PUT'] and visible and not full_url
+                    and not any(unresolved_shell_word(raw) for _, raw in arguments)
+                    and re.fullmatch(r'/?repos/[A-Za-z0-9_-][A-Za-z0-9_.-]*/(?!\.{1,2}/)[A-Za-z0-9_.-]+/rulesets/[1-9][0-9]*',
+                                     raw_endpoint)):
+                continue
             required_variables = scalar_fields | {'endCursor'} if paginate else scalar_fields
             if (static_read and endpoint == 'graphql' and document is not None
                     and not any('$' in outside_single_quotes(raw) for _, raw in arguments)

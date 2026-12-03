@@ -1302,6 +1302,26 @@ class HookTests(unittest.TestCase):
                 if not caller:
                     self.assertIn('If the brief names no superior, report it here.', reason)
 
+    def test_literal_ruleset_put_passes_the_thread_guard(self):
+        command = 'gh api --method PUT repos/o/r/rulesets/123 --input ruleset.json'
+        compound = ("cd /work/lane/.scratch && python3 - <<'EOF'\n"
+                    "from pathlib import Path\n"
+                    "Path('rs-new.json').write_bytes(Path('rs.json').read_bytes())\nEOF\n"
+                    "gh api -X PUT repos/o/r/rulesets/123 --input rs-new.json --jq '[.rules[].type]'")
+        for candidate in (command, compound, command.replace('/o/r/', '/o/.github/')):
+            for caller in ('', 'ship:driver'):
+                with self.subTest(candidate=candidate, caller=caller):
+                    self.assertEqual(self.decision(candidate, caller), {})
+            self.assert_guarded(self.decision(candidate, 'ship:writer--sol'))
+        self.assert_guarded(self.decision(command.replace('ruleset.json', '"$BODY_FILE"'), 'ship:driver'))
+
+    def test_raw_thread_reply_still_requires_the_helper(self):
+        for caller in ('', 'ship:driver'):
+            with self.subTest(caller=caller):
+                result = self.decision(REFUSE[1], caller)
+                self.assert_guarded(result)
+                self.assertIn('raw review-thread mutation', self.guard_text(result))
+
     def test_git_data_api_writes_are_refused_and_reads_pass(self):
         writes = ('gh api -X POST repos/o/r/git/blobs -f content=x -f encoding=utf-8',
                   'gh api repos/o/r/git/trees -f base_tree=abc',
