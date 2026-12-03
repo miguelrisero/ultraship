@@ -1193,31 +1193,67 @@ else:
 
 
 class WatcherTests(unittest.TestCase):
-    def test_watcher_passes_paginate_to_gh_graphql(self):
-        with tempfile.TemporaryDirectory() as directory:
-            folder = Path(directory)
-            stub = folder / 'gh'
-            stub.write_text('''#!/bin/sh
-case "$1 $2" in
-    'repo view') printf '%s\\n' 'o/r' ;;
-    'api graphql') printf '%s\\0' "$@" > graphql-args ;;
-    *) exit 1 ;;
-esac
+    def test_watcher_uses_only_graphql_after_local_repo_resolution(self):
+        cases = (
+            ('explicit/repo', 'https://github.com/origin/repo.git', 'explicit/repo'),
+            ('github.com/explicit/repo', None, 'explicit/repo'),
+            ('', 'https://github.com/origin/example.repo.git', 'origin/example.repo'),
+            ('', 'git@github.com:origin/repo.git', 'origin/repo'),
+            ('', 'ssh://git@github.com/origin/repo.git', 'origin/repo'),
+            ('', 'https://elsewhere.invalid/origin/repo.git', None),
+            ('', None, None),
+            ('bad/repo/path', 'https://github.com/origin/repo.git', None),
+            ('', 'https://github.com/123/2026.git', '123/2026'),
+        )
+        fork = 'https://github.com/fork/repo.git'
+        cases = [(*case, False, None) for case in cases] + [
+            ('', fork, None, True, None),
+            ('', None, 'upstream/repo', True, None),
+            ('', fork, 'upstream/repo', True, 'base'),
+            ('', fork, 'other/repo', True, 'other/repo'),
+        ]
+        for override, origin, repo, upstream, default in cases:
+            with self.subTest(override=override, origin=origin, default=default, upstream=upstream), \
+                    tempfile.TemporaryDirectory() as directory:
+                folder = Path(directory)
+                stub = folder / 'gh'
+                stub.write_text('''#!/bin/sh
+[ "$1 $2" = 'api graphql' ] || exit 99
+printf '%s\\0' "$@" >> graphql-args
 ''')
-            stub.chmod(0o700)
-            (folder / 'cat').symlink_to('/bin/cat')
-            result = subprocess.run(
-                ['/bin/bash', str(HELPER.with_name('threads.sh')), '7'],
-                text=True, capture_output=True, cwd=directory, env={'PATH': directory}, timeout=10,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            arguments = (folder / 'graphql-args').read_bytes().split(b'\0')
-            self.assertIn(b'--paginate', arguments)
-            query = next((arg for arg in arguments if arg.startswith(b'query=')), b'')
-            self.assertRegex(query, rb'\$endCursor\s*:\s*String\b(?!\s*!)')
-            self.assertRegex(query, rb'\bafter\s*:\s*\$endCursor\b')
-            self.assertRegex(query, rb'\bpageInfo\s*\{[^}]*\bhasNextPage\b[^}]*\}')
-            self.assertRegex(query, rb'\bpageInfo\s*\{[^}]*\bendCursor\b[^}]*\}')
+                stub.chmod(0o700)
+                env = dict(os.environ, PATH=directory + os.pathsep + os.environ['PATH'], GH_REPO=override,
+                           GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM='1')
+                subprocess.run(['git', 'init', '-q'], cwd=directory, env=env, check=True)
+                if origin is not None:
+                    subprocess.run(['git', 'remote', 'add', 'origin', origin], cwd=directory, env=env, check=True)
+                if upstream:
+                    subprocess.run(['git', 'remote', 'add', 'upstream', 'https://github.com/upstream/repo.git'],
+                                   cwd=directory, env=env, check=True)
+                if default is not None:
+                    subprocess.run(['git', 'config', 'remote.upstream.gh-resolved', default],
+                                   cwd=directory, env=env, check=True)
+                result = subprocess.run(
+                    ['/bin/bash', str(HELPER.with_name('threads.sh')), '7'],
+                    text=True, capture_output=True, cwd=directory, env=env, timeout=10,
+                )
+                record = folder / 'graphql-args'
+                if repo is None:
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertFalse(record.exists())
+                    continue
+                self.assertEqual(result.returncode, 0, result.stderr)
+                arguments = record.read_bytes().split(b'\0')
+                self.assertEqual(arguments[:5], [b'api', b'graphql', b'--hostname', b'github.com', b'--paginate'])
+                self.assertEqual(arguments.count(b'graphql'), 1)
+                owner, name = repo.encode().split(b'/')
+                self.assertEqual(arguments[5:11], [b'-f', b'owner=' + owner, b'-f', b'name=' + name,
+                                                   b'-F', b'pr=7'])
+                query = next((arg for arg in arguments if arg.startswith(b'query=')), b'')
+                self.assertRegex(query, rb'\$endCursor\s*:\s*String\b(?!\s*!)')
+                self.assertRegex(query, rb'\bafter\s*:\s*\$endCursor\b')
+                self.assertRegex(query, rb'\bpageInfo\s*\{[^}]*\bhasNextPage\b[^}]*\}')
+                self.assertRegex(query, rb'\bpageInfo\s*\{[^}]*\bendCursor\b[^}]*\}')
 
 
 class HookTests(unittest.TestCase):
