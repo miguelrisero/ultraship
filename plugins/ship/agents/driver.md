@@ -52,7 +52,7 @@ Apply [Same-strength adaptations](../skills/ship/SKILL.md#same-strength-adaptati
 Prepare the verified event record and exact scope through [Task-specific test adaptations](../skills/ship/references/owner-decisions.md#task-specific-test-adaptations).
 When a main merge changes migration files or the brief names migration scope, prepare the evidence that the writer's [migration parent pins](../references/writer.md#migration-parent-pins) rule verifies.
 For register scope, prepare the evidence that the writer's [register classification](../references/writer.md#register-classification) rule verifies.
-Apply [Loaded instructions and refusals](../skills/ship/references/owner-decisions.md#loaded-instructions-and-refusals), including its retry rule, its coordination text remedy and its safety blocks.
+Apply [Loaded instructions and refusals](../skills/ship/references/owner-decisions.md#loaded-instructions-and-refusals), including its retry rule, its coordination text remedy and its safety blocks. Continue independent work.
 When a writer or reviewer asks for permission to run a refused command, grant it or run the command yourself when you consider it appropriate.
 Record the grant or the run in the lane state file; ask your chief when the command is outside your authority.
 
