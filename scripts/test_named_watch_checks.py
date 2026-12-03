@@ -26,7 +26,11 @@ HEAD = 'a' * 40
 BLOB = 'b' * 40
 REPO = 'repos/example/repo'
 BRANCH = f'{REPO}/branches/main'
+CLASSIC = f'{BRANCH}/protection'
 RULES = f'{REPO}/rules/branches/main?per_page=100'
+CLASSIC_DOCS = 'https://docs.github.com/rest/branches/branch-protection#get-branch-protection'
+RULES_DOCS = 'https://docs.github.com/rest/repos/rules#get-rules-for-a-branch'
+PLAN_MESSAGE = 'Upgrade to GitHub Pro or make this repository public to enable this feature.'
 RUNS = f'{REPO}/actions/workflows/23/runs?event=pull_request&head_sha={HEAD}&per_page=100'
 RUN = f'{REPO}/actions/runs/41'
 JOBS = f'{RUN}/attempts/2/jobs?per_page=100'
@@ -36,8 +40,9 @@ WORKFLOW = f'{REPO}/actions/workflows/23'
 CONTENT = f'{REPO}/contents/.github/workflows/validate.yml?ref={HEAD}'
 
 
-def response(body, status=200, link=None):
-    return {'status': status, 'body': body, 'link': link}
+def response(body, status=200, link=None, exit_code=None):
+    return {'status': status, 'body': body, 'link': link,
+            'exit_code': (0 if status == 200 else 1) if exit_code is None else exit_code}
 
 
 def fixture():
@@ -67,10 +72,8 @@ def fixture():
     api = {
         REPO: [response({'id': 17, 'full_name': 'example/repo'})],
         BRANCH: [response({'name': 'main', 'protected': False})],
-        f'{BRANCH}/protection': [response({
-            'message': 'Branch not protected',
-            'documentation_url': 'https://docs.github.com/rest/branches/branch-protection#get-branch-protection',
-            'status': '404'}, 404)],
+        CLASSIC: [response({'message': 'Branch not protected', 'documentation_url': CLASSIC_DOCS,
+                            'status': '404'}, 404)],
         RULES: [response([])],
         WORKFLOW: [response({'id': 23, 'path': '.github/workflows/validate.yml', 'state': 'active'})],
         CONTENT: [response({'type': 'file', 'path': '.github/workflows/validate.yml', 'sha': BLOB})],
@@ -81,6 +84,15 @@ def fixture():
         SUITE: [response({'id': 51, 'head_sha': HEAD, 'app': {'id': 31}})],
     }
     return policy, {'pr': [pr], 'api': api}
+
+
+def private_personal_fixture():
+    _, data = fixture()
+    api = data['api']
+    api[REPO][0]['body'].update(private=True, owner={'type': 'User'})
+    for endpoint, docs in ((CLASSIC, CLASSIC_DOCS), (RULES, RULES_DOCS)):
+        api[endpoint] = [response({'message': PLAN_MESSAGE, 'status': '403', 'documentation_url': docs}, 403)]
+    return data
 
 
 GH_STUB = '''#!/usr/bin/env python3
@@ -131,11 +143,11 @@ status = value['status']
 if '--include' in args or '-i' in args:
     print('HTTP/2 ' + str(status))
     print('Content-Type: application/json')
-    if value.get('link'):
+    if value.get('link') is not None:
         print('Link: ' + value['link'])
     print()
 print(json.dumps(value['body']))
-sys.exit(0 if status == 200 else 1)
+sys.exit(value['exit_code'])
 '''
 
 
@@ -226,6 +238,65 @@ class NamedWatchChecksTests(unittest.TestCase):
         self.assertIn(HEAD, result.stdout)
         self.assertIn('41', result.stdout)
         self.assertIn('2', result.stdout)
+
+    def test_private_personal_plan_errors_allow_exact_evidence(self):
+        result = self.outcome(0, data=private_personal_fixture())
+        for endpoint in ('pr', REPO, BRANCH, CLASSIC, RULES, RUNS, RUN):
+            self.assertGreaterEqual(result.calls.get(endpoint, 0), 2, endpoint)
+        self.assertIn(f'success head={HEAD}', result.stdout)
+
+    def test_private_personal_plan_errors_require_the_exact_pair(self):
+        normal = fixture()[1]['api']
+        for endpoint, wrong_docs in ((CLASSIC, RULES_DOCS), (RULES, CLASSIC_DOCS)):
+            first = private_personal_fixture()['api'][endpoint][0]
+            for changed in (normal[endpoint][0], {'raw': 'not HTTP or JSON'},
+                            {**first, 'link': ''}, {**first, 'exit_code': 0}, {**first, 'status': 200},
+                            *({**first, 'body': {**first['body'], **change}} for change in (
+                                {'message': 'Forbidden'}, {'message': PLAN_MESSAGE + ' '},
+                                {'documentation_url': wrong_docs}, {'status': 403}))):
+                with self.subTest(endpoint=endpoint, changed=changed):
+                    data = private_personal_fixture()
+                    data['api'][endpoint] = [changed]
+                    result = self.outcome(4, data=data)
+                    self.assertNotIn(RUNS, result.calls)
+
+    def test_plan_errors_require_private_user_repository_and_unprotected_branch(self):
+        for endpoint, changed in ((REPO, {'private': 1}), (REPO, {'private': False}),
+                                  (REPO, {'owner': {'type': 'Organization'}}), (REPO, {'owner': None}),
+                                  (REPO, {'id': 99}), (REPO, {'full_name': 'example/other'}),
+                                  (BRANCH, {'name': 'other'}), (BRANCH, {'protected': 0}),
+                                  (BRANCH, {'protected': True})):
+            with self.subTest(endpoint=endpoint, changed=changed):
+                data = private_personal_fixture()
+                data['api'][endpoint][0]['body'].update(changed)
+                result = self.outcome(4, data=data)
+                self.assertNotIn(RUNS, result.calls)
+
+    def test_final_recheck_refuses_changed_proof_class(self):
+        normal = fixture()[1]['api']
+        personal = private_personal_fixture()['api']
+        for first, last in ((normal, personal), (personal, normal)):
+            data = {'pr': fixture()[1]['pr'], 'api': copy.deepcopy(first)}
+            data['api'][REPO] = personal[REPO]
+            for endpoint in (CLASSIC, RULES):
+                data['api'][endpoint] += last[endpoint]
+            with self.subTest(initial_http_status=first[CLASSIC][0]['status']):
+                result = self.outcome(4, data=data)
+                self.assertEqual(result.calls.get(RUN), 1)
+                self.assertEqual(result.calls.get(RULES), 2)
+
+    def test_final_recheck_refuses_changed_private_personal_identity(self):
+        for endpoint, changed in ((REPO, {'private': False}), (REPO, {'owner': {'type': 'Organization'}}),
+                                  (REPO, {'id': 99}), (REPO, {'full_name': 'example/other'}),
+                                  (BRANCH, {'name': 'other'}), (BRANCH, {'protected': True}),
+                                  (RULES, {'documentation_url': CLASSIC_DOCS})):
+            with self.subTest(endpoint=endpoint, changed=changed):
+                data = private_personal_fixture()
+                first = data['api'][endpoint][0]
+                data['api'][endpoint].append({**first, 'body': {**first['body'], **changed}})
+                result = self.outcome(4, data=data)
+                self.assertGreaterEqual(result.calls.get(RUN, 0), 1)
+                self.assertEqual(result.calls.get(endpoint), 2)
 
     def test_blank_and_duplicate_continuation_fields_refuse_before_request(self):
         for endpoint in (RULES, RUNS, JOBS):
