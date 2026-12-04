@@ -30,10 +30,13 @@ Read rows only under the driver's reviewer admission record. Read only the named
 You differ from the PR author and the writer.
 Require the brief to name the PR, the frozen head, and each changed, added, retired or restored row by row file and row ID.
 Block approval if any of these is missing or mismatched.
-For each re-anchored row, confirm the same test, the same claim and the same mutant intent at the base and the frozen head.
+For each re-anchored row whose record lacks `kind=adapt`, confirm the same test, the same claim and the same mutant intent at the base and the frozen head.
 Confirm that the paired `old` and `new` fields are the only changed fields of that row.
 For each tool re-anchor or restoration, require the generated record fields that the brief copies from the tool output.
-Confirm that those fields name the frozen head, the row ID, the expected count, an unchanged mutant and zero changed statements.
+For every record without `kind=adapt`, confirm that those fields name the frozen head, the row ID, the expected count, an unchanged mutant and zero changed statements.
+For a record with `kind=adapt`, confirm that `adapt_sha256` and `decision_sha256` match a frozen CoC decision that names this PR, the row ID and the frozen head.
+Confirm that the row's changed fields are exactly the packet's keys, that `head_old_count` equals `expected_count`, and that `changed_statements=0` at the frozen head.
+Then confirm that the new mutant and the designated test are not weaker than the base row.
 For each restored row, also confirm `restoration_base_equal=true` and `restoration_outside_equal=true`.
 For each retired row, confirm that the PR deletes the guarded code.
 Confirm that its `[[retired]]` table names a `replacement` row that guards the new code at least as tightly, or that a frozen CoC decision retires it without one.

@@ -1348,6 +1348,28 @@ class ToolTests(unittest.TestCase):
         self.assertEqual((self.target_row()['old'], self.target_row()['new']), (entry['old'], entry['new']))
         self.assertIn('changed_statements=2', output.splitlines())
 
+    def test_adapt_accepts_a_base_with_two_copies_of_old(self):
+        self.setup_adapt('start()\nguard_v2(x)\nend()\n')
+        self.subject.write_text('outside_before\n' + self.old + self.old + 'outside_after\n')
+        self.base = self.commit()
+        self.subject.write_text('outside_before\n' + self.head + 'outside_after\n')
+        self.head_sha = self.commit()
+        self.invoke(2, 'base old count must be 1')
+        before, output = self.invoke(**self.freeze_adapt([{'id': 'target', 'old': 'guard_v2(x)\n',
+                                                           'new': 'guard_v3(x)\n'}]))
+        self.assert_only_target_changed(before, self.row.read_bytes())
+        self.assertIn('changed_statements=2', output.splitlines())
+
+    def test_adapt_accepts_a_missing_later_edit_site(self):
+        self.setup_pair(extra=NEIGHBOR)
+        self.subject.write_text(self.subject.read_text().replace('    argument,\n', '    absent,\n'))
+        self.head_sha = self.commit()
+        self.invoke(2, 'edit site missing at head')
+        before, output = self.invoke(**self.freeze_adapt([{'id': 'target', 'old': '    absent,\n',
+                                                           'new': '    present,\n'}]))
+        self.assert_only_target_changed(before, self.row.read_bytes())
+        self.assertIn('changed_statements=2', output.splitlines())
+
     def test_adapt_replaces_the_designated_test_and_adds_failure_contains(self):
         self.setup_adapt('start()\nguard_v2(x)\nend()\n')
         entry = {'id': 'target', 'old': 'guard_v2(x)', 'new': 'guard_v2(-x)', 'test': 'test_guard_v2',

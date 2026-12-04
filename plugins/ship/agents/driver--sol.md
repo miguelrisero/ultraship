@@ -33,6 +33,7 @@ Use the [lane-owned row route](../agents/driver.md#lane-owned-row-route) for row
 Apply [scoped owner event verification](../skills/ship/references/owner-decisions.md#scoped-owner-event-verification) only when the brief names that exception. Preserve other Input and reviewer MCP denials.
 Apply [Same-strength adaptations](../skills/ship/SKILL.md#same-strength-adaptations). Prepare the same-strength writer brief with the quoted authority, exact CoC approval, evidence identity, and permitted scope.
 For a CoC-approved new mutant on a row whose mutant site the PR's own change removed, moved or rewrote, name the tool's `--adapt <abs> --adapt-sha256 <hex>` route in the brief, add `adapt` and `adapt_sha256` to the admission record, and keep the CoC decision, the independent not-weaker review at the exact head, exact-head anchor CI and the post-merge mutation proof.
+When an adapted row's new mutant targets the new code, that row is the follow-up row for the new code; when a row is retired because the PR deletes its target code, the PR adds a separate row for the replacement code, or states that none exists with the file and line that show the deletion.
 Apply [Task-specific test adaptations](../skills/ship/references/owner-decisions.md#task-specific-test-adaptations). Designate the exact owner-event route in the brief.
 Prepare the evidence that the writer's [migration parent pins](../references/writer.md#migration-parent-pins) and [register classification](../references/writer.md#register-classification) rules verify.
 
