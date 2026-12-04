@@ -28,6 +28,7 @@ spec = importlib.util.spec_from_file_location('reanchor_hook', ROOT / 'plugins/s
 hook = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hook)
 SENTINEL = 'PRIVATE_SENTINEL_8ac7'
+NEIGHBOR = '\n[[row]]\nid = "neighbor"\nclaim = "other"\nfile = "subject.txt"\nold = "x"\nnew = "y"\ntest = "test_other"\n'
 
 
 class ToolTests(unittest.TestCase):
@@ -1260,6 +1261,141 @@ class ToolTests(unittest.TestCase):
         self.assertCountEqual(record.parent.iterdir(), [record, record.with_suffix('.lock')])
         self.assertEqual(list(self.root.glob('.row-reanchor-*')), [])
 
+    def setup_adapt(self, head, old='start()\nguard(x)\nend()\n', new='start()\nend()\n', extra=''):
+        """Commit a head whose own change removed or moved the mutant site, with a neighbor row after the target."""
+        self.setup_pair(old, new, head, extra=extra + NEIGHBOR)
+
+    def freeze_adapt(self, rows, mode=0o444, top=None, decision=None, raw=None):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        frozen = folder / 'decision.json'
+        frozen.write_bytes(b'{"decision": "approved"}')
+        frozen.chmod(0o444)
+        decision = decision or {'path': str(frozen), 'sha256': hashlib.sha256(frozen.read_bytes()).hexdigest()}
+        data = raw or json.dumps({'row_file': str(self.row), 'decision': decision, 'rows': rows, **(top or {})}).encode()
+        path = folder / 'adapt.json'
+        path.write_bytes(data)
+        path.chmod(mode)
+        return {'adapt': str(path), 'adapt-sha256': hashlib.sha256(data).hexdigest()}
+
+    def target_row(self):
+        row, = [row for row in tomllib.loads(self.row.read_text())['row'] if row['id'] == 'target']
+        return row
+
+    def assert_only_target_changed(self, before, after):
+        start, neighbor = before.index(b'[[row]]\nid = "target"'), b'\n[[row]]\nid = "neighbor"'
+        self.assertEqual(before[:start], after[:start])
+        self.assertEqual(before[before.index(neighbor):], after[after.index(neighbor):])
+
+    def test_adapt_writes_a_new_mutant_when_the_pr_deleted_the_anchor(self):
+        head_old = SENTINEL + '\nguard_v2(x, y)\n'
+        self.setup_adapt('start()\n' + head_old + 'end()\n')
+        self.invoke(2, 'anchor 1 must be unique')
+        entry = {'id': 'target', 'old': head_old, 'new': SENTINEL + '\nguard_v2(y, x)\n'}
+        options = self.freeze_adapt([{'id': 'neighbor', 'old': 'x', 'new': 'z'}, entry])
+        before, output = self.invoke(**options)
+        after = self.row.read_bytes()
+        self.assert_only_target_changed(before, after)
+        self.assertIn(b"old = '''\n", after)
+        row = self.target_row()
+        self.assertEqual((row['old'], row['new'], row['test'], row['claim']),
+                         (entry['old'], entry['new'], 'test_subject', 'same guarantee'))
+        self.assertNotIn('expect', row)
+        for line in ('kind=adapt', 'changed_statements=2', 'mutant_unchanged=false', 'record=none'):
+            self.assertIn(line, output.splitlines())
+        self.head_sha = self.commit()
+        _, output = self.invoke(**options)
+        self.assertIn('changed_statements=0', output.splitlines())
+        record, = json.loads(self.record_path().read_bytes())['rows']
+        decision = json.loads(Path(options['adapt']).read_bytes())['decision']
+        self.assertEqual({key: record[key] for key in (
+            'kind', 'expected_count', 'head_old_count', 'hunk_count', 'mutant_unchanged', 'changed_statements',
+            'adapt_sha256', 'decision_sha256', 'row_blob_before', 'row_blob_after')}, {
+            'kind': 'adapt', 'expected_count': 1, 'head_old_count': 1, 'hunk_count': 1, 'mutant_unchanged': False,
+            'changed_statements': 0, 'adapt_sha256': options['adapt-sha256'], 'decision_sha256': decision['sha256'],
+            'row_blob_before': self.git('rev-parse', self.base + ':rows.toml'),
+            'row_blob_after': self.git('rev-parse', self.head_sha + ':rows.toml')})
+
+    def test_adapt_accepts_expect_two_and_adds_the_key_before_a_child_table(self):
+        self.setup_adapt('start()\nguard_v2()\nguard_v2()\nend()\n', extra='[row.mutant]\noperator = "replace"\n')
+        options = self.freeze_adapt([{'id': 'target', 'old': 'guard_v2()\n', 'new': 'guard_v3()\n', 'expect': 2}])
+        before, output = self.invoke(**options)
+        self.assert_only_target_changed(before, self.row.read_bytes())
+        self.assertIn('test = "test_subject"\nexpect = 2\n[row.mutant]', self.row.read_text())
+        row = self.target_row()
+        self.assertEqual((row['expect'], row['mutant']), (2, {'operator': 'replace'}))
+        self.assertIn('changed_statements=3', output.splitlines())
+        self.head_sha = self.commit()
+        _, output = self.invoke(**options)
+        for line in ('expected_count=2', 'head_old_count=2', 'changed_statements=0'):
+            self.assertIn(line, output.splitlines())
+
+    def test_adapt_accepts_a_moved_site(self):
+        self.setup_adapt('A\nr1\nB2\nr2\nC\nB\nr2\nC\n', 'A\nr1\nB\nr2\nC\n', 'A\nB\nC\n')
+        self.invoke(2, 'anchor does not map to its base equal block')
+        before, output = self.invoke(**self.freeze_adapt([{'id': 'target', 'old': 'A\nr1\nB2\n', 'new': 'A\nB2\n'}]))
+        self.assert_only_target_changed(before, self.row.read_bytes())
+        self.assertEqual((self.target_row()['old'], self.target_row()['new']), ('A\nr1\nB2\n', 'A\nB2\n'))
+        self.assertIn('changed_statements=2', output.splitlines())
+
+    def test_adapt_replaces_the_designated_test_and_adds_failure_contains(self):
+        self.setup_adapt('start()\nguard_v2(x)\nend()\n')
+        entry = {'id': 'target', 'old': 'guard_v2(x)', 'new': 'guard_v2(-x)', 'test': 'test_guard_v2',
+                 'failure_contains': 'guard_v2'}
+        before, output = self.invoke(**self.freeze_adapt([entry]))
+        self.assert_only_target_changed(before, self.row.read_bytes())
+        row = self.target_row()
+        self.assertEqual({key: row[key] for key in entry}, entry)
+        self.assertEqual((row['claim'], row['file']), ('same guarantee', 'subject.txt'))
+        self.assertIn('changed_statements=4', output.splitlines())
+
+    def test_adapt_refuses_a_row_the_derivation_handles_or_refuses_for_another_cause(self):
+        self.setup_pair()
+        entry = {'id': 'target', 'old': 'middle()\n', 'new': 'muddle()\n'}
+        self.invoke(2, 'the same mutant re-anchors at head; use the plain re-anchor route', **self.freeze_adapt([entry]))
+        old = 'start\nremove_first\nkeep\nduplicate\nspacer\nduplicate\nafter\nremove_last\nend\n'
+        self.setup_pair(old, 'start\nkeep\nduplicate\nspacer\nchanged\nafter\nend\n', old)
+        self.invoke(2, 'anchor is not the first occurrence on main', **self.freeze_adapt([entry]))
+
+    def test_adapt_packet_guards(self):
+        self.setup_adapt('start()\nguard_v2(x)\nguard_v2(x)\nend()\n')
+        entry = {'id': 'target', 'old': 'guard_v2(x)\n', 'new': 'guard_v3(x)\n', 'expect': 2}
+        good, linked = self.freeze_adapt([entry]), self.freeze_adapt([entry])
+        os.link(linked['adapt'], linked['adapt'] + '.link')
+        link = Path(good['adapt']).with_name('link.json')
+        link.symlink_to(good['adapt'])
+        frozen = str(Path(good['adapt']).with_name('decision.json'))
+        keys, invalid = 'adapt packet has unknown or missing keys', 'adapt packet holds an invalid value'
+        missing, count = 'adapt packet must hold one entry for the row', 'head old count must equal expect'
+        repeated = json.dumps({'row_file': str(self.row), 'rows': [entry]}).replace('"new": ', '"new": "x", "new": ')
+        for reason, overrides in (
+                (keys, self.freeze_adapt([entry], top={'pr_url': 'x'})),
+                (keys, self.freeze_adapt([{**entry, 'claim': 'x'}])),
+                (keys, self.freeze_adapt([{'id': 'target', 'old': entry['old']}])),
+                (keys, self.freeze_adapt([entry], decision={'path': frozen, 'sha256': '0' * 64, 'note': 'x'})),
+                (missing, self.freeze_adapt([{**entry, 'id': 'other'}])),
+                (missing, self.freeze_adapt([entry, entry])),
+                (invalid, self.freeze_adapt([{**entry, 'new': entry['old']}])),
+                (invalid, self.freeze_adapt([{**entry, 'expect': 0}])),
+                (invalid, self.freeze_adapt([{**entry, 'expect': True}])),
+                (invalid, self.freeze_adapt([{**entry, 'test': ''}])),
+                (count, self.freeze_adapt([{**entry, 'expect': 1}])),
+                (count, self.freeze_adapt([{key: value for key, value in entry.items() if key != 'expect'}])),
+                (count, self.freeze_adapt([{**entry, 'old': 'absent\n'}])),
+                ('adapt packet repeats a JSON key', self.freeze_adapt(None, raw=repeated.encode())),
+                ('adapt packet SHA-256 differs', {**good, 'adapt-sha256': '0' * 64}),
+                ('decision file SHA-256 differs', self.freeze_adapt([entry], decision={'path': frozen, 'sha256': '0' * 64})),
+                ('adapt packet must be a regular read-only file with one link', self.freeze_adapt([entry], mode=0o644)),
+                ('adapt packet must be a regular read-only file with one link', linked),
+                ('adapt packet must be absolute and canonical', {**good, 'adapt': str(link)}),
+                ('adapt packet must name this row file', self.freeze_adapt(None, raw=b'{"rows": []}')),
+                ('adapt packet and its SHA-256 go together', {'adapt': good['adapt']}),
+                ('adapt excludes pairs and restoration', {**good, **self.freeze_pairs([entry])}),
+                ('adapt excludes pairs and restoration', {**good, 'restoration': self.head_sha})):
+            with self.subTest(reason=reason, overrides=overrides):
+                self.invoke(2, reason, **overrides)
+        self.assertFalse(self.record_path().parent.exists())
+        self.invoke(**good)
+
 
 class HookTests(unittest.TestCase):
     def setUp(self):
@@ -1395,6 +1531,46 @@ class HookTests(unittest.TestCase):
         self.fields['pairs'] = str(real / 'pairs.json')
         self.write_record()
         self.assertFalse(self.denied(self.command + f' --pairs {real}/pairs.json --pairs-sha256 {digest}'), self.reason)
+
+    def test_exact_adapt_suffix(self):
+        packet, digest = self.root / 'decisions/adapt.json', 'c' * 64
+        packet.parent.mkdir()
+        suffix, receipts = f' --adapt {packet} --adapt-sha256 {digest}', str(self.root / 'receipts')
+        self.assertTrue(self.denied(self.command + suffix), self.reason)  # the record names no adapt packet
+        self.assertIn('`adapt` and `adapt_sha256` equal', self.reason)
+        self.fields.update(adapt=str(packet), adapt_sha256=digest)
+        self.write_record()
+        self.assertFalse(self.denied(self.command + suffix), self.reason)
+        self.fields['receipt_dir'] = receipts
+        self.write_record()
+        self.assertFalse(self.denied(self.command + suffix + ' --receipt-dir ' + receipts), self.reason)
+        del self.fields['receipt_dir']
+        for fields, named in (({key: value for key, value in self.fields.items() if key != 'adapt'}, '`adapt`'),
+                              ({key: value for key, value in self.fields.items() if key != 'adapt_sha256'}, '`adapt`'),
+                              ({**self.fields, 'pairs': str(packet), 'pairs_sha256': digest}, '`pairs`')):
+            with self.subTest(fields=sorted(fields)):
+                self.record.write_text(json.dumps(fields))
+                self.assertTrue(self.denied(self.command + suffix), self.reason)
+                self.assertIn(named + ' and ', self.reason)
+        self.write_record()
+        for command in (self.command, self.command + suffix.replace(digest, 'd' * 64),
+                        self.command + suffix.replace(str(packet), str(packet) + '2')):
+            with self.subTest(command=command):
+                self.assertTrue(self.denied(command), self.reason)
+                self.assertIn('`adapt` and `adapt_sha256` equal', self.reason)
+        for command in (self.command + suffix + f' --pairs {packet} --pairs-sha256 {digest}',
+                        self.command + f' --pairs {packet} --pairs-sha256 {digest}' + suffix,
+                        self.command + ' --restoration ' + 'b' * 40 + suffix, self.command + f' --adapt {packet}',
+                        self.command + suffix.replace(digest, 'C' * 64), self.command + suffix * 2,
+                        self.command + f' --adapt-sha256 {digest} --adapt {packet}'):
+            with self.subTest(command=command):
+                self.assertTrue(self.denied(command), self.reason)
+                self.assertIn('[--adapt <abs> --adapt-sha256 <hex>]', self.reason)
+        inside = str(self.row.parent / 'adapt.json')
+        self.fields['adapt'] = inside
+        self.write_record()
+        self.assertTrue(self.denied(self.command + f' --adapt {inside} --adapt-sha256 {digest}'), self.reason)
+        self.assertIn('The adapt packet is a canonical absolute path outside', self.reason)
 
     def test_receipt_dir_matches_the_record_and_stays_outside_guarded_folders(self):
         self.fields['receipt_dir'] = None

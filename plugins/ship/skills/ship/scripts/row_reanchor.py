@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Derive a row's paired fields while preserving its whole-file mutant hunks."""
+"""Derive a row's paired fields while preserving its whole-file mutant hunks, or write a CoC-approved new mutant."""
 import argparse
 from collections import Counter
 from contextlib import contextmanager, nullcontext
@@ -18,6 +18,9 @@ import tomllib
 import uuid
 
 PAIR_BYTES = 1024 * 1024
+ADAPT_KEYS = {'id', 'old', 'new', 'test', 'expect', 'failure_contains'}
+# Only these same-mutant refusals show that the PR removed or moved the mutant site, or that main lacks one copy.
+ADAPT_NEEDS = {'base old count must be 1', 'edit site missing at head', 'anchor does not map to its base equal block'}
 
 
 class Refused(Exception):
@@ -45,6 +48,18 @@ def basic(value):
                                     else char) for char in value) + '"'
     require(tomllib.loads('value = ' + encoded)['value'] == value, 'string round-trip')
     return encoded
+
+
+def toml_string(value):
+    """Write a multi-line value as a ''' literal when it round-trips, so a reviewer reads its lines; else a basic string."""
+    if '\n' in value:
+        literal = "'''\n" + value + "'''"
+        try:
+            if tomllib.loads('value = ' + literal)['value'] == value:
+                return literal
+        except tomllib.TOMLDecodeError:
+            pass
+    return basic(value)
 
 
 def scan_rows(text):
@@ -88,7 +103,7 @@ def scan_rows(text):
     return rows, split_rows, standalone_blanks
 
 
-def row_statements(text, row_id):
+def row_statements(text, row_id, any_expect=False):
     rows, split_rows, _ = scan_rows(text)
     matching = [(start, row) for start, row in rows if any(item[3].get('id') == row_id for item in row)]
     require(len(matching) == 1, 'row ID must match exactly once')
@@ -107,7 +122,9 @@ def row_statements(text, row_id):
     require(all(key in values for key in ('id', 'claim', 'file', 'old', 'new', 'test')), 'required row keys')
     require(isinstance(values['old'], str) and isinstance(values['new'], str)
             and values['old'] and values['old'] != values['new'], 'invalid base pair')
-    require(type(values.get('expect', 1)) is int and values.get('expect', 1) == 1, 'expect must be 1')
+    expect = values.get('expect', 1)
+    require(type(expect) is int and (expect >= 1 if any_expect else expect == 1),
+            'expect must be a positive integer' if any_expect else 'expect must be 1')
     return values, fields, (first + 1, selected[-1][1])
 
 
@@ -316,10 +333,10 @@ def anchored(old, base, head, a, b, edits):
     return head_old, head_new
 
 
-def unique_keys(pairs):
+def unique_keys(pairs, name='pair file'):
     """A repeated key would let a reader approve the first value while the parser keeps the last."""
     value = dict(pairs)
-    require(len(value) == len(pairs), 'pair file repeats a JSON key')
+    require(len(value) == len(pairs), name + ' repeats a JSON key')
     return value
 
 
@@ -342,24 +359,66 @@ def site_kept(base, mutant, head, head_mutant):
     return False
 
 
-def exact_pair(path, digest, row_file, row_id):
-    """Read the frozen head pair for one row; the hook binds the path and digest to the admission record."""
-    require(os.path.isabs(path) and os.path.realpath(path) == path, 'pair file must be absolute and canonical')
+def frozen_bytes(path, digest, name):
+    """Read a frozen file; the admission record binds a packet's path and digest, and the packet binds its decision."""
+    require(isinstance(path, str) and os.path.isabs(path) and os.path.realpath(path) == path,
+            name + ' must be absolute and canonical')
     with open(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as handle:
         info = os.fstat(handle.fileno())
         require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1 and not info.st_mode & 0o222,
-                'pair file must be a regular read-only file with one link')
+                name + ' must be a regular read-only file with one link')
         data = handle.read(PAIR_BYTES + 1)
-    require(len(data) <= PAIR_BYTES, 'pair file exceeds 1 MiB')
-    require(hashlib.sha256(data).hexdigest() == digest, 'pair file SHA-256 differs')
-    value = json.loads(data.decode('utf-8'), object_pairs_hook=unique_keys)
+    require(len(data) <= PAIR_BYTES, name + ' exceeds 1 MiB')
+    require(hashlib.sha256(data).hexdigest() == digest, name + ' SHA-256 differs')
+    return data
+
+
+def frozen_rows(path, digest, row_file, row_id, name):
+    value = json.loads(frozen_bytes(path, digest, name).decode('utf-8'),
+                       object_pairs_hook=lambda pairs: unique_keys(pairs, name))
     require(isinstance(value, dict) and value.get('row_file') == row_file and isinstance(value.get('rows'), list),
-            'pair file must name this row file')
-    entries = [entry for entry in value['rows'] if isinstance(entry, dict) and entry.get('id') == row_id]
+            name + ' must name this row file')
+    return value, [entry for entry in value['rows'] if isinstance(entry, dict) and entry.get('id') == row_id]
+
+
+def exact_pair(path, digest, row_file, row_id):
+    """Read the frozen head pair for one row."""
+    _, entries = frozen_rows(path, digest, row_file, row_id, 'pair file')
     require(len(entries) == 1 and entries[0].keys() == {'id', 'old', 'new'}
             and isinstance(entries[0]['old'], str) and isinstance(entries[0]['new'], str),
             'pair file must hold one id, old and new entry for the row')
     return entries[0]['old'], entries[0]['new']
+
+
+def adapt_packet(path, digest, row_file, row_id):
+    """Read the CoC-approved fields for one row and verify the frozen decision the packet names."""
+    value, entries = frozen_rows(path, digest, row_file, row_id, 'adapt packet')
+    decision = value.get('decision')
+    require(value.keys() == {'row_file', 'decision', 'rows'}
+            and isinstance(decision, dict) and decision.keys() == {'path', 'sha256'}
+            and all(isinstance(entry, dict) and {'id', 'old', 'new'} <= entry.keys() <= ADAPT_KEYS
+                    for entry in value['rows']), 'adapt packet has unknown or missing keys')
+    require(len(entries) == 1, 'adapt packet must hold one entry for the row')
+    fields = {key: entry for key, entry in entries[0].items() if key != 'id'}
+    expect = fields.get('expect', 1)
+    require(type(expect) is int and expect >= 1 and fields['old'] != fields['new']
+            and all(isinstance(fields[key], str) and fields[key] for key in fields.keys() - {'expect'}),
+            'adapt packet holds an invalid value')
+    frozen_bytes(decision['path'], decision['sha256'], 'decision file')
+    return fields, decision['sha256']
+
+
+def adapt_need(old, new, base, head):
+    """Admit the adapt route only when the same-mutant derivation refuses because the site is gone or moved."""
+    try:
+        derive(old, new, base, head)
+    except PreWriteRefused:
+        return
+    except Refused as error:
+        if str(error) in ADAPT_NEEDS:
+            return
+        raise
+    raise Refused('the same mutant re-anchors at head; use the plain re-anchor route')
 
 
 def derive(old, new, base, head, pair=None):
@@ -487,6 +546,11 @@ def merge_record(path, identity, entry, check_before_replace, named=None):
 
 
 def run(args):
+    adapt_digest = getattr(args, 'adapt_sha256', None)
+    require((getattr(args, 'adapt', None) is None) == (adapt_digest is None), 'adapt packet and its SHA-256 go together')
+    require(adapt_digest is None or all(getattr(args, name, None) is None
+                                        for name in ('pairs', 'pairs_sha256', 'restoration')),
+            'adapt excludes pairs and restoration')
     row_file = Path(args.row_file)
     require(row_file.is_absolute() and stat.S_ISREG(row_file.lstat().st_mode)
             and row_file.resolve() == row_file, 'row file must be absolute, regular and canonical without links')
@@ -547,7 +611,8 @@ def run(args):
     original = row_file.read_bytes()
     require(original == blob('read head row blob', head_sha, relative), 'working row file differs from head')
     text = original.decode('utf-8')
-    base_text = blob('read base row blob', base_sha, relative).decode('utf-8')
+    base_row = blob('read base row blob', base_sha, relative)
+    base_text = base_row.decode('utf-8')
     restoration_fields = {}
     if args.restoration is not None:
         restoration = commit_sha('resolve restoration commit', args.restoration)
@@ -573,11 +638,13 @@ def run(args):
         restored_text = blob('read restoration row blob', restoration, relative).decode('utf-8')
         restoration_fields = {'restoration': restoration, 'restoration_parent': restoration_parent,
                               **restoration_check(base_text, start_text, restored_text, args.row_id)}
-    base_values, base_fields, base_extent = row_statements(base_text, args.row_id)
-    head_values, head_fields, _ = row_statements(text, args.row_id)
+    adapt = None if adapt_digest is None else adapt_packet(args.adapt, adapt_digest, args.row_file, args.row_id)
+    written = ('old', 'new') if adapt is None else tuple(adapt[0])
+    base_values, base_fields, base_extent = row_statements(base_text, args.row_id, adapt is not None)
+    head_values, head_fields, _ = row_statements(text, args.row_id, adapt is not None)
     require(base_values['file'] == head_values['file'] == args.subject, 'subject mismatch')
-    require([field[2] for key, field in base_fields.items() if key not in ('old', 'new')]
-            == [field[2] for key, field in head_fields.items() if key not in ('old', 'new')], 'frozen row statements differ')
+    require([field[2] for key, field in base_fields.items() if key not in written]
+            == [field[2] for key, field in head_fields.items() if key not in written], 'frozen row statements differ')
 
     def subject_text(operation, sha):
         return blob(operation, sha, args.subject).decode('utf-8').replace('\r\n', '\n').replace('\r', '\n')
@@ -586,43 +653,79 @@ def run(args):
     head = subject_text('read head subject blob', head_sha)
     digest = getattr(args, 'pairs_sha256', None)
     require((getattr(args, 'pairs', None) is None) == (digest is None), 'pair file and its SHA-256 go together')
-    pair = None if digest is None else exact_pair(args.pairs, digest, args.row_file, args.row_id)
-    old, new, count = derive(base_values['old'], base_values['new'], base, head, pair)
+    if adapt is None:
+        pair = None if digest is None else exact_pair(args.pairs, digest, args.row_file, args.row_id)
+        old, new, count = derive(base_values['old'], base_values['new'], base, head, pair)
+        values, expect = {'old': old, 'new': new}, head_values.get('expect', 1)
+    else:
+        adapt_need(base_values['old'], base_values['new'], base, head)
+        values = adapt[0]
+        old, new, expect = values['old'], values['new'], values.get('expect', head_values.get('expect', 1))
+        require(head.count(old) == expect, 'head old count must equal expect')
+        mutant = head.replace(old, new, 1)
+        require(mutant != head, 'mutant leaves the head unchanged')
+        count = len(hunks(head, mutant))
     source = lines(text)
-    replacements = []
-    for key, value in (('old', old), ('new', new)):
+    replacements, added = [], []
+    for key, value in values.items():
+        encoded = str(value) if key == 'expect' else basic(value) if adapt is None else toml_string(value)
+        if key not in head_fields:
+            added.append(key + ' = ' + encoded)
+            continue
         start, end, statement = head_fields[key]
         prefix = re.match(r'''[ \t]*(?:KEY|"KEY"|'KEY')[ \t]*=[ \t]*'''.replace('KEY', key), statement)
         require(prefix is not None, 'unsupported key prefix')
         if head_values[key] == value:
             continue
         ending = '\r\n' if statement.endswith('\r\n') else '\n' if statement.endswith('\n') else ''
-        replacements.append((start, end, prefix[0] + basic(value) + ending))
+        replacements.append((start, end, prefix[0] + encoded + ending))
+    changed = len(replacements) + len(added)
+    if added:
+        # A key after a child table header would belong to that child table, so add keys after the last row key.
+        last = max(end for key, (_, end, _) in head_fields.items() if not key.startswith('nested:'))
+        require(source[last - 1].endswith('\n'), 'row ends without a newline')
+        ending = '\r\n' if source[last - 1].endswith('\r\n') else '\n'
+        replacements.append((last, last, ''.join(line + ending for line in added)))
     edited = source[:]
     for start, end, statement in sorted(replacements, reverse=True):
         edited[start:end] = [statement]
     edited_text = ''.join(edited)
     before, after = tomllib.loads(text), tomllib.loads(edited_text)
     targets = [row for row in after['row'] if row.get('id') == args.row_id]
-    require(len(targets) == 1 and targets[0]['old'] == old and targets[0]['new'] == new, 'edited pair mismatch')
-    targets[0]['old'], targets[0]['new'] = head_values['old'], head_values['new']
+    require(len(targets) == 1 and all(key in targets[0] and targets[0][key] == value for key, value in values.items()),
+            'edited row mismatch')
+    for key in values:
+        if key in head_values:
+            targets[0][key] = head_values[key]
+        else:
+            del targets[0][key]
     require(before == after, 'other TOML values differ')
-    _, edited_fields, edited_extent = row_statements(edited_text, args.row_id)
+    _, edited_fields, edited_extent = row_statements(edited_text, args.row_id, adapt is not None)
 
-    def without_pair(value, fields):
+    def without_written(value, fields):
         kept = lines(value)
-        for start, end, _ in sorted((fields['old'], fields['new']), reverse=True):
+        for start, end, _ in sorted((fields[key] for key in values if key in fields), reverse=True):
             del kept[start:end]
         return ''.join(kept)
 
-    require(without_pair(text, head_fields) == without_pair(edited_text, edited_fields),
-            'bytes outside paired statements differ')
+    require(without_written(text, head_fields) == without_written(edited_text, edited_fields),
+            'bytes outside written statements differ')
     result = edited_text.encode('utf-8')
+    adapt_fields = {}
+    if adapt is not None:
+        object_format = git('read object format', 'rev-parse', '--show-object-format').decode().strip()
+
+        def blob_id(data):
+            return hashlib.new(object_format, b'blob %d\0' % len(data) + data).hexdigest()
+
+        adapt_fields = {'adapt_sha256': adapt_digest, 'decision_sha256': adapt[1],
+                        'row_blob_before': blob_id(base_row), 'row_blob_after': blob_id(result)}
     entry = {'row_file': relative, 'row_id': args.row_id, 'subject': args.subject,
-             'expected_count': head_values.get('expect', 1), 'head_old_count': head.count(old),
-             'hunk_count': count, 'mutant_unchanged': True, 'changed_statements': len(replacements),
+             **({} if adapt is None else {'kind': 'adapt'}),
+             'expected_count': expect, 'head_old_count': head.count(old),
+             'hunk_count': count, 'mutant_unchanged': adapt is None, 'changed_statements': changed,
              'base_lines': base_extent, 'lines': edited_extent, **restoration_fields,
-             **({} if digest is None else {'pairs_sha256': digest})}
+             **({} if digest is None else {'pairs_sha256': digest}), **adapt_fields}
     identity = {'lane': lane, 'base': base_sha, 'head': head_sha}
 
     def check_worktree(phase):
@@ -662,6 +765,8 @@ def main():
         parser.add_argument('--restoration')
         parser.add_argument('--pairs')
         parser.add_argument('--pairs-sha256')
+        parser.add_argument('--adapt')
+        parser.add_argument('--adapt-sha256')
         parser.add_argument('--receipt-dir')
         run(parser.parse_args())
         return 0
