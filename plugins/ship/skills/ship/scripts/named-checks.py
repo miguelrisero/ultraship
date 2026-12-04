@@ -39,34 +39,31 @@ def command(args):
     return subprocess.run(args, capture_output=True, text=True)
 
 
-def api(endpoint, absent=False):
+def api(endpoint, docs=None, *errors):
     result = command(['gh', 'api', '--include', endpoint])
     header, separator, body = result.stdout.replace('\r\n', '\n').partition('\n\n')
-    require(separator, 'API response lacks structured headers')
+    require(separator and header, 'API response lacks structured headers')
     lines = header.splitlines()
     status = re.fullmatch(r'HTTP/\S+ ([0-9]{3})(?: .*)?', lines[0])
     require(status, 'malformed API status')
-    status = int(status[1])
+    status = status[1]
     headers = {}
     for line in lines[1:]:
         key, colon, value = line.partition(':')
         require(colon and key.lower() not in headers, 'ambiguous API headers')
         headers[key.lower()] = value.strip()
     payload = decode(body)
-    if absent:
-        require(status == 404 and result.returncode != 0 and isinstance(payload, dict)
-                and payload.get('message') == 'Branch not protected'
-                and payload.get('status') == '404'
-                and payload.get('documentation_url') ==
-                'https://docs.github.com/rest/branches/branch-protection#get-branch-protection'
-                and 'link' not in headers, 'classic protection is uncertain')
+    if errors:
+        require(result.returncode != 0 and 'link' not in headers and isinstance(payload, dict)
+                and payload.get('status') == status and (status, payload.get('message')) in errors
+                and payload.get('documentation_url') == docs, 'protection response is uncertain')
     else:
-        require(status == 200 and result.returncode == 0, 'API read failed')
+        require(status == '200' and result.returncode == 0, 'API read failed')
     return payload, headers
 
 
-def one(endpoint, absent=False):
-    payload, headers = api(endpoint, absent)
+def one(endpoint):
+    payload, headers = api(endpoint)
     require('link' not in headers, 'unexpected pagination on a single object')
     require(isinstance(payload, dict), 'API object missing')
     return payload
@@ -207,23 +204,33 @@ def pr_identity(pr, policy, expected_repo=None):
     require(match and int(match[2]) == policy['pr'] and positive(value.get('number'))
             and value['number'] == policy['pr'] and value.get('baseRefName') == policy['base']
             and value.get('headRefOid') == policy['head'], 'PR differs from approved identity')
-    repo = match[1]
+    repo = 'repos/' + match[1]
     require(expected_repo is None or repo == expected_repo, 'PR repository changed')
-    repository = one('repos/' + repo)
-    require(positive(repository.get('id')) and repository['id'] == policy['repository_id']
-            and repository.get('full_name') == repo, 'repository differs from approved identity')
-    return 'repos/' + repo
+    return repo
 
 
 def protection(repo, policy):
-    branch = repo + '/branches/' + quote(policy['base'], safe='')
+    repository = one(repo)
+    require(positive(repository.get('id')) and repository['id'] == policy['repository_id']
+            and repository.get('full_name') == repo.removeprefix('repos/'), 'repository differs from approved identity')
+    name = quote(policy['base'], safe='')
+    branch = f'{repo}/branches/{name}'
     value = one(branch)
     require(value.get('name') == policy['base'] and value.get('protected') is False,
             'branch must explicitly report protected=false')
-    one(branch + '/protection', absent=True)
-    require(collection(repo + '/rules/branches/' + quote(policy['base'], safe='') + '?per_page=100',
-                       policy['repository_id']) == [],
-            'branch rules must be completely empty')
+    plan_error = ('403', 'Upgrade to GitHub Pro or make this repository public to enable this feature.')
+    classic, _ = api(branch + '/protection',
+                     'https://docs.github.com/rest/branches/branch-protection#get-branch-protection',
+                     ('404', 'Branch not protected'), plan_error)
+    rules = f'{repo}/rules/branches/{name}?per_page=100'
+    if classic['status'] == '403':
+        owner = repository.get('owner')
+        require(repository.get('private') is True and isinstance(owner, dict) and owner.get('type') == 'User',
+                'plan errors require a private personal repository')
+        api(rules, 'https://docs.github.com/rest/repos/rules#get-rules-for-a-branch', plan_error)
+    else:
+        require(collection(rules, policy['repository_id']) == [], 'branch rules must be completely empty')
+    return classic['status']
 
 
 def run_matches(run, item, policy):
@@ -267,20 +274,13 @@ def latest(repo, item, policy):
     require(not runs or matches, 'runs lack approved PR association')
     if not matches:
         return None
-    ids = set()
-    for run in matches:
-        require(positive(run.get('id')) and positive(run.get('run_number')) and positive(run.get('run_attempt')),
-                'run identity missing')
-        require(run['id'] not in ids, 'duplicate run mapping')
-        ids.add(run['id'])
-    numbers = [run['run_number'] for run in matches]
-    require(len(numbers) == len(set(numbers)), 'ambiguous latest run')
+    require(len({run['id'] for run in matches}) == len(matches), 'duplicate run mapping')
+    require(len({run['run_number'] for run in matches}) == len(matches), 'ambiguous latest run')
     selected = max(matches, key=lambda run: run['run_number'])
     current = one(f'{repo}/actions/runs/{selected["id"]}')
     require(run_matches(current, item, policy) and current.get('id') == selected['id']
             and current.get('run_number') == selected['run_number']
             and current.get('run_attempt') == selected['run_attempt'], 'latest run or attempt changed')
-    require(positive(current.get('check_suite_id')), 'check suite missing')
     return current
 
 
@@ -304,6 +304,7 @@ def evidence(repo, item, policy, run):
                       policy['repository_id'], 'jobs')
     job_ids = set()
     check_urls = set()
+    matches = []
     for job in jobs:
         require(isinstance(job, dict)
                 and all(positive(job.get(key)) for key in ('id', 'run_id', 'run_attempt'))
@@ -312,28 +313,21 @@ def evidence(repo, item, policy, run):
                 and isinstance(job.get('name'), str) and job['name']
                 and not any(ord(character) < 32 for character in job['name']), 'malformed job identity or name')
         url = job.get('check_run_url')
-        require(isinstance(url, str) and re.fullmatch(
-                r'https://api\.github\.com/' + re.escape(repo) + r'/check-runs/([1-9][0-9]*)', url),
-                'job check run URL escaped repository or endpoint')
+        match = isinstance(url, str) and re.fullmatch(
+            r'https://api\.github\.com/' + re.escape(repo) + r'/check-runs/([1-9][0-9]*)', url)
+        require(match, 'job check run URL escaped repository or endpoint')
         require(job['id'] not in job_ids and url not in check_urls, 'ambiguous job identity')
         job_ids.add(job['id'])
         check_urls.add(url)
-    matches = [job for job in jobs if job['name'] == item['check_name']]
+        if job['name'] == item['check_name']:
+            matches.append((job, match[1]))
     require(len(matches) == 1, 'job mapping missing or ambiguous')
-    job = matches[0]
-    require(all(positive(job.get(key)) for key in ('id', 'run_id', 'run_attempt'))
-            and job['run_id'] == run['id']
-            and job['run_attempt'] == run['run_attempt'] and job.get('head_sha') == policy['head'],
-            'job identity differs from run')
-    url = job.get('check_run_url')
-    require(isinstance(url, str), 'check run URL missing')
-    match = re.fullmatch(r'https://api\.github\.com/' + re.escape(repo) + r'/check-runs/([1-9][0-9]*)', url)
-    require(match, 'check run URL escaped repository or endpoint')
-    check = one(f'{repo}/check-runs/{match[1]}')
+    job, check_id = matches[0]
+    check = one(f'{repo}/check-runs/{check_id}')
     suite = one(f'{repo}/check-suites/{run["check_suite_id"]}')
     require(positive(check.get('id')) and positive(check.get('app', {}).get('id'))
             and positive(check.get('check_suite', {}).get('id'))
-            and check['id'] == int(match[1]) and check.get('name') == item['check_name']
+            and check['id'] == int(check_id) and check.get('name') == item['check_name']
             and check.get('head_sha') == policy['head'] and check['app']['id'] == item['app_id']
             and check['check_suite']['id'] == run['check_suite_id'], 'check run identity differs')
     require(positive(suite.get('id')) and positive(suite.get('app', {}).get('id'))
@@ -346,7 +340,7 @@ def evidence(repo, item, policy, run):
 def main():
     pr, policy, digest, start_timeout, timeout = policy_input(sys.argv[1:])
     repo = pr_identity(pr, policy)
-    protection(repo, policy)
+    proof = protection(repo, policy)
     for item in policy['checks']:
         workflow = one(f'{repo}/actions/workflows/{item["workflow_id"]}')
         require(positive(workflow.get('id')) and workflow['id'] == item['workflow_id']
@@ -367,13 +361,13 @@ def main():
             print('named-checks: selected evidence concluded unsuccessfully')
             return 1
         if all(outcome == 0 for outcome in outcomes):
-            protection(repo, policy)
+            require(protection(repo, policy) == proof, 'protection proof changed before success')
             for item, run in zip(policy['checks'], observations):
                 current = latest(repo, item, policy)
                 require(current is not None and (current['id'], current['run_attempt']) ==
                         (run['id'], run['run_attempt']) and state(current) == 0,
                         'selected latest run or attempt changed before success')
-            pr_identity(pr, policy, repo.removeprefix('repos/'))
+            pr_identity(pr, policy, repo)
             print(f'named-checks: success head={policy["head"]} policy_sha256={digest} '
                   + ' '.join(f'run={run["id"]} attempt={run["run_attempt"]}' for run in observations))
             return 0
