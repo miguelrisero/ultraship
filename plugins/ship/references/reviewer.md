@@ -35,9 +35,10 @@ Confirm that the paired `old` and `new` fields are the only changed fields of th
 For each tool re-anchor or restoration, require the generated record fields that the brief copies from the tool output.
 Confirm that those fields name the frozen head, the row ID, the expected count and zero changed statements.
 For every record without `kind=adapt`, also confirm an unchanged mutant.
-For a record with `kind=adapt`, require the review brief to name the adapt packet path and the decision path.
-Confirm that `adapt_sha256` is the SHA-256 of that packet, and that the packet's `decision` names that decision file with `decision_sha256` as its SHA-256.
-Confirm that the decision names this PR, the row ID and a `head` at which the subject file has the same blob ID as at the frozen head.
+For a record with `kind=adapt`, require the review brief to name the packet path and SHA-256, the decision path and SHA-256, the decision `head`, and the subject blob IDs at that `head` and at the frozen head.
+Confirm that the record's `adapt_sha256` and `decision_sha256` equal the brief's packet and decision SHA-256 values, and that the two subject blob IDs in the brief are equal.
+Use Read to confirm that the packet's `decision` names that decision path and SHA-256, and that the decision names this PR, the row ID, that `head` and the packet path.
+Use Read to confirm that the packet entry for the row equals the row's changed fields at the frozen head.
 Confirm that every changed field is a packet key other than `id`, that every other field is equal at the base and the frozen head, and that `head_old_count` equals `expected_count`.
 Then confirm that the new mutant and the designated test are not weaker than the base row.
 For each restored row, also confirm `restoration_base_equal=true` and `restoration_outside_equal=true`.

@@ -154,7 +154,8 @@ The tool reads the pair file only when it is canonical, single-link, read-only, 
 The tool reads the adapt packet under the same file checks: a JSON object keyed exactly `row_file`, `decision` (the frozen CoC decision's `path` and `sha256`) and `rows`, with exactly one `rows` entry for the row ID, keyed `id`, `old`, `new` and optionally `test`, `expect` and `failure_contains`.
 
 Before you write the record, verify the pair file's path, SHA256, `pr_url` and `head`, and that each subject file has the same blob ID at that `head` and at the run head.
-For an adapt packet, verify its path and SHA256, that its decision names this PR, the row ID and a `head`, and that the subject file has the same blob ID at that `head` and at the run head.
+For an adapt packet, verify its path and SHA256, that its decision names this PR, the row ID, a `head` and the packet path, and that the subject file has the same blob ID at that `head` and at the run head.
+Copy these results into the review brief: the packet path and SHA-256, the decision path and SHA-256, the decision `head`, and the subject blob IDs at that `head` and at the frozen head.
 Keep the pair file, the adapt packet and the receipt directory outside the row file's folder, every protected row path and the hook state folder.
 Use single spaces and unquoted arguments, with nothing before or after the command.
 The record grants zero protected access or edit authority by itself.
