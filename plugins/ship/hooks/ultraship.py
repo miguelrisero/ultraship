@@ -3340,14 +3340,16 @@ def row_reanchor_gate(data, command):
     tool = str(Path(__file__).resolve().parents[1] / 'skills/ship/scripts/row_reanchor.py')
     form = ('python3 -I ' + tool
             + ' --row-file <abs> --row-id <id> --subject <rel> --base <ref> --head <ref> [--restoration <commit>]'
-            + ' [--pairs <abs> --pairs-sha256 <hex>] [--receipt-dir <abs>]')
-    reason = 'Row re-anchor gate requires exactly `' + form + '` and a matching driver-written row-reanchor admission record. '
+            + ' [--pairs <abs> --pairs-sha256 <hex>] [--adapt <abs> --adapt-sha256 <hex>] [--receipt-dir <abs>]')
+    reason = ('Row re-anchor gate requires exactly `' + form + '`, where `--adapt` excludes `--restoration` and `--pairs`, '
+              'and a matching driver-written row-reanchor admission record. ')
     word = r'[A-Za-z0-9_./:@+,-]+'
     # A restoration commit never starts with `-`, so an option name cannot stand in for it.
     match = re.fullmatch(r'python3 -I (' + word + r') --row-file (' + word + r') --row-id (' + word
                          + r') --subject (' + word + r') --base (' + word + r') --head (' + word
-                         + r')(?: --restoration (?!-)' + word + r')?(?: --pairs (' + word
-                         + r') --pairs-sha256 ([0-9a-f]{64}))?(?: --receipt-dir (' + word + r'))?', command)
+                         + r')(?:(?: --restoration (?!-)' + word + r')?(?: --pairs (' + word
+                         + r') --pairs-sha256 ([0-9a-f]{64}))?| --adapt (' + word
+                         + r') --adapt-sha256 ([0-9a-f]{64}))(?: --receipt-dir (' + word + r'))?', command)
     if not role(data, 'writer') or not match or match[1] != tool:
         deny(reason)
     fields, unmet = row_record(data, 'row-reanchor')
@@ -3358,16 +3360,17 @@ def row_reanchor_gate(data, command):
         deny(reason + unmet + '`row_file` and `row_id` match the canonical protected path and row ID.')
     if not regular_file(target) or match[4].startswith('/') or '..' in match[4].split('/'):
         deny(reason + unmet + 'the row file is regular and the subject is repository-relative.')
-    pairs, receipt = match[7], match[9]
-    if (('pairs' in fields) != (pairs is not None) or fields.get('pairs') != pairs
-            or ('pairs_sha256' in fields) != (pairs is not None) or fields.get('pairs_sha256') != match[8]):
-        deny(reason + unmet + "`pairs` and `pairs_sha256` equal the command's pair file and SHA-256, "
-             'and are absent when the command has none.')
+    pairs, adapt, receipt = match[7], match[9], match[11]
+    for option, name, path, digest in (('pairs', 'pair file', pairs, match[8]), ('adapt', 'adapt packet', adapt, match[10])):
+        if any((key in fields) != (path is not None) or fields.get(key) != value
+               for key, value in ((option, path), (option + '_sha256', digest))):
+            deny(reason + unmet + f"`{option}` and `{option}_sha256` equal the command's {name} and SHA-256, "
+                 'and are absent when the command has none.')
     if ('receipt_dir' in fields) != (receipt is not None) or fields.get('receipt_dir') != receipt:
         deny(reason + unmet + "`receipt_dir` equals the command's receipt directory, "
              'and is absent when the command has none.')
     # The driver names these paths; these folders stay closed even to a path the driver names.
-    for name, path in (('pair file', pairs), ('receipt directory', receipt)):
+    for name, path in (('pair file', pairs), ('adapt packet', adapt), ('receipt directory', receipt)):
         if path is not None and (
                 not canonical_row_path(path) or not link_free_path(path)
                 or re.search(PROTECTED_ROW, path, re.I)
