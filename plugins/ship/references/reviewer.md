@@ -33,9 +33,12 @@ Block approval if any of these is missing or mismatched.
 For each re-anchored row whose record lacks `kind=adapt`, confirm the same test, the same claim and the same mutant intent at the base and the frozen head.
 Confirm that the paired `old` and `new` fields are the only changed fields of that row.
 For each tool re-anchor or restoration, require the generated record fields that the brief copies from the tool output.
-For every record without `kind=adapt`, confirm that those fields name the frozen head, the row ID, the expected count, an unchanged mutant and zero changed statements.
-For a record with `kind=adapt`, confirm that `adapt_sha256` and `decision_sha256` match a frozen CoC decision that names this PR, the row ID and the frozen head.
-Confirm that the row's changed fields are exactly the packet's keys, that `head_old_count` equals `expected_count`, and that `changed_statements=0` at the frozen head.
+Confirm that those fields name the frozen head, the row ID, the expected count and zero changed statements.
+For every record without `kind=adapt`, also confirm an unchanged mutant.
+For a record with `kind=adapt`, require the review brief to name the adapt packet path and the decision path.
+Confirm that `adapt_sha256` is the SHA-256 of that packet, and that the packet's `decision` names that decision file with `decision_sha256` as its SHA-256.
+Confirm that the decision names this PR, the row ID and a `head` at which the subject file has the same blob ID as at the frozen head.
+Confirm that every changed field is a packet key other than `id`, that every other field is equal at the base and the frozen head, and that `head_old_count` equals `expected_count`.
 Then confirm that the new mutant and the designated test are not weaker than the base row.
 For each restored row, also confirm `restoration_base_equal=true` and `restoration_outside_equal=true`.
 For each retired row, confirm that the PR deletes the guarded code.
