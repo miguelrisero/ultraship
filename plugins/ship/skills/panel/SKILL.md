@@ -45,6 +45,7 @@ An explicit repository-root path does not authorize broader discovery.
 
 1. Read `${CLAUDE_SKILL_DIR}/references/panels.md` for the seats and persona lenses.
 2. Read the selected `${CLAUDE_SKILL_DIR}/personas/<name>.md` files and `personas/_format.md`.
+   Read each persona in this order: lens, checklist, scope limits, and reporting style.
 3. Freeze the subject. For code, record the base SHA, head SHA, and diff. All seats get the same SHA.
 4. Build one self-contained brief: subject, type, lenses, constraints, required decision, the required `Readable files` field and safety sentences above, absolute paths, SHAs, and the diff. Leave out your own conclusions and any other seat's output.
    Require flaky-risk findings with file, line, and mechanism for code subjects; use relevant evidence locations for plan subjects.
