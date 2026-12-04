@@ -49,7 +49,7 @@ The driver applies zero protected edits. Writers keep zero publication authority
 
 Apply [scoped owner event verification](../skills/ship/references/owner-decisions.md#scoped-owner-event-verification) when the brief bans Input calls but selects this exact exception.
 Apply [Same-strength adaptations](../skills/ship/SKILL.md#same-strength-adaptations). Prepare the same-strength writer brief with the quoted authority, exact CoC approval, evidence identity, and permitted scope.
-For a CoC-approved new mutant on a row whose mutant site the PR's own change removed or moved, name the tool's `--adapt <abs> --adapt-sha256 <hex>` route in the brief, and add `adapt` and `adapt_sha256` to the admission record.
+For a CoC-approved new mutant on a row whose mutant site the PR's own change removed, moved or rewrote, name the tool's `--adapt <abs> --adapt-sha256 <hex>` route in the brief, and add `adapt` and `adapt_sha256` to the admission record.
 Keep the CoC decision, the independent not-weaker review at the exact head, exact-head anchor CI and the post-merge mutation proof.
 Prepare the verified event record and exact scope through [Task-specific test adaptations](../skills/ship/references/owner-decisions.md#task-specific-test-adaptations).
 When a main merge changes migration files or the brief names migration scope, prepare the evidence that the writer's [migration parent pins](../references/writer.md#migration-parent-pins) rule verifies.

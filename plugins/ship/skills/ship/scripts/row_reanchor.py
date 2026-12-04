@@ -19,8 +19,9 @@ import uuid
 
 PAIR_BYTES = 1024 * 1024
 ADAPT_KEYS = {'id', 'old', 'new', 'test', 'expect', 'failure_contains'}
-# Only these same-mutant refusals show that the PR removed or moved the mutant site, or that main lacks one copy.
-ADAPT_NEEDS = {'base old count must be 1', 'edit site missing at head', 'anchor does not map to its base equal block'}
+# Only these same-mutant refusals show that the PR removed, moved or rewrote the mutant site, or that main lacks one copy.
+ADAPT_NEEDS = {'base old count must be 1', 'edit site missing at head', 'anchor does not map to its base equal block',
+               'whole-file mutant hunks differ'}
 
 
 class Refused(Exception):
@@ -409,7 +410,7 @@ def adapt_packet(path, digest, row_file, row_id):
 
 
 def adapt_need(old, new, base, head):
-    """Admit the adapt route only when the same-mutant derivation refuses because the site is gone or moved."""
+    """Admit the adapt route only when the same-mutant derivation refuses because the site is gone, moved or rewritten."""
     try:
         derive(old, new, base, head)
     except PreWriteRefused:

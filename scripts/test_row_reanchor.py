@@ -1337,6 +1337,17 @@ class ToolTests(unittest.TestCase):
         self.assertEqual((self.target_row()['old'], self.target_row()['new']), ('A\nr1\nB2\n', 'A\nB2\n'))
         self.assertIn('changed_statements=2', output.splitlines())
 
+    def test_adapt_accepts_a_rewrite_inside_the_mutant_span(self):
+        # The PR deleted `middle` between the two mutant hunks, so the same mutant now makes one merged hunk.
+        self.setup_adapt('start\nremove_first\nremove_last\nend\n', 'start\nremove_first\nmiddle\nremove_last\nend\n',
+                         'start\nmiddle\nend\n')
+        self.invoke(2, 'whole-file mutant hunks differ')
+        entry = {'id': 'target', 'old': 'remove_first\nremove_last\n', 'new': 'remove_last\n'}
+        before, output = self.invoke(**self.freeze_adapt([entry]))
+        self.assert_only_target_changed(before, self.row.read_bytes())
+        self.assertEqual((self.target_row()['old'], self.target_row()['new']), (entry['old'], entry['new']))
+        self.assertIn('changed_statements=2', output.splitlines())
+
     def test_adapt_replaces_the_designated_test_and_adds_failure_contains(self):
         self.setup_adapt('start()\nguard_v2(x)\nend()\n')
         entry = {'id': 'target', 'old': 'guard_v2(x)', 'new': 'guard_v2(-x)', 'test': 'test_guard_v2',

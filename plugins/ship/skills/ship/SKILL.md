@@ -124,7 +124,7 @@ A protected mutation row change follows the [lane-owned row route](../../agents/
 ### Same-strength adaptations
 
 The tool-only re-anchor uses the lane-owned route.
-When the PR's own change removes or moves a row's mutant site, the tool's `--adapt` route writes a CoC-approved new mutant, and any new designated test, from a frozen packet.
+When the PR's own change removes, moves or rewrites a row's mutant site, the tool's `--adapt` route writes a CoC-approved new mutant, and any new designated test, from a frozen packet.
 That route keeps the CoC decision, the independent not-weaker review at the exact head, exact-head anchor CI and the post-merge mutation proof.
 Apply the requirements below to manual edits.
 The same-strength route requires exact written CoC approval citing an already applicable verified owner-authority route.
