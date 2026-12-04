@@ -46,6 +46,9 @@ Scope: each existing row that the PR's failing anchor CI names, when the recorde
 The driver writes the row re-anchor admission record before the run and keeps it in place until the command returns.
 The writer runs exactly the one command below from the named worktree, with nothing before or after it.
 The writer commits the row file alone.
+Before the rerun, the driver binds a fresh admission record to the rerun command and the new full head.
+The writer then runs the rerun command below with `--head` set to the new full head.
+The rerun changes zero statements and prints the record fields for the review.
 When the command or a hook prints a refusal, the writer stops and reports the exact text to the driver.
 The driver dispatches one independent not-weaker review at the new head.
 Anchor CI runs at the exact head on the existing draft. The repository's mutation CI runs the mutation proof after merge.

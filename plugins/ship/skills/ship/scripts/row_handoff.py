@@ -2,15 +2,16 @@
 """Write the CoC decision, any pair file or adapt packet, and the writer handoff for one protected row."""
 import argparse
 import hashlib
+import importlib.util
 import json
 import os
 from pathlib import Path, PurePosixPath
 import re
 
 SCRIPTS = Path(__file__).resolve().parent
+PLUGIN = SCRIPTS.parents[2]
 TOOL = SCRIPTS / 'row_reanchor.py'
-DRIVER = SCRIPTS.parents[2] / 'agents/driver.md'
-PR = re.compile(r'https://github\.com/[\w.-]+/[\w.-]+/pull/\d+', re.ASCII)  # the hook's ROW_REVIEW_PR
+DRIVER = PLUGIN / 'agents/driver.md'
 WORD = re.compile(r'[A-Za-z0-9_./:@+,-]+')  # the characters `row_reanchor_gate` admits in each argument
 BLOCK = re.compile(r'^```row-handoff\n(.*?)^```$', re.M | re.S)
 EDIT_KEYS = {'pairs': {'old', 'new'}, 'adapt': {'old', 'new', 'test', 'expect', 'failure_contains'}}
@@ -54,13 +55,34 @@ def encode(value):
     return (json.dumps(value, indent=2) + '\n').encode('utf-8')
 
 
+def load_hook():
+    """Use the installed hook's own path rules, so a generated handoff never names a path the gate refuses."""
+    spec = importlib.util.spec_from_file_location('ultraship_hook', PLUGIN / 'hooks/ultraship.py')
+    hook = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hook)
+    return hook
+
+
 def run(args):
-    require(PR.fullmatch(args.pr), 'pr must be a GitHub pull request URL')
-    for name in ('worktree', 'row_file', 'out', 'edit', 'receipt_dir'):
+    # The options avoid the `--row-` names, because the hook sends any command with them to the writer-only gate.
+    row_file, row_id = args.rows_path, args.entry
+    hook = load_hook()
+    require(hook.ROW_REVIEW_PR.fullmatch(args.pr), 'pr must be a GitHub pull request URL')
+    for name in ('worktree', 'rows_path', 'edit'):
         value = getattr(args, name)
         require(value is None or os.path.isabs(value) and os.path.realpath(value) == value,
                 '--' + name.replace('_', '-') + ' must be absolute and canonical')
-    require(args.row_file.startswith(args.worktree.rstrip('/') + '/'), 'row file must be inside the worktree')
+    folders = (os.path.dirname(row_file), os.path.realpath(hook.STATE))
+    for name in ('out', 'receipt_dir'):
+        value = getattr(args, name)
+        # The gate's rule for the pair file, the adapt packet and the receipt directory.
+        require(value is None or hook.canonical_row_path(value) and hook.link_free_path(value)
+                and not re.search(hook.PROTECTED_ROW, value, re.I)
+                and not any((value + '/').casefold().startswith(folder.casefold().rstrip('/') + '/')
+                            for folder in folders),
+                '--' + name.replace('_', '-') + " must be canonical without links, with an existing parent, outside "
+                "the row file's folder, every protected row path and the ship state folder")
+    require(row_file.startswith(args.worktree.rstrip('/') + '/'), 'row file must be inside the worktree')
     subject = PurePosixPath(args.subject)
     require(not subject.is_absolute() and args.subject == subject.as_posix()
             and '..' not in subject.parts and subject.parts, 'subject must be repository-relative')
@@ -69,40 +91,47 @@ def run(args):
     require((args.edit is None) == (args.kind == 'plain'), 'edit file goes with pairs and adapt only')
     blocks = BLOCK.findall(DRIVER.read_text(encoding='utf-8'))
     require(len(blocks) == 1, 'driver.md must hold one row-handoff block')
+    version = json.loads((PLUGIN / '.claude-plugin/plugin.json').read_bytes())['version']
     edit = None if args.edit is None else load_edit(args.edit, args.kind)
 
     out = Path(args.out)
     decision_path, packet_path, handoff_path = out / 'decision.json', out / (args.kind + '.json'), out / 'handoff.txt'
     require(all(word is None or WORD.fullmatch(word) for word in (
-        str(TOOL), args.row_file, args.row_id, args.subject, str(out), args.receipt_dir)),
+        str(TOOL), row_file, row_id, args.subject, str(out), args.receipt_dir)),
             'an argument holds a character the row re-anchor gate refuses')
-    command = (f'python3 -I {TOOL} --row-file {args.row_file} --row-id {args.row_id} --subject {args.subject}'
-               f' --base {args.base} --head {args.head}')
     targets = [decision_path, handoff_path] + ([] if edit is None else [packet_path])
-    out.mkdir(mode=0o700, parents=True, exist_ok=True)
+    out.mkdir(mode=0o700, exist_ok=True)
     # shortcut: a write error after the first file leaves earlier files in place; use a fresh --out to retry.
     require(not any(os.path.lexists(target) for target in targets), 'output file exists')
 
-    decision = {'pr_url': args.pr, 'row_file': args.row_file, 'row_id': args.row_id, 'subject': args.subject,
+    decision = {'pr_url': args.pr, 'row_file': row_file, 'row_id': row_id, 'subject': args.subject,
                 'base': args.base, 'head': args.head, 'kind': args.kind,
                 **({} if edit is None else {'packet': str(packet_path)})}
     decision_digest = write(decision_path, encode(decision))
-    admission = {'pr': args.pr, 'row_file': args.row_file, 'row_id': args.row_id}
+    admission, suffix = {'pr': args.pr, 'row_file': row_file, 'row_id': row_id}, ''
     if edit is not None:
         if args.kind == 'pairs':
-            packet = {'pr_url': args.pr, 'head': args.head, 'row_file': args.row_file,
-                      'rows': [{'id': args.row_id, 'old': edit['old'], 'new': edit['new']}]}
+            packet = {'pr_url': args.pr, 'head': args.head, 'row_file': row_file,
+                      'rows': [{'id': row_id, 'old': edit['old'], 'new': edit['new']}]}
         else:
-            packet = {'row_file': args.row_file, 'decision': {'path': str(decision_path), 'sha256': decision_digest},
-                      'rows': [{'id': args.row_id, **edit}]}
+            packet = {'row_file': row_file, 'decision': {'path': str(decision_path), 'sha256': decision_digest},
+                      'rows': [{'id': row_id, **edit}]}
         packet_digest = write(packet_path, encode(packet))
-        command += f' --{args.kind} {packet_path} --{args.kind}-sha256 {packet_digest}'
+        suffix += f' --{args.kind} {packet_path} --{args.kind}-sha256 {packet_digest}'
         admission.update({args.kind: str(packet_path), args.kind + '_sha256': packet_digest})
     if args.receipt_dir is not None:
-        command += ' --receipt-dir ' + args.receipt_dir
+        suffix += ' --receipt-dir ' + args.receipt_dir
         admission['receipt_dir'] = args.receipt_dir
-    handoff = (f'Row handoff for {args.pr}, row {args.row_id}, kind {args.kind}.\n\n{blocks[0]}\n'
-               f'Worktree: {args.worktree}\nHead: {args.head}\nCommand:\n{command}\n')
+
+    def command(head):
+        return (f'python3 -I {TOOL} --row-file {row_file} --row-id {row_id} --subject {args.subject}'
+                f' --base {args.base} --head {head}{suffix}')
+
+    handoff = (f'Row handoff for {args.pr}, row {row_id}, kind {args.kind}.\n\n{blocks[0]}\n'
+               f'Ship version: {version}. The writer session must load the ship version in the command path. '
+               'On a mismatch, the driver regenerates the handoff.\n'
+               f'Worktree: {args.worktree}\nHead: {args.head}\nCommand:\n{command(args.head)}\n'
+               f'Rerun command:\n{command("<new full head>")}\n')
     write(handoff_path, handoff.encode('utf-8'))
     print(handoff, end='')
     print('admission=' + json.dumps(admission))
@@ -116,7 +145,7 @@ class Parser(argparse.ArgumentParser):
 def main():
     try:
         parser = Parser(allow_abbrev=False, add_help=False)
-        for name in ('pr', 'worktree', 'row-file', 'row-id', 'subject', 'base', 'head', 'out'):
+        for name in ('pr', 'worktree', 'rows-path', 'entry', 'subject', 'base', 'head', 'out'):
             parser.add_argument('--' + name, required=True)
         parser.add_argument('--kind', required=True, choices=('plain', 'pairs', 'adapt'))
         parser.add_argument('--edit')
