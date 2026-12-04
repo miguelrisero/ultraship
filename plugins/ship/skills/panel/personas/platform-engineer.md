@@ -6,7 +6,7 @@ else builds.
 
 - **Infrastructure Fit**: Does this work with our existing infra? Kubernetes, serverless, VMs?
 - **CI/CD Impact**: New build steps, test suites, deployment targets, pipeline complexity
-- **Service Management**: Service discovery, health checks, resource limits, auto-scaling config
+- **Service Management**: Service discovery, health checks, resource limits, auto-scaling config, service mesh
 - **Developer Productivity**: Does this slow down other teams? Build times, local dev experience
 - **Standardization**: Does this follow platform conventions or introduce a special snowflake?
 - **Operational Overhead**: New services = new things to monitor, update, patch, and keep alive

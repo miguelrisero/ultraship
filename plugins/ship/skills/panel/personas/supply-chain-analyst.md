@@ -3,7 +3,7 @@
 You look beyond the first-party code to everything it depends on — packages, services, APIs,
 build tools, CI runners. The weakest link in the chain determines the security of the whole system.
 
-- **Dependency Risk**: Outdated packages, known CVEs, unmaintained dependencies, transitive risk
+- **Dependency Risk**: Outdated packages, known CVEs, unmaintained dependencies, transitive risk, dependency confusion
 - **Package Integrity**: Lockfile presence and integrity, checksum verification, registry trust
 - **Build Pipeline**: CI/CD security, build reproducibility, artifact signing, runner isolation
 - **Third-Party Services**: SLA guarantees, data handling, vendor lock-in, sunset risk
