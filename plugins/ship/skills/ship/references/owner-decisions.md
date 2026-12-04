@@ -126,7 +126,7 @@ Use this record to admit the row re-anchor command on the [lane-owned row route]
 2. Take the agent ID from the Agent tool result.
 3. Write `${XDG_STATE_HOME:-~/.local/state}/ultraship/row-reanchor/<agent ID>.json` with native Write. Name the file as in the reviewer record.
 4. Include `pr` (the PR URL), `agent_id`, `row_file` (the canonical absolute protected path), `row_id` and `expires_at` (`YYYY-MM-DDTHH:MM:SSZ`, UTC, at most 4 hours ahead).
-   Add `pairs` and `pairs_sha256`, or `receipt_dir`, only for a command that carries that option, with the same values.
+   Add `pairs` and `pairs_sha256`, `adapt` and `adapt_sha256`, or `receipt_dir`, only for a command that carries that option, with the same values.
 5. Run `chmod 600` on the record.
 6. Continue the same writer with SendMessage. Confirm that the record is in place and give the exact command.
 7. Keep the record in place until the command returns. Remove the record when the writer finishes.
@@ -145,12 +145,16 @@ The hook admits only this command, from its own plugin, for a writer with a matc
 Then append, in this order and only when needed:
 - ` --restoration <commit>` with the full restoration commit SHA on the restore step;
 - ` --pairs <absolute path> --pairs-sha256 <SHA-256>` when the PR rewrote the anchor text and a frozen CoC pair file in the CoC workspace's `.scratch/coc/rows/` supplies the head pair;
+- ` --adapt <absolute path> --adapt-sha256 <SHA-256>` in place of `--restoration` and `--pairs`, when the PR's own change removed, moved or rewrote the mutant site and a frozen CoC adapt packet supplies the new mutant;
 - ` --receipt-dir <absolute path>` when the lane may write only inside its workspace.
 
 The tool reads the pair file only when it is canonical, single-link, read-only, at most 1 MiB and matches the SHA-256: a JSON object whose `row_file` equals `--row-file`, with exactly one `rows` entry for the row ID, keyed exactly `id`, `old` and `new`.
+The tool reads the adapt packet under the same file checks: a JSON object keyed exactly `row_file`, `decision` (the frozen CoC decision's `path` and `sha256`) and `rows`, with exactly one `rows` entry for the row ID, keyed `id`, `old`, `new` and optionally `test`, `expect` and `failure_contains`.
 
 Before you write the record, verify the pair file's path, SHA256, `pr_url` and `head`, and that each subject file has the same blob ID at that `head` and at the run head.
-Keep the pair file and the receipt directory outside the row file's folder, every protected row path and the hook state folder.
+For an adapt packet, verify its path and SHA256, that its decision names this PR, the row ID, a `head` and the packet path, and that the subject file has the same blob ID at that `head` and at the run head.
+Copy these results into the review brief: the packet path and SHA-256, the decision path and SHA-256, the decision `head`, and the subject blob IDs at that `head` and at the frozen head.
+Keep the pair file, the adapt packet and the receipt directory outside the row file's folder, every protected row path and the hook state folder.
 Use single spaces and unquoted arguments, with nothing before or after the command.
 The record grants zero protected access or edit authority by itself.
 

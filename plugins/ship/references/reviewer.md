@@ -30,10 +30,17 @@ Read rows only under the driver's reviewer admission record. Read only the named
 You differ from the PR author and the writer.
 Require the brief to name the PR, the frozen head, and each changed, added, retired or restored row by row file and row ID.
 Block approval if any of these is missing or mismatched.
-For each re-anchored row, confirm the same test, the same claim and the same mutant intent at the base and the frozen head.
+For each re-anchored row whose record lacks `kind=adapt`, confirm the same test, the same claim and the same mutant intent at the base and the frozen head.
 Confirm that the paired `old` and `new` fields are the only changed fields of that row.
 For each tool re-anchor or restoration, require the generated record fields that the brief copies from the tool output.
-Confirm that those fields name the frozen head, the row ID, the expected count, an unchanged mutant and zero changed statements.
+Confirm that those fields name the frozen head, the row ID, the expected count and zero changed statements.
+For every record without `kind=adapt`, also confirm an unchanged mutant.
+For a record with `kind=adapt`, require the review brief to name the packet path and SHA-256, the decision path and SHA-256, the decision `head`, and the subject blob IDs at that `head` and at the frozen head.
+Confirm that the record's `adapt_sha256` and `decision_sha256` equal the brief's packet and decision SHA-256 values, and that the two subject blob IDs in the brief are equal.
+Use Read to confirm that the packet's `decision` names that decision path and SHA-256, and that the decision names this PR, the row ID, that `head` and the packet path.
+Use Read to confirm that the packet entry for the row equals the row's changed fields at the frozen head.
+Confirm that every changed field is a packet key other than `id`, that every other field is equal at the base and the frozen head, and that `head_old_count` equals `expected_count`.
+Then confirm that the new mutant and the designated test are not weaker than the base row.
 For each restored row, also confirm `restoration_base_equal=true` and `restoration_outside_equal=true`.
 For each retired row, confirm that the PR deletes the guarded code.
 Confirm that its `[[retired]]` table names a `replacement` row that guards the new code at least as tightly, or that a frozen CoC decision retires it without one.
