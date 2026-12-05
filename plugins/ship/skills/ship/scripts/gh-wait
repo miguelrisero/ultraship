@@ -184,7 +184,8 @@ temporary() {
     124) return 0 ;; # the 60-second cap stopped the call
     126 | 127) return 1 ;; # the command could not run, although the message names the timeout wrapper
   esac
-  grep -qiE 'HTTP 5[0-9]{2}|HTTP 429|rate.limit|connection|timeout|TLS|EOF|i/o' "$err"
+  # Match fixed gh phrases only: the error text also carries repository, branch and workflow names.
+  grep -qiE 'HTTP 5[0-9]{2}|HTTP 429|rate limit|RATE_LIMITED|i/o timeout|connection (refused|reset)|internet connection|TLS handshake|unexpected EOF' "$err"
 }
 
 err="$(mktemp)" || finish 70

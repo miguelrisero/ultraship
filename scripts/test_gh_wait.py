@@ -124,6 +124,10 @@ class GhWaitTests(unittest.TestCase):
                             (1, 'GraphQL: Could not resolve to a PullRequest with the number of 7.'),
                             (1, 'failed to run git: fatal: not a git repository (or any of the parent directories)'),
                             (1, 'could not find any workflows named ci.yml'),
+                            (1, "GraphQL: Could not resolve to a Repository with the name 'acme/mtls-gateway'."),
+                            (1, 'HTTP 404: Not Found (https://api.github.com/repos/acme/geofence-connection-pool)'),
+                            (1, 'could not find any workflows named timeout-check.yml'),
+                            (1, 'no pull requests found for branch "fix-timeout"'),
                             (4, 'To get started with GitHub CLI, please run:  gh auth login'),
                             (127, "timeout: failed to run command 'gh': No such file or directory")):
             for args, key, success in modes:
