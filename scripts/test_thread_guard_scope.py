@@ -84,12 +84,47 @@ class ThreadGuardScopeTests(unittest.TestCase):
             "printf \"it's gh\"; gh \"$subcommand\" graphql --input b.json",
             r"""printf "it's"; $'\x72esolveReviewThread'""",
         )
+        self.assert_refused_for_every_caller(commands)
+
+    def assert_refused_for_every_caller(self, commands):
         for command in commands:
             for caller in ('', 'ship:driver'):
                 with self.subTest(command=command, caller=caller):
                     self.assert_thread_refusal(command, caller)
             with self.subTest(command=command, caller='writer'):
                 self.assertEqual(self.decision(command, 'ship:writer--sol').get('permissionDecision'), 'deny')
+
+    def test_gh_subcommand_must_be_one_literal_word(self):
+        calls = (
+            'gh $(printf api) graphql --input b.json',
+            'gh "$sub" graphql --input b.json',
+            'gh ${X} graphql --input b.json',
+            'gh -R o/r $(printf api) graphql --input b.json',
+            'gh --repo o/r "$X" graphql --input b.json',
+            'gh ""api graphql --input b.json',
+            "gh a''pi graphql --input b.json",
+        )
+        self.assert_refused_for_every_caller(
+            (*(call + '; printf "%s" "unterminated gh' for call in calls), *calls[3:6]))
+
+    def test_dot_runner_after_a_command_prefix_stays_refused(self):
+        # A `.sh` file name keeps the existing script exemption that `bash ./x.sh` also gets.
+        self.assert_refused_for_every_caller((
+            '2>/dev/null . ./x && gh pr view 1',
+            'time -p . ./x; gh pr view 1',
+            'FOO=1 . ./x; gh pr view 1',
+            'if true; then . ./x; fi; gh pr view 1',
+        ))
+
+    def test_quoted_heredoc_that_a_shell_runs_keeps_the_scan(self):
+        body = 'echo "`gh pr view 7 --json title`"'
+        self.assert_refused_for_every_caller((
+            f"bash <<'EOF'\n{body}\nEOF",
+            ". /dev/stdin <<'EOF'\ngh pr view 7\nEOF",
+            *(f"cat > ../.scratch/tmp-bg/fix.sh <<'EOF'\n{body}\nEOF\n{run} ../.scratch/tmp-bg/fix.sh"
+              for run in ('bash', 'sh', 'zsh', '.', 'source')),
+            f"cat <<'EOF' > fix.sh\n{body}\nEOF\nchmod +x fix.sh && ./fix.sh",
+        ))
 
 
 if __name__ == '__main__':

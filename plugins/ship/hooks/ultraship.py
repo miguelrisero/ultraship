@@ -1054,12 +1054,28 @@ def heredoc_parts(command, *, require_complete=False):
     return ''.join(kept), bodies, bool(pending)
 
 
+# `cat` or `tee` writes a quoted heredoc to one literal file; the shell never expands such a body.
+QUOTED_FILE_HEREDOC = re.compile(
+    r'''[ \t]*(?:cd[ \t]+[\w./-]+[ \t]+&&[ \t]+)?(?:cat[ \t]+(?:>>?[ \t]*(?P<before>[\w./-]+)[ \t]+)?'''
+    r'''<<-?[ \t]*(?:'\w+'|"\w+"|\\\w+)(?:[ \t]+>>?[ \t]*(?P<after>[\w./-]+))?'''
+    r'''|tee[ \t]+(?:-a[ \t]+)?(?P<tee>[\w./-]+)[ \t]+<<-?[ \t]*(?:'\w+'|"\w+"|\\\w+)(?:[ \t]+>[ \t]*/dev/null)?)'''
+    r'''[ \t]*\n?''')
+
+
 def quoted_heredoc_shell(command):
-    """Split off the heredoc bodies when every delimiter is quoted, because the shell never expands such a body."""
+    """Split off heredoc bodies that `cat` or `tee` writes to a file which no later step runs through a shell."""
     kept, bodies, unclosed = heredoc_parts(command)
-    if unclosed or not bodies or not all(re.match(r'''<<-?[ \t]*['"\\]''', header[offset:])
-                                         for header, offset, _ in bodies):
+    if unclosed or not bodies:
         return command, ''
+    for header, _, _ in bodies:
+        match = QUOTED_FILE_HEREDOC.fullmatch(header)
+        written = match and (match['before'] or match['after'] or match['tee'])
+        if not written or match['before'] and match['after']:
+            return command, ''
+        name = re.escape(os.path.basename(written))
+        if re.search(rf'(?:\b(?:ba|z|da|k|mk|a)?sh|\bsource|(?<![\w./-])\.)\s+(?:-\S+\s+)*\S*?{name}\b'
+                     rf'|(?:^|[;&|(\n])\s*(?:\w+=\S*\s+)*\S*?{name}\b', kept.partition(header)[2]):
+            return command, ''
     return kept, ''.join(body for _, _, body in bodies)
 
 
@@ -2645,8 +2661,7 @@ def obfuscated_shell(command):
     """True when the text could run a program it never names: escapes, eval, a shell pipe or a variable command word."""
     return bool(re.search(r"\\[0-7xu]|\b(?:eval|source|exec|alias|xargs|parallel|env\s+-s)\b|git_config"
                           r"|--config-env|\|\s*(?:\S*/)?(?:ba|z|da|k|mk)?sh\b"
-                          r"|(?:^|[;&|(\n`]\s*|\bthen\s+|\bdo\s+)(?:\w+=\S*\s+)*[\"']?[$`]"
-                          r"|(?<![\w-])gh\s+[\"']?[$`]", command.casefold())
+                          r"|(?:^|[;&|(\n`]\s*|\bthen\s+|\bdo\s+)(?:\w+=\S*\s+)*[\"']?[$`]", command.casefold())
                 or re.search(r'(?:^|[;&|(\n]\s*)\.\s', command)
                 # A `git -c` setting can rewrite an alias, a hook or a pager, as GIT_CONFIG_* can.
                 or re.search(r'\bgit\b[^;&|\n]*\s(?:-c\s*|--config[=\s])\S+=', command)
@@ -2660,6 +2675,39 @@ THREAD_WRITE_REASONS = ('raw review-thread mutation', 'gh api write outside the 
                         'REST review-comment write or opaque endpoint')
 # `unresolveReviewThread` contains `resolveReviewThread`.
 THREAD_MUTATIONS = ('addpullrequestreviewthreadreply', 'addpullrequestreviewcomment', 'resolvereviewthread')
+# Words that can stand before a segment's command word.
+COMMAND_PREFIXES = ('!', '{', 'time', 'if', 'then', 'else', 'elif', 'do', 'while', 'until', 'exec', 'command',
+                    'builtin', 'nohup', 'env')
+# One raw shell word with its quotes, or a run of separators; an unmatched quote is skipped.
+SHELL_RAW_WORDS = (r'''(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|(?<=(?<!\\)[<>])&|&(?=>)|(?<=(?<!\\)>)\||[^\s'"\\;&|()])+'''
+                   r'''|(?:[;\n()]|(?<!(?<!\\)>)\||(?<!(?<!\\)[<>])&(?!>))+''')
+
+
+def gh_subcommand(raw_words):
+    """Return the subcommand after gh's literal global options: '' for none, None when shell text hides it."""
+    cursor = 0
+    while cursor < len(raw_words) and raw_words[cursor].startswith('-'):
+        width = 2 if raw_words[cursor] in ('-R', '--repo', '--hostname') else 1
+        if any(re.search(r'''[$`'"\\]''', word) for word in raw_words[cursor:cursor + width]):
+            return None
+        cursor += width
+    if cursor == len(raw_words):
+        return ''
+    return raw_words[cursor] if re.fullmatch(r'[A-Za-z][A-Za-z-]*', raw_words[cursor]) else None
+
+
+def literal_gh_subcommands(command):
+    """True when each gh word in the text names a plain subcommand other than `api`, or none."""
+    words = re.findall(SHELL_RAW_WORDS, command.replace('\\\n', ''))
+    for index, word in enumerate(words):
+        if gh_word(re.sub(r'''['"\\]''', '', word)):
+            following = words[index + 1:]
+            end = next((at for at, raw in enumerate(following) if all(char in ';&|\n()' for char in raw)),
+                       len(following))
+            subcommand = gh_subcommand(following[:end])
+            if subcommand is None or subcommand.casefold() == 'api':
+                return False
+    return True
 
 
 def thread_write_hard(command, reason):
@@ -2762,22 +2810,26 @@ def review_thread_scan(command, normalized, data_mode):
             start = end + 1
     if (names_gh and not ((data_command or data_mode) and re.search(r'\$\(|[<>]\(|`', command) is None)
             and not literal_pr_metadata_inspection(command)):
-        seen_gh = False
+        seen_gh, command_word, skip_target = False, True, False
         for index, token in enumerate(tokens):
             if token and all(char in ';&|\n()' for char in token):
-                seen_gh = False
+                seen_gh, command_word = False, True
                 continue
+            # `.` is the source builtin only as the command word; `find . -name x` passes it as a path.
+            dot = False
+            if skip_target:
+                skip_target = False
+            elif command_word:
+                if re.match(r'[0-9]*[<>]', token):
+                    skip_target = re.fullmatch(r'[0-9]*[<>]+', token) is not None
+                elif not (re.match(r'[A-Za-z_]\w*=', token) or token.startswith('-') or token in COMMAND_PREFIXES):
+                    command_word, dot = False, token == '.'
             if os.path.basename(token) == 'gh':
                 seen_gh = True
             if seen_gh:
                 continue
             shell = os.path.basename(token) in ('bash', 'sh', 'zsh', 'dash', 'ksh', 'ash', 'mksh', 'busybox')
-            # `.` is the source builtin only as a command word; `find . -name x` passes it as a path.
-            previous = tokens[index - 1] if index else ';'
-            shell = shell or token in ('eval', 'source') or token == '.' and (
-                all(char in ';&|\n()' for char in previous) or re.match(r'[A-Za-z_]\w*=', previous)
-                or previous in ('if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', 'time', 'command',
-                                'builtin', 'exec'))
+            shell = shell or token in ('eval', 'source') or dot
             if os.path.basename(token) in ('watch', 'ssh', 'su', 'script', 'runuser'):
                 return 'shell runner names gh'
             if os.path.basename(token) == 'env':
@@ -2793,9 +2845,8 @@ def review_thread_scan(command, normalized, data_mode):
                               and not tokens[index + 1].startswith(('/dev/', '/proc/'))):
                 return 'shell runner names gh'
     # Keep quote boundaries: GraphQL variables are literal only inside a single-quoted query value.
-    pattern = r'''(?:'[^']*'|"(?:\\.|[^"\\])*"|\\.|(?<=(?<!\\)[<>])&|&(?=>)|(?<=(?<!\\)>)\||[^\s'"\\;&|()])+|(?:[;\n()]|(?<!(?<!\\)>)\||(?<!(?<!\\)[<>])&(?!>))+'''
     segments, words = [], []
-    for match in re.finditer(pattern, command):
+    for match in re.finditer(SHELL_RAW_WORDS, command):
         raw = match[0]
         if all(char in ';&|\n()' for char in raw):
             segments.append(words)
@@ -2834,12 +2885,12 @@ def review_thread_scan(command, normalized, data_mode):
         if skip_target and names_gh:
             return 'review-thread guard parse failure'
         words = command_words
-        for index, (value, _) in enumerate(words[:-1]):
-            if os.path.basename(value) == 'gh':
-                subcommand, raw_subcommand = words[index + 1]
-                if (any(char.isspace() for char in subcommand)
-                        or re.search(r'[$`~*?\[{]', outside_single_quotes(raw_subcommand))):
-                    return 'review-thread guard parse failure'
+        # The parse resolved plain quotes here, so only expansion text keeps its raw form.
+        for index, (value, _) in enumerate(words):
+            if os.path.basename(value) == 'gh' and gh_subcommand([
+                    raw if re.search(r'[$`~*?\[{]', outside_single_quotes(raw)) else later
+                    for later, raw in words[index + 1:]]) is None:
+                return 'review-thread guard parse failure'
         if any(os.path.basename(value) == 'gh' for value, _ in words) and any(
                 re.search(r'[*?\[]|\{[^}]*?(?:,|\.\.)[^}]*\}',
                           re.sub(r'''('([^']*)'|"(?:\\.|[^"\\])*")''', '', raw))
@@ -3628,7 +3679,7 @@ def checks(data):
             if hard:
                 reason = hard
             elif (reason.startswith(PLAIN_UNREAD_REASONS) and not obfuscated_shell(command)
-                  or not could_build_api_call(command)):
+                  and literal_gh_subcommands(command) or not could_build_api_call(command)):
                 warn('S1', f'the review-thread guard could not read this command. Rule: {reason}. Reply to and '
                            'resolve review threads only through `skills/babysit/scripts/thread_reply.py`.')
                 reason = None
