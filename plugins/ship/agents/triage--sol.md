@@ -1,6 +1,6 @@
 ---
 name: triage--sol
-description: Classify CI failures, review-bot threads, and advisory Prelint decisions during babysit.
+description: Classify CI failures, review-bot threads, Better Review fallback findings, and advisory Prelint decisions during babysit.
 model: gpt-6.2-sol
 effort: xhigh
 tools: Read, Grep, Glob, LSP, WebFetch, WebSearch
