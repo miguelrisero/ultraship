@@ -3281,16 +3281,18 @@ def row_record(data, folder, workspace_fallback=False):
     missing_hint = ''
     if workspace_fallback and not os.path.lexists(record):
         cwd = Path(os.path.realpath(data.get('cwd') or os.getcwd()))
-        for workspace in (cwd, *cwd.parents):
-            if (workspace / '.scratch').is_dir():
-                candidate = workspace / '.scratch/ultraship' / folder / record.name
-                if os.path.lexists(candidate):
-                    record, workspace_record = candidate, True
-                else:
-                    missing_hint = f' The admission record can also live at {candidate}.'
-                break
-        else:
+        managed = Path(os.path.realpath(Path.home() / '.vk-worktrees/.bettercoding-workspaces'))
+        workspace = managed / cwd.relative_to(managed).parts[0] if managed in cwd.parents else None
+        if workspace is None:
+            workspace = next((p for p in (cwd, *cwd.parents) if (p / '.scratch').is_dir()), None)
+        if workspace is None:
             missing_hint = " A workspace record needs a `.scratch` folder at or above the reviewer's working directory."
+        else:
+            candidate = workspace / '.scratch/ultraship' / folder / record.name
+            if os.path.lexists(candidate):
+                record, workspace_record = candidate, True
+            else:
+                missing_hint = f' The admission record can also live at {candidate}.'
     unmet = f'Admission record {record} must exist and meet this condition: '
     if workspace_record:
         try:

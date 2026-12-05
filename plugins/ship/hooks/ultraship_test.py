@@ -651,7 +651,12 @@ class WorkspaceRowAdmissionTests(unittest.TestCase):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name).resolve()
-        self.workspace = self.root / 'workspace'
+        self.managed_parent = self.root / '.vk-worktrees/.bettercoding-workspaces'
+        self.env = {**os.environ, 'HOME': str(self.root), 'XDG_STATE_HOME': str(self.root / 'state')}
+        self.configure_workspace(self.root / 'workspace')
+
+    def configure_workspace(self, workspace):
+        self.workspace = workspace
         self.cwd = self.workspace / 'repo/nested'
         self.cwd.mkdir(parents=True)
         self.row = self.workspace / 'repo/tests/mutation/example.toml'
@@ -659,7 +664,6 @@ class WorkspaceRowAdmissionTests(unittest.TestCase):
         self.row.write_text('')
         self.record = self.workspace / '.scratch/ultraship/row-review/r1.json'
         self.record.parent.mkdir(parents=True)
-        self.env = {**os.environ, 'HOME': str(self.root), 'XDG_STATE_HOME': str(self.root / 'state')}
         self.payload = {'agent_type': 'ship:reviewer--sol', 'agent_id': 'r1', 'cwd': str(self.cwd),
                         'tool_name': 'Read', 'tool_input': {'file_path': str(self.row)}}
         self.fields = {'pr': 'https://github.com/example/repo/pull/1', 'agent_id': 'r1',
@@ -710,6 +714,60 @@ class WorkspaceRowAdmissionTests(unittest.TestCase):
         self.record.unlink()
         self.write_record(self.root / 'state/ultraship/row-review/r1.json')
         self.assertFalse(denied(hook('pre', self.payload, self.env)))
+
+    def test_managed_workspace_uses_only_its_root_scratch(self):
+        self.configure_workspace(self.managed_parent / 'lane')
+        inner = self.cwd.parent / '.scratch/ultraship/row-review/r1.json'
+        inner.parent.mkdir(parents=True)
+        self.write_record()
+        self.assertFalse(denied(hook('pre', self.payload, self.env)))
+        other = self.row.with_name('other.toml')
+        other.touch()
+        result = hook('pre', {**self.payload, 'tool_input': {'file_path': str(other)}}, self.env)
+        self.assertTrue(denied(result))
+        self.assertIn('the path equals one `row_files` entry',
+                      result['hookSpecificOutput']['permissionDecisionReason'])
+
+    def test_managed_workspace_does_not_fall_through(self):
+        self.configure_workspace(self.managed_parent / 'lane')
+        self.write_record(self.cwd.parent / '.scratch/ultraship/row-review/r1.json')
+        self.write_record(self.managed_parent / '.scratch/ultraship/row-review/r1.json')
+        for path in self.record.parents[:3]:
+            path.rmdir()
+        result = hook('pre', self.payload, self.env)
+        self.assertTrue(denied(result))
+        reason = result['hookSpecificOutput']['permissionDecisionReason']
+        self.assertIn(str(self.record), reason)
+
+    def test_managed_workspace_resolves_parent_and_cwd(self):
+        self.configure_workspace(self.root / 'physical/lane')
+        self.managed_parent.parent.mkdir()
+        self.managed_parent.symlink_to(self.workspace.parent, target_is_directory=True)
+        self.write_record()
+        (self.cwd.parent / '.scratch').mkdir()
+        alias_cwd = self.managed_parent / 'lane/repo/nested'
+        self.assertFalse(denied(hook('pre', {**self.payload, 'cwd': str(alias_cwd)}, self.env)))
+
+    def test_same_named_workspace_parent_elsewhere_preserves_nearest_scratch(self):
+        self.configure_workspace(self.root / 'other/.vk-worktrees/.bettercoding-workspaces/lane')
+        inner = self.cwd.parent / '.scratch/ultraship/row-review/r1.json'
+        self.write_record()
+        inner.parent.mkdir(parents=True)
+        self.assertTrue(denied(hook('pre', self.payload, self.env)))
+        self.write_record(inner)
+        self.assertFalse(denied(hook('pre', self.payload, self.env)))
+
+    def test_expired_shared_record_takes_precedence(self):
+        self.configure_workspace(self.managed_parent / 'lane')
+        self.write_record()
+        shared = self.root / 'state/ultraship/row-review/r1.json'
+        self.write_record(shared, expires_at='2000-01-01T00:00:00Z')
+        result = hook('pre', self.payload, self.env)
+        self.assertTrue(denied(result))
+        reason = result['hookSpecificOutput']['permissionDecisionReason']
+        self.assertIn(str(shared), reason)
+        self.assertIn('later than now and at most 4 hours ahead', reason)
+        self.assertNotIn(str(self.record), reason)
 
     def metadata_entry(self):
         content = b'{"length": 0}'
