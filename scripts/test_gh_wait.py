@@ -350,8 +350,8 @@ class GhWaitTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_briefs_carry_the_no_poll_rule(self):
-        rule = ('Never poll GitHub: start gh-wait once with Bash run_in_background, end the turn, '
-                'and batch several waits into one background call.')
+        rule = ('Never poll GitHub: start gh-wait once with Bash run_in_background and end the turn. '
+                'Batch only waits on different PRs that gate the same next action.')
         block = (ROOT / 'plugins/ship/skills/ship/references/owner-decisions.md').read_text().split(
             '## Helper standing request\n', 1)[1].split('```text\n', 1)[1].split('\n```', 1)[0]
         self.assertIn(rule, block)
