@@ -64,9 +64,10 @@ Require green CI and all merge gates on the pushed head before `/merge`.
 3. **Collect.** Read one failed log once per failure with `gh run view <run-id> --log-failed`. List threads with `bash "${CLAUDE_SKILL_DIR}/scripts/threads.sh" <PR>`. Read full comments with `python3 "${CLAUDE_SKILL_DIR}/scripts/thread_reply.py" read <PR-URL> <thread-id>` using an ID from `threads.sh` for this PR.
    Save each failed log to `<run-scratch>/ci/<run-id>.log`, and list that path under Readable files in the triage brief.
    Save each thread read to `<run-scratch>/threads/<thread-id>.json`, and list that path under Readable files too.
+   Save a [Better Review fallback](#better-review) comment to `<run-scratch>/fallback/<comment-id>.md`, and list that path under Readable files too. Each of its findings is one item for triage and the fix round.
    Collect [Prelint decisions](#prelint-decisions) separately as advisory evidence.
 4. **Triage.** Give the failures and threads to `ship:triage--sol`. It returns `real`, `false-positive`, `duplicate`, `already-fixed`, or blocked scope for each item, with evidence. Label the Prelint evidence and outcomes as separate advisory items in the brief.
-5. **Fix.** Collect every failing check and every unresolved thread before the fix. Send all `real` items from those sources to `ship:writer--sol` as one batch. Apply the [roster](../ship/references/roster.md) when the writer is unavailable. Rerun the affected tests, unless the brief bans local test execution; then CI reruns them. Push once for the round. Never push a partial batch.
+5. **Fix.** Collect every failing check, every unresolved thread and every fallback finding before the fix. Send all `real` items from those sources to `ship:writer--sol` as one batch. Apply the [roster](../ship/references/roster.md) when the writer is unavailable. Rerun the affected tests, unless the brief bans local test execution; then CI reruns them. Push once for the round. Never push a partial batch.
 6. **Answer every thread.** Reply with the fix commit or the refuting evidence, then resolve the thread.
    Take each thread ID only from `threads.sh` output for this PR; never build or guess one.
    Save the reply as a UTF-8 file under `.scratch/` in the physical current directory or under `../.scratch/`.
@@ -85,10 +86,13 @@ Require green CI and all merge gates on the pushed head before `/merge`.
 - The bot login is `betterreview`. Resolve its threads yourself; the bot does not resolve them.
 - In repositories where a push starts a run automatically, do not post a trigger. Elsewhere, post a comment whose whole body is `/better-review`, optionally followed by one of `full`, `rerun`, or `default`. Any other text stops the trigger.
 - Coverage is a `better-review/review` check with conclusion `success` on the current head. A `neutral` conclusion is not coverage; trigger a new run when the head did not move.
-- Infrastructure fallback (CoC decision of 2026-12-05 under the CoC CI/CD and tooling grant): the latest Better Review run on the current head may end without findings because of a credential, quota, runner or timeout failure. Read that run's failed log once to classify it.
-  - Coverage is then a PR comment on that head from an independent reviewer, not the PR author or a writer.
-  - The comment names the full head SHA and gives named findings, or an explicit `none`, for each of correctness, security, tenancy, tests, and contract or migration drift.
-  - Its findings go through triage and the fix round. A Better Review run that produces findings keeps the Better Review gate.
+- Infrastructure fallback. The CoC decided this rule on 2026-12-05 under the CoC CI/CD and tooling grant.
+  - When it applies: the latest `better-review/review` check on the current head has completed with conclusion `failure`, `timed_out`, `cancelled` or `action_required`. Its summary or log names a credential, quota, runner or timeout failure and lists no findings.
+  - It never applies to a `neutral`, `skipped`, queued or in-progress check, or to an expired custody window. Any Better Review run on that head that produced findings rules it out; require a `success` run.
+  - Coverage: the driver dispatches one `ship:reviewer--*` seat that differs from the PR author and every writer. The seat reviews the full PR diff from the merge base to that head.
+  - The seat covers correctness, security, tenancy, tests, and contract or migration drift. For each area it names its findings or states `none`.
+  - The driver posts the seat's result verbatim as one PR comment. The comment names the full head SHA, the seat, its agent ID and the failed check.
+  - The driver records the seat, the head and the comment URL in the run board.
 
 ## Prelint decisions
 
@@ -130,6 +134,6 @@ Never use a path grep to find migration conflicts.
 
 ## Done
 
-Require passing pre-command CI, an empty `threads.sh` result, and successful Better Review on the exact head, or its infrastructure fallback, where its workflow exists. Apply the queue check rule above for checks that start after `/merge`.
+Require passing pre-command CI, an empty `threads.sh` result, and successful Better Review, or its recorded infrastructure fallback, on the exact head where its workflow exists. Each fallback finding needs a recorded disposition with the fix commit or the refuting evidence. Apply the queue check rule above for checks that start after `/merge`.
 If this run returned a ready PR to draft, obtain independent review on the new head. Restore ready status only with authority after the [readiness gates](../ship/SKILL.md#completion-gate) pass. If another Ship step, authority, or evidence is pending, give the driver the exact head and pending ready transition. Report the PR as draft until GitHub confirms ready status.
 Apply the [ready-state integration check](#ready-state-integration-check) in Push boundary before `/merge` for a protected-row PR in `bettergroupinc/patricia-monorepo` whose last push happened while it was a draft.
