@@ -3,19 +3,22 @@ import importlib.util
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 GH_WAIT = ROOT / 'plugins/ship/skills/ship/scripts/gh-wait'
+REAL_SLEEP = shutil.which('sleep')
 spec = importlib.util.spec_from_file_location('bounded_loops', ROOT / 'scripts/test_bounded_loops.py')
 bounded_loops = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(bounded_loops)
 
-# Each call takes the next queued `<exit code>|<JSON>` line for its key; the last line repeats.
+# Each call takes the next queued `<exit code>|<JSON>[|<error>]` line for its key; the last line repeats.
 # The fake applies the caller's --jq filter as gh does, so the script's filters run too.
-# A nonzero code prints an error and exits with that code, after the JSON when the line has one.
+# A nonzero code prints the error, by default an HTTP 502, after the JSON when the line has one.
 FAKE_GH = r'''#!/bin/sh
 printf '%s\n' "$*" >> "$GH_FAKE/calls"
 case "$*" in
@@ -33,9 +36,12 @@ for argument in "$@"; do
   previous=$argument
 done
 code=${line%%|*}
-body=${line#*|}
+rest=${line#*|}
+body=${rest%%|*}
+error=${rest#"$body"}
+error=${error#|}
 [ -z "$body" ] || printf '%s\n' "$body" | jq -r "$filter"
-[ "$code" = 0 ] || echo 'HTTP 502: fake outage' >&2
+[ "$code" = 0 ] || echo "${error:-HTTP 502: fake outage}" >&2
 exit "$code"
 '''
 # The fake sleep records its argument and returns at once; the fake timeout records its cap and runs the command.
@@ -104,22 +110,39 @@ class GhWaitTests(unittest.TestCase):
         self.assert_exit(result, 0, 'merged 7')
         self.assertIn('PR 7: read failed: HTTP 502: fake outage', result.stdout)
 
-    def test_a_failed_first_read_exits_4_at_once(self):
-        for args, key, success in (
+    def test_first_read_errors(self):
+        modes = (
             (['merged', '7'], 'pr', MERGED),
             (['check', '7', 'better-review/review'], 'pr', checks('SUCCESS', 'pass')),
             (['run', '5'], 'run', RUN % ('completed', 'success')),
             (['run', '--workflow', 'ci.yml', '--commit', 'abc123'], 'run', LIST % ('completed', 'success')),
             (['deploy', 'o/r', 'abc123', 'Preview'], 'deploy', '0|[{"id":3}]'),
-        ):
-            with self.subTest(args=args):
-                result, calls = self.wait(args, {key: [FAILED, success], 'status': [STATUS % 'success']})
-                self.assert_exit(result, 4, ' '.join(args))
-                self.assertIn('first read failed: HTTP 502: fake outage', result.stdout)
-                self.assertEqual(len(calls), 1)
+        )
+        # Wrong access or a missing target ends the wait at once.
+        for error in ('HTTP 404: Not Found', 'HTTP 401: Bad credentials', 'HTTP 403: Resource not accessible',
+                      'GraphQL: Could not resolve to a PullRequest with the number of 7.',
+                      'no pull requests found for branch "7"'):
+            for args, key, success in modes:
+                with self.subTest(error=error, args=args):
+                    result, calls = self.wait(args, {key: [f'1||{error}', success], 'status': [STATUS % 'success']})
+                    self.assert_exit(result, 4, ' '.join(args))
+                    self.assertIn(f'first read failed: {error}', result.stdout)
+                    self.assertEqual(len(calls), 1)
+        # A transient error on the first read retries like any later read.
+        for error in ('HTTP 502: Bad Gateway', 'HTTP 429: Too Many Requests',
+                      'HTTP 403: API rate limit exceeded for user', 'dial tcp: i/o timeout'):
+            for args, key, success in modes:
+                with self.subTest(error=error, args=args):
+                    result, calls = self.wait(args, {key: [f'1||{error}', success], 'status': [STATUS % 'success']})
+                    self.assert_exit(result, 0, ' '.join(args))
+                    self.assertIn(f'read failed: {error}', result.stdout)
+                    self.assertNotIn('first read failed', result.stdout)
 
-    def test_later_failed_reads_never_count_as_success(self):
+    def test_failed_reads_never_count_as_success(self):
         result, calls = self.wait(['merged', '7'], {'pr': [OPEN, FAILED]}, timeout='2')
+        self.assert_exit(result, 124, 'merged 7')
+        self.assertGreater(len(calls), 2)
+        result, calls = self.wait(['merged', '7'], {'pr': [FAILED]}, timeout='2')
         self.assert_exit(result, 124, 'merged 7')
         self.assertGreater(len(calls), 2)
 
@@ -145,6 +168,10 @@ class GhWaitTests(unittest.TestCase):
         result, _ = self.wait(args, {'pr': [checks('IN_PROGRESS', 'pending'), FAILED, checks('SUCCESS', 'pass')]})
         self.assert_exit(result, 0, 'check 7 better-review/review')
         self.assertIn('read failed', result.stdout)
+        # gh fails with "no checks reported" before any check exists; that is an absent check.
+        result, _ = self.wait(args, {'pr': ["1||no checks reported on the 'feat' branch", checks('SUCCESS', 'pass')]})
+        self.assert_exit(result, 0, 'check 7 better-review/review')
+        self.assertEqual(result.stdout.splitlines()[:-1], [f'{label}: not reported yet', f'{label}: pass SUCCESS'])
         # gh can exit nonzero while checks are pending or failing; the printed rows still count.
         result, _ = self.wait(args, {'pr': [checks('IN_PROGRESS', 'pending', code=8), checks('SUCCESS', 'pass', code=8)]})
         self.assert_exit(result, 0, 'check 7 better-review/review')
@@ -237,6 +264,40 @@ class GhWaitTests(unittest.TestCase):
                 self.assertEqual(self.lines('watch-env'), ['Merge Queue Gate'])
                 self.assertEqual(calls, [])
 
+    def test_checks_stops_its_child_when_stopped(self):
+        scripts = self.fake / 'scripts'
+        scripts.mkdir()
+        script = Path(shutil.copy2(GH_WAIT, scripts / 'gh-wait'))
+        pid_file = self.fake / 'child.pid'
+        (scripts / 'watch-checks.sh').write_text(
+            f'#!/usr/bin/env bash\nprintf "%s\\n" "$$" > "$GH_FAKE/child.pid"\nexec {REAL_SLEEP} 30\n')
+        env = {**os.environ, 'PATH': f'{self.fake}{os.pathsep}{os.environ["PATH"]}', 'GH_FAKE': str(self.fake)}
+        wait = subprocess.Popen([str(script), 'checks', '12'], env=env, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True)
+        child = None
+        try:
+            deadline = time.monotonic() + 10
+            while not pid_file.exists() or not pid_file.read_text().strip():  # bound: the deadline assert exits
+                self.assertLess(time.monotonic(), deadline, 'watch-checks.sh never started')
+                time.sleep(0.05)
+            child = int(pid_file.read_text())
+            time.sleep(0.2)  # gh-wait records the child PID right after it starts the child.
+            wait.send_signal(signal.SIGTERM)
+            out, _ = wait.communicate(timeout=10)
+            self.assertEqual(wait.returncode, 143)
+            self.assertEqual(out.splitlines()[-1], 'gh-wait checks 12 exit 143')
+            with self.assertRaises(ProcessLookupError):
+                os.kill(child, 0)
+        finally:
+            if wait.poll() is None:
+                wait.kill()
+                wait.communicate(timeout=10)
+            if child is not None:
+                try:
+                    os.kill(child, signal.SIGKILL)
+                except ProcessLookupError:
+                    pass
+
     def test_cadence_and_read_cap(self):
         defaults = {'GH_WAIT_INTERVAL': None, 'GH_WAIT_TIMEOUT': None}
         result, _ = self.wait(['merged', '7'], {'pr': [OPEN, OPEN, MERGED]}, **defaults)
@@ -263,12 +324,18 @@ class GhWaitTests(unittest.TestCase):
             with self.subTest(args=args):
                 result, calls = self.wait(args)
                 self.assertEqual(result.returncode, 64, result.stdout + result.stderr)
+                self.assertEqual(result.stdout.splitlines(), [' '.join(['gh-wait', *args, 'exit', '64'])])
                 self.assertEqual(calls, [])
         for name, value in (('GH_WAIT_INTERVAL', 'x'), ('GH_WAIT_TIMEOUT', '-1'), ('GH_WAIT_TIMEOUT', '08')):
             with self.subTest(**{name: value}):
                 result, calls = self.wait(['merged', '1'], **{name: value})
-                self.assertEqual(result.returncode, 64, result.stdout + result.stderr)
+                self.assert_exit(result, 64, 'merged 1')
                 self.assertEqual(calls, [])
+
+    def test_mktemp_failure_exits_70_with_the_final_line(self):
+        result, calls = self.wait(['merged', '7'], {'pr': [MERGED]}, TMPDIR=str(self.fake / 'missing'))
+        self.assert_exit(result, 70, 'merged 7')
+        self.assertEqual(calls, [])
 
     def test_briefs_carry_the_no_poll_rule(self):
         rule = ('Never poll GitHub: start gh-wait once with Bash run_in_background, end the turn, '
