@@ -43,6 +43,7 @@ An explicit repository-root path does not authorize broader discovery.
 
 Start normal plans with `ship:planner--opus`. Follow the normal planner chain in the [roster](roster.md).
 Start important and P0 plans with `ship:planner--fable52`, then follow the important planner chain in the [roster](roster.md). Apply the [important planning gate](#important-planning) only to important plans.
+When every planner in the plan class's chain is unavailable, run the optional [Neon seat](neon-seat.md) as the last planner fallback. A Neon plan takes the same premise checks and plan review as any plan.
 Give the planner the objective, constraints, and evidence paths. Freeze its output in the run scratch file:
 
 - Slices in build order, each with files, a test, and an acceptance check.
