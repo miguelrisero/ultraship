@@ -81,7 +81,7 @@ run_counts() {
   [ -z "$skipped" ] || { printf '%s\n' "$1" >>"$skips"; return 1; }
 }
 
-while :; do
+while :; do # bound: the start and remaining deadlines exit the loop
   state="$(gh pr view "$pr" --json mergeable,mergeStateStatus --jq '.mergeable + " " + .mergeStateStatus' 2>/dev/null || true)"
   if grep -qE 'CONFLICTING|DIRTY' <<<"$state"; then
     echo "branch conflicts with $(printf '%b' "${base//%/\\x}"); CI will not start"
