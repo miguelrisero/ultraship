@@ -1504,16 +1504,26 @@ class HookTests(unittest.TestCase):
         self.write_record()
         writer_cwd = self.root / 'writer'
         writer_cwd.mkdir()
-        payload = {'agent_type': 'ship:writer--sol', 'agent_id': 'agent-1', 'cwd': str(writer_cwd),
-                   'tool_name': 'Bash', 'tool_input': {'command': self.command}}
         hook_path = ROOT / 'plugins/ship/hooks/ultraship.py'
 
-        def run_hook():
+        def run_hook(command=self.command):
+            payload = {'agent_type': 'ship:writer--sol', 'agent_id': 'agent-1', 'cwd': str(writer_cwd),
+                       'tool_name': 'Bash', 'tool_input': {'command': command}}
             return subprocess.run([sys.executable, '-I', str(hook_path), 'pre'], cwd=writer_cwd,
                                   env={**os.environ, 'XDG_STATE_HOME': str(state_home)},
                                   input=json.dumps(payload), text=True, capture_output=True, check=True, timeout=10).stdout
 
         self.assertEqual(run_hook(), '')
+        driver = (ROOT / 'plugins/ship/agents/driver.md').read_text(encoding='utf-8')
+        block, fence, _ = driver.partition('\n```row-handoff\n')[2].partition('\n```\n')
+        self.assertTrue(fence)
+        commit_form = 'git -C <worktree> commit -m <message> -- <row file>'
+        self.assertIn(f'`{commit_form}`', block)
+        command = commit_form.replace('<worktree>', str(self.root)).replace('<message>', 'row')
+        output = run_hook(command.replace('<row file>', str(self.row)))
+        decision = json.loads(output)['hookSpecificOutput'] if output else {}
+        self.assertNotEqual(decision.get('permissionDecision'), 'deny', decision.get('permissionDecisionReason'))
+
         self.record.unlink()
         denied = json.loads(run_hook())['hookSpecificOutput']
         self.assertEqual(denied['permissionDecision'], 'deny')
