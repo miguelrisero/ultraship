@@ -6,7 +6,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 LOOP = re.compile(r'(?:^\s*|[;&|(`\'"{]\s*|\b(?:then|do|else)\s+)'
                   r'(?:until\s|while\s+(?::|true)(?:\s|;|$)|while\s.*\bsleep\b)')
-BOUND = re.compile(r'\btimeout\s+\S|#\s*bound:\s*\S')
+BOUND = re.compile(r'\btimeout\s+\S.*\b(?:until|while)\s|#\s*bound:\s*\S')
 FENCE = re.compile(r'^\s*(```|~~~)')
 INLINE = re.compile(r'`([^`\n]+)`')
 
@@ -58,6 +58,7 @@ class BoundedLoopTests(unittest.TestCase):
             '```\n{ until x; do sleep 1; done; }\n```': 1,
             '```\nwhile kill -0 "$pid"; do sleep 5; done\n```': 1,
             '```\nwhile ! gh pr checks 1; do sleep 60; done\n```': 1,
+            '```\nuntil timeout 10 curl -sf x; do sleep 2; done\n```': 1,
             '```\ntimeout -k 10 600 bash -c \'until test -f out; do sleep 5; done\'\n```': 0,
             'Keep lanes pending until the gate passes.': 0,
         }

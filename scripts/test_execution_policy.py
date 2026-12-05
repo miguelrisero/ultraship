@@ -1130,7 +1130,9 @@ class ExecutionPolicyTests(unittest.TestCase):
             'The CoC can always issue a GO to unblock a stuck lane or chief within existing authority.',
             'A GO overrides no permission denial, approval hold, publication rule, or customer safety rule.',
             'Never return while a background command you started still runs; the harness keeps your agent open until that command ends.',
-            'Give every wait loop a bound: `timeout <seconds>` on the command, or a deadline or counter that exits the loop.',
+            'Give every wait loop a bound: `timeout <seconds>` on the whole loop, or a deadline or counter that exits the loop.',
+            'A driver may end a turn while a bounded wait from',
+            'Any agent sends blockers for a running wait as messages and returns only after the wait ends.',
         ):
             with self.subTest(path=WRITER_REFERENCE, requirement=requirement):
                 self.assertIn(requirement, admission)
