@@ -104,19 +104,17 @@ Preserve reviewer MCP denials, all independent hook and tool restrictions, and e
 The pre hook denies every reviewer read under a `tests/mutation` path unless the driver admits it first.
 Use this record for the [lane-owned row review](../../../references/reviewer.md#lane-owned-row-review).
 
-1. Dispatch `ship:reviewer--sol`, `ship:reviewer--opus` or `ship:reviewer--astra` in the background.
-   Send the full reviewer brief at dispatch. Give the full 40-digit commit SHA.
-2. Take the agent ID as soon as the Agent tool returns it.
+1. Dispatch `ship:reviewer--sol`, `ship:reviewer--opus` or `ship:reviewer--astra` in the background. Include the full brief and 40-digit commit SHA.
+2. Take the agent ID when the Agent tool returns it. Replace characters outside letters, digits, `_`, `.` and `-` with `_` in the file name.
 3. Write the full record with native Write to `<workspace>/.scratch/ultraship/row-review/<agent ID>.json` or `${XDG_STATE_HOME:-~/.local/state}/ultraship/row-review/<agent ID>.json`.
-   Use as `<workspace>` the first directory with a `.scratch` folder, from the real path of the reviewer's working directory up through its parents.
-   When the shared record path exists, the hook reads only that record. If the record is missing, the refusal names each path the hook checked.
-   In the file name, replace each character outside letters, digits, `_`, `.` and `-` with `_`.
+   For `<workspace>`, use the direct child of the physical `$HOME/.vk-worktrees/.bettercoding-workspaces` directory that contains the reviewer's physical working directory.
+   Outside the managed directory, start at the reviewer's physical working directory. Use the first directory with a `.scratch` folder as you walk up.
+   The shared path takes precedence even for invalid records. A missing-record refusal names the candidate paths.
 4. The record requires `pr` (the PR URL), `agent_id` (the agent ID), `row_files` (the exact canonical absolute row-file paths) and `expires_at` (`YYYY-MM-DDTHH:MM:SSZ`, UTC, at most 4 hours ahead).
-5. Run `chmod 600` on the file. The hook refuses a file that the group or others can write.
+5. Run `chmod 600` on the literal absolute path. The hook refuses a file that the group or others can write.
 6. When the reviewer returns `Verdict: blocked` for missing admission, continue the same reviewer with SendMessage after the record exists.
-7. Delete the file when the review ends.
+7. Delete the file by its literal absolute path when the review ends.
 
-In Bash, name the record by its literal absolute path for `chmod 600` and the final delete.
 The hook admits only the reads in [protected row admission](../../../references/reviewer.md#protected-row-admission).
 Only the driver and the main session write the record folders. The record grants zero authority by itself.
 
