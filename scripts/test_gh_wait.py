@@ -357,7 +357,9 @@ class GhWaitTests(unittest.TestCase):
         self.assertIn(rule, block)
         template = (ROOT / 'plugins/chief/skills/run/references/dispatch.md').read_text().split(
             '## Brief template\n', 1)[1].split('```text\n', 1)[1].split('\n```', 1)[0]
-        self.assertIn(rule, template)
+        for line in block.splitlines():
+            with self.subTest(template_line=line):
+                self.assertIn(line, template)
         for name in ('agents/driver.md', 'agents/driver--sol.md', 'references/writer.md'):
             with self.subTest(name=name):
                 self.assertIn(rule, (ROOT / 'plugins/ship' / name).read_text())

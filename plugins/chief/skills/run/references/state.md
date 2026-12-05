@@ -46,7 +46,7 @@ Treat missing or inconclusive process evidence as unknown.
 Confirm the original agent stopped before you replace it.
 Continue each existing agent with its native ID when the session supports it. If an ID cannot resume across sessions, first preserve WIP and recover the frozen contract, files, and completed evidence before creating a replacement. Record that replacement explicitly.
 
-An external-only wait records the exact CI/deploy identity, current SHA, expected completion, and next command. The chief owns a harness-supported completion wake. Include failure and timeout among actionable terminal results. When a run is superseded, follow its replacement. Verify external state before loading a lane's full context. Avoid short polling of harness-tracked agents; their completion notification supplies the result.
+An external-only wait records the exact CI/deploy identity, current SHA, expected completion, and next command. The chief owns the completion wake: one `gh-wait` call from the installed ship plugin's `skills/ship/references/ci-and-locks.md`, started once with Bash `run_in_background: true`. Never poll GitHub between wakes. Include failure and timeout among actionable terminal results. When a run is superseded, follow its replacement. Verify external state before loading a lane's full context. Avoid short polling of harness-tracked agents; their completion notification supplies the result.
 
 When no durable scheduler exists, report the pending external run and saved continuation honestly. A stopping shell watcher cannot establish reliable monitoring. Surface overdue waits and keep other eligible work moving.
 
