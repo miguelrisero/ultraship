@@ -18,7 +18,7 @@ Compute completeness, the required seats and the majority verdict without the op
 List a present Neon response under Seats with its vote and findings as evidence, or list `Neon skipped (<reason>)`.
 Keep unresolved P0 findings prominent in the decision and action plan.
 Mark the verdict `provisional` for an incomplete panel.
-Use `UNAVAILABLE` when zero required seats complete; provide the failure and recovery action. A Neon response alone never forms a verdict.
+Use `UNAVAILABLE` when zero required seats return a valid response; provide the failure and recovery action. A Neon response alone never forms a verdict.
 Never represent an incomplete panel as full consensus or successful completion.
 
 ## Report contract

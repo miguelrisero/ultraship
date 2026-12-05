@@ -21,7 +21,7 @@ Do steps 1 and 2 before the launch message.
    - Role contract for panels: the severity scale and verdict words in the [reviewer contract](../../../references/reviewer.md). For planning: the return list in the [planner](../../../agents/planner--opus.md) body, with slices and their tests, and premises and their falsifiers. For research: the return order in the [researcher](../../../agents/researcher--luna.md) body.
    - Pass the brief only through this file: inline brief text runs its backtick spans as shell commands.
    - Make a new empty `<seat-dir>` for each run.
-   - Give Neon the readable paths of the other seats, as directories that contain no `tests/mutation/` directory, plus explicit files. Pass resolved absolute paths. Leave out each path that the wrapper refuses under the council skill's rules.
+   - Give Neon the readable paths of the other seats. Pass resolved absolute paths. Leave out each path that the wrapper refuses under the council skill's rules.
    - The wrapper hides every `tests/mutation` and `.git` folder with a tmpfs and refuses symlinks named like them. That is the guard for protected content.
 3. Start the seat with Bash `run_in_background: true`, in the same message as the other seats:
 
@@ -43,4 +43,5 @@ Never retry the seat or extend the wait. The seat's absence never changes a verd
 Treat Neon findings like the findings of any panel seat: they go through the same selection and verification.
 A Neon vote or finding alone never changes a verdict.
 A Neon finding counts only at the severity that another seat or `ship:reviewer--sol` confirms.
-The `ship:reviewer--sol` confirmation is the selection read of [step 6](pipeline.md#6-select-findings).
+For a high panel, the `ship:reviewer--sol` confirmation is the selection read of [step 6](pipeline.md#6-select-findings).
+For a final panel, give each Neon-only P0 or P1 to `ship:reviewer--sol` in one selection read before step 7.
