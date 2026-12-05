@@ -145,7 +145,7 @@ The hook admits only this command, from its own plugin, for a writer with a matc
 Then append, in this order and only when needed:
 - ` --restoration <commit>` with the full restoration commit SHA on the restore step;
 - ` --pairs <absolute path> --pairs-sha256 <SHA-256>` when the PR rewrote the anchor text and a frozen CoC pair file in the CoC workspace's `.scratch/coc/rows/` supplies the head pair;
-- ` --adapt <absolute path> --adapt-sha256 <SHA-256>` in place of `--restoration` and `--pairs`, when the PR's own change removed, moved or rewrote the mutant site and a frozen CoC adapt packet supplies the new mutant;
+- ` --adapt <absolute path> --adapt-sha256 <SHA-256>` in place of `--restoration` and `--pairs`, when the PR's own change removed, moved or rewrote the mutant site and a frozen CoC adapt packet supplies the new mutant, or deleted or renamed the designated test while the mutant re-anchors unchanged and the packet repeats the derived pair with a new `test` or `failure_contains`;
 - ` --receipt-dir <absolute path>` when the lane may write only inside its workspace.
 
 The tool reads the pair file only when it is canonical, single-link, read-only, at most 1 MiB and matches the SHA-256: a JSON object whose `row_file` equals `--row-file`, with exactly one `rows` entry for the row ID, keyed exactly `id`, `old` and `new`.
