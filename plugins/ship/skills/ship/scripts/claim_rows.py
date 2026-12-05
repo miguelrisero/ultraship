@@ -13,8 +13,10 @@ ROW_CELL = re.compile(r'`([^`#\s\x00-\x1f\x7f]+)#([^`#\s\x00-\x1f\x7f]+)`')
 # Each claim state names the rows-file tables that may hold its row ID; [[row]] and [[hand_run]] share one namespace.
 STATES = {'current': ('row', 'hand_run'), 'refuted': ('row', 'hand_run'), 'retired': ('retired',)}
 FENCE = re.compile(r' {0,3}(`{3,}|~{3,})')
-# A table ends at a blank line or where another block starts: a heading, quote or list item here, or a fence.
-BLOCK_START = re.compile(r' {0,3}(?:#|>|[-*+](?:\s|$)|\d+\.(?:\s|$))')
+COMMENT = re.compile(r' {0,3}<!--')
+# A table ends at a blank line or where another block starts: a heading, quote, HTML block, list item or
+# thematic break here, or a fence.
+BLOCK_START = re.compile(r' {0,3}(?:#|>|<|[-*+](?:\s|$)|\d+[.)](?:\s|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$)')
 
 
 def cells(line):
@@ -33,12 +35,13 @@ def fence_open(line):
     return match[1] if match and not (match[1][0] == '`' and '`' in line[match.end():]) else None
 
 
-def inventory_tables(body):
-    """Yield (line number, lowercase header cells, [(line number, cells)]) for each rendered claim inventory table."""
-    # A table inside an HTML comment does not render; keep the comment's newlines so line numbers stay correct.
-    body = re.sub(r'<!--.*?(?:-->|\Z)', lambda span: '\n' * span[0].count('\n'), body, flags=re.S)
+def inventory_tables(body, number):
+    """Yield (location, lowercase header cells, [(location, cells)]) for each rendered claim inventory table.
+
+    A location is `<number>:<line>`: the body file's position on the command line and the line, both from 1.
+    """
     lines = body.splitlines()
-    index, fence = 0, None
+    index, fence, comment = 0, None, False
     while index < len(lines):
         line = lines[index]
         index += 1
@@ -46,6 +49,11 @@ def inventory_tables(body):
             close = FENCE.fullmatch(line.rstrip())
             if close and close[1][0] == fence[0] and len(close[1]) >= len(fence):
                 fence = None
+            continue
+        # An HTML comment block hides its tables; it closes on the first `-->` after its opener, maybe on the same line.
+        opener = COMMENT.match(line)
+        if comment or opener:
+            comment = '-->' not in line[0 if comment else opener.end():]
             continue
         fence = fence_open(line)
         header = [cell.lower() for cell in cells(line)]
@@ -57,19 +65,21 @@ def inventory_tables(body):
         entries = []
         while (index < len(lines) and lines[index].strip()
                and not BLOCK_START.match(lines[index]) and not fence_open(lines[index])):
-            entries.append((index + 1, cells(lines[index])))
+            entries.append((f'{number}:{index + 1}', cells(lines[index])))
             index += 1
-        yield start, header, entries
+        yield f'{number}:{start}', header, entries
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    for name in ('worktree', 'head', 'body-file'):
+    for name in ('worktree', 'head'):
         parser.add_argument('--' + name, required=True)
+    # The PR body and each overflow claim comment come as separate files, so no table or fence spans two of them.
+    parser.add_argument('--body-file', action='append', required=True)
     args = parser.parse_args()
-    if not (os.path.isabs(args.worktree) and os.path.isabs(args.body_file)
+    if not (os.path.isabs(args.worktree) and all(map(os.path.isabs, args.body_file))
             and re.fullmatch(r'[0-9a-f]{40}', args.head)):
-        print('usage: --worktree and --body-file must be absolute paths and --head a full lowercase SHA',
+        print('usage: --worktree and each --body-file must be absolute paths and --head a full lowercase SHA',
               file=sys.stderr)
         return 2
 
@@ -85,8 +95,10 @@ def main():
         listing = git('ls-tree', '-r', '-z', '--full-tree', '--name-only', args.head)
         rows_files = {path for path in listing.decode('utf-8', 'surrogateescape').split('\0')
                       if ROWS_FILE.search(path)}
-        with open(args.body_file, encoding='utf-8') as handle:
-            body = handle.read()
+        bodies = []
+        for path in args.body_file:
+            with open(path, encoding='utf-8') as handle:
+                bodies.append(handle.read())
         parsed = {}
 
         def ids(path, kinds):
@@ -97,7 +109,8 @@ def main():
                     for entry in entries if isinstance(entry, dict)}
 
         problems, named, claims, legacy = [], set(), 0, 0
-        for table_line, header, entries in inventory_tables(body):
+        tables = [table for number, body in enumerate(bodies, 1) for table in inventory_tables(body, number)]
+        for table_line, header, entries in tables:
             if 'row' not in header:
                 legacy += 1
                 print(f'advisory: table at line {table_line} has no row column (legacy)')

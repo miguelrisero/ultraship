@@ -49,7 +49,6 @@ class ClaimRowsTests(unittest.TestCase):
         self.git('-C', str(self.repo), 'add', '.')
         self.git('-C', str(self.repo), 'commit', '-qm', 'fixture')
         self.head = self.git('-C', str(self.repo), 'rev-parse', 'HEAD')
-        self.body = self.root / 'body.md'
 
     def git(self, *args):
         return subprocess.check_output(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
@@ -57,11 +56,13 @@ class ClaimRowsTests(unittest.TestCase):
                                        env={**os.environ, 'GIT_CONFIG_GLOBAL': os.devnull,
                                             'GIT_CONFIG_NOSYSTEM': '1'}).decode().strip()
 
-    def run_script(self, body, head=None):
-        self.body.write_text(body)
+    def run_script(self, *bodies, head=None):
+        files = []
+        for number, body in enumerate(bodies, 1):
+            files += ['--body-file', str(self.root / f'body{number}.md')]
+            Path(files[-1]).write_text(body)
         result = subprocess.run([sys.executable, '-I', str(SCRIPT), '--worktree', str(self.repo),
-                                 '--head', head or self.head, '--body-file', str(self.body)],
-                                capture_output=True, text=True)
+                                 '--head', head or self.head, *files], capture_output=True, text=True)
         for value in SECRET_VALUES:
             self.assertNotIn(value, result.stdout + result.stderr)
         return result
@@ -100,13 +101,13 @@ class ClaimRowsTests(unittest.TestCase):
 
     def test_missing_row_column_is_advisory(self):
         result = self.assert_passes('Intro.\n\n' + table(claim('current'), row_column=False), 'claims=0 rows=0 legacy=1')
-        self.assertEqual(result.stdout.splitlines()[0], 'advisory: table at line 3 has no row column (legacy)')
+        self.assertEqual(result.stdout.splitlines()[0], 'advisory: table at line 1:3 has no row column (legacy)')
 
     def test_legacy_table_beside_a_valid_table_still_refuses_a_bad_row(self):
         legacy = table(claim('current'), row_column=False)
         valid = table(claim('current', f'`{ROWS}#10`'), claim('current', f'`{ROWS}#7`'))
-        result = self.assert_refused(legacy + '\n' + valid, f'table at line 5: {ROWS}#7: not a [[row]] or [[hand_run]] id')
-        self.assertIn('advisory: table at line 1 has no row column (legacy)', result.stdout)
+        result = self.assert_refused(legacy + '\n' + valid, f'table at line 1:5: {ROWS}#7: not a [[row]] or [[hand_run]] id')
+        self.assertIn('advisory: table at line 1:1 has no row column (legacy)', result.stdout)
 
     def test_mixed_case_aligned_header_passes(self):
         body = ('| Claim | Claim State | Mutant edit | Verdict | Proof | Survivor resolution | Row |\n'
@@ -123,19 +124,37 @@ class ClaimRowsTests(unittest.TestCase):
     def test_line_numbers_count_lines_inside_comments_and_fences(self):
         body = '<!-- one\ntwo -->\n```\n' + table(claim('current', f'`{ROWS}#7`')) + '```\n\n'
         self.assert_refused(body + '```inline``` text\n' + table(claim('current', f'`{ROWS}#7`')),
-                            f'table at line 10: {ROWS}#7: not a [[row]]')
+                            f'table at line 1:10: {ROWS}#7: not a [[row]]')
 
     def test_pipe_less_note_line_keeps_the_table_open(self):
         body = table(claim('current', f'`{ROWS}#10`'), 'Note: the next claim waits for review.',
                      claim('current', f'`{ROWS}#7`'))
         result = self.run_script(body)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn('claim at line 4: row cell must hold', result.stdout)
-        self.assertIn(f'table at line 1: {ROWS}#7: not a [[row]]', result.stdout)
+        self.assertIn('claim at line 1:4: row cell must hold', result.stdout)
+        self.assertIn(f'table at line 1:1: {ROWS}#7: not a [[row]]', result.stdout)
+
+    def test_comment_opener_outside_a_block_start_hides_no_table(self):
+        bad = table(claim('current', f'`{ROWS}#7`'))
+        for prefix in ('Adds `<!--` handling.\n\n', '<!-- one-line note -->\n\n', '```\n<!--\n```\n\n'):
+            with self.subTest(prefix=prefix):
+                self.assert_refused(prefix + bad, f'{ROWS}#7: not a [[row]]')
+
+    def test_table_ends_at_an_html_block_or_thematic_break(self):
+        for end in ('</details>', '***', '- - -', '___'):
+            with self.subTest(end=end):
+                body = '<details>\n\n' + table(claim('current', f'`{ROWS}#10`')) + end + '\n'
+                self.assert_passes(body, 'claims=1 rows=1 legacy=0')
+
+    def test_each_body_file_is_parsed_on_its_own(self):
+        first = table(claim('current', f'`{ROWS}#10`')) + '```\n'
+        result = self.run_script(first, table(claim('current', f'`{ROWS}#7`')))
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, f'refused: table at line 2:1: {ROWS}#7: not a [[row]] or [[hand_run]] id in that file\n')
 
     def test_absent_row_id_refused(self):
         # The PR 10394 shape: the body claims a row that the PR never committed.
-        self.assert_refused(table(claim('current', f'`{ROWS}#7`')), f'table at line 1: {ROWS}#7: not a [[row]]')
+        self.assert_refused(table(claim('current', f'`{ROWS}#7`')), f'table at line 1:1: {ROWS}#7: not a [[row]]')
 
     def test_proof_cell_r_prefix_refused(self):
         self.assert_refused(table(claim('current', f'`{ROWS}#R10`')), f'{ROWS}#R10: drop the `R` prefix')
@@ -150,11 +169,11 @@ class ClaimRowsTests(unittest.TestCase):
 
     def test_malformed_or_unknown_cells_refused(self):
         cases = [
-            (claim('current', ''), 'claim at line 3: row cell must hold'),
-            (claim('current', f'{ROWS}#10'), 'claim at line 3: row cell must hold'),
-            (claim('current', f'`{ROWS}`'), 'claim at line 3: row cell must hold'),
-            (claim('current', f'`{ROWS}#10` `{OTHER}#20`'), 'claim at line 3: row cell must hold'),
-            (claim('current'), 'claim at line 3: row cell must hold'),
+            (claim('current', ''), 'claim at line 1:3: row cell must hold'),
+            (claim('current', f'{ROWS}#10'), 'claim at line 1:3: row cell must hold'),
+            (claim('current', f'`{ROWS}`'), 'claim at line 1:3: row cell must hold'),
+            (claim('current', f'`{ROWS}#10` `{OTHER}#20`'), 'claim at line 1:3: row cell must hold'),
+            (claim('current'), 'claim at line 1:3: row cell must hold'),
             (claim('pending', f'`{ROWS}#10`'), f'{ROWS}#10: unknown claim state'),
             (claim('current', f'`{FIXTURE}#10`'), 'path is not a rows file at the head'),
             (claim('current', '`backend/api/tests/mutation/missing.toml#10`'), 'path is not a rows file at the head'),
@@ -166,7 +185,7 @@ class ClaimRowsTests(unittest.TestCase):
     def test_non_full_or_unknown_head_is_a_usage_error(self):
         for head in (self.head[:12], self.head.upper(), 'f' * 40):
             with self.subTest(head=head):
-                result = self.run_script(table(claim('current', f'`{ROWS}#10`')), head)
+                result = self.run_script(table(claim('current', f'`{ROWS}#10`')), head=head)
                 self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
                 self.assertEqual(result.stdout, '')
 

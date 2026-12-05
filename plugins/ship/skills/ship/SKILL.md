@@ -86,7 +86,7 @@ All conditions must hold on the current pushed head SHA:
 4. Every review thread is dispositioned: zero unresolved Better Review and human threads.
 5. Every UI PR passes the [real-browser premerge gate](references/pipeline.md#ui-browser-gate); the default route requires the current pushed head and matching preview.
    Missing or failed browser evidence blocks merge. CI and review supply zero substitute browser evidence.
-6. The [claim rows check](scripts/claim_rows.py) exits 0 on that head: save the PR body with `gh pr view <PR-URL> --json body --jq .body` to `<run-scratch>/claims/body.md`, append each overflow claim comment body (§9 overflow claim rows, which keep the `row` cell) to that file, run `python3 "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/claim_rows.py" --worktree <abs worktree> --head <head SHA> --body-file <run-scratch>/claims/body.md`, and re-run it after any push or body edit.
+6. The [claim rows check](scripts/claim_rows.py) exits 0 on that head: save the PR body with `gh pr view <PR-URL> --json body --jq .body` to `<run-scratch>/claims/body.md` and each overflow claim comment body (§9 overflow claim rows, which keep the `row` cell) to its own file under `<run-scratch>/claims/`, run `python3 "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/claim_rows.py" --worktree <abs worktree> --head <head SHA> --body-file <run-scratch>/claims/body.md` with one more `--body-file` for each comment file, and re-run it after any push or body edit.
    A legacy inventory table without a `row` column produces an advisory finding; new inventories carry the `row` column.
 
 ### Explicit checks on an unprotected branch
