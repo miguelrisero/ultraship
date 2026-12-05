@@ -255,6 +255,8 @@ class HandoffTests(unittest.TestCase):
                 (evidence, 'adapt', {**edit, 'guarantee_evidence': {**EVIDENCE, 'subject_line': 'subject.txt:0'}}, {}),
                 (evidence, 'adapt', {**edit, 'guarantee_evidence': {**EVIDENCE, 'test_path': ''}}, {}),
                 (evidence, 'adapt', {**edit, 'guarantee_evidence': None}, {}),
+                (evidence, 'adapt', {**edit, 'guarantee_evidence': {**EVIDENCE, 'subject_line': 'subject.txt:3 x'}}, {}),
+                (evidence, 'adapt', {**edit, 'guarantee_evidence': {**EVIDENCE, 'test_path': 5}}, {}),
                 (evidence, 'adapt', {**edit, 'guarantee_evidence': SENTINEL}, {}),
                 (evidence, 'adapt', {**edit, 'guarantee_evidence': {**EVIDENCE, 'extra': 'x'}}, {}),
                 (evidence, 'adapt', {**edit, 'guarantee_evidence': {**EVIDENCE, 'assertion': 'a.py:12 x'}}, {}),
