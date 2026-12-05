@@ -4,6 +4,9 @@
 # Usage:
 #   gh-wait checks <PR> [start-timeout] [timeout]
 #     Runs watch-checks.sh with the same arguments and environment; its cadence, bounds and exit codes apply.
+#   gh-wait check <PR> <context-name>
+#     Wait until the named check on the PR's current head finishes; an absent context keeps the wait open.
+#     Exit 0 on success, 1 on any other result, such as failure, neutral, skipped or cancelled.
 #   gh-wait merged <PR>
 #     Exit 0 when the PR is merged, 1 when it is closed.
 #   gh-wait run <run-id> [-R <owner/repo>]
@@ -13,13 +16,14 @@
 #   gh-wait deploy <owner/repo> <sha> [environment]
 #     Wait until the latest deployment for that SHA reaches a final status.
 #     Exit 0 on success, 1 on failure, error or inactive.
-# The merged, run and deploy modes read GitHub every GH_WAIT_INTERVAL seconds (default 300) and exit 124
+# The check, merged, run and deploy modes read GitHub every GH_WAIT_INTERVAL seconds (default 300) and exit 124
 # after GH_WAIT_TIMEOUT seconds (default 10800). A failed read is retried at the next interval.
 # They print one line per state change and one final line. Usage errors exit 64.
 set -euo pipefail
 
 usage() {
-  echo 'usage: gh-wait checks <PR> [start-timeout] [timeout] | merged <PR> | run <run-id> [-R <owner/repo>]' >&2
+  echo 'usage: gh-wait checks <PR> [start-timeout] [timeout] | check <PR> <context-name> | merged <PR>' >&2
+  echo '       | run <run-id> [-R <owner/repo>]' >&2
   echo '       | run --workflow <file> --commit <sha> [-R <owner/repo>] | deploy <owner/repo> <sha> [environment]' >&2
   exit 64
 }
@@ -30,6 +34,12 @@ case "$mode" in
   checks)
     [[ -n "${1:-}" ]] || usage
     exec bash "$(dirname -- "${BASH_SOURCE[0]}")/watch-checks.sh" "$@"
+    ;;
+  check)
+    [[ $# -eq 2 && -n "${1:-}" && -n "${2:-}" ]] || usage
+    pr="$1"
+    context="$2"
+    label="check $context on PR $pr"
     ;;
   merged)
     [[ $# -eq 1 && -n "${1:-}" ]] || usage
@@ -80,8 +90,20 @@ timeout="${GH_WAIT_TIMEOUT:-10800}"
 run_state='"run \(.databaseId) \(.status) \(.conclusion // "")" | rtrimstr(" ")'
 # Print the current state. A failed read returns nonzero; `left` caps each read so a hung call cannot pass the deadline.
 sample() {
-  local found state
+  local found state name bucket
   case "$mode" in
+    check)
+      # Rows printed with a nonzero exit still count, because gh can flag pending or failing checks by exit code.
+      found="$(timeout "$left" gh pr checks "$pr" --json name,state,bucket --jq '.[] | [.name, .bucket, .state] | @tsv')" ||
+        [ -n "$found" ] || return 1
+      while IFS=$'\t' read -r name bucket state; do
+        if [ "$name" = "$context" ]; then
+          echo "$bucket $state"
+          return
+        fi
+      done <<<"$found"
+      echo 'not reported yet'
+      ;;
     merged) timeout "$left" gh pr view "$pr" --json state --jq .state ;;
     run)
       if [ -n "$id" ]; then
@@ -115,8 +137,10 @@ while :; do # bound: the deadline exits the loop with 124
   code=
   if state="$(sample 2>"$err")"; then
     case "$mode $state" in
-      'merged MERGED' | 'run '*' completed success' | 'deploy '*' success') code=0 ;;
+      'merged MERGED' | 'run '*' completed success' | 'deploy '*' success' | 'check pass '*) code=0 ;;
+      'check pending '* | 'check not reported yet') ;;
       'merged CLOSED' | 'run '*' completed'* | 'deploy '*' failure' | 'deploy '*' error' | 'deploy '*' inactive') code=1 ;;
+      'check '*) code=1 ;;
     esac
   else
     state="read failed: $(head -n 1 "$err")"

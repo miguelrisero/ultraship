@@ -15,6 +15,7 @@ spec.loader.exec_module(bounded_loops)
 
 # Each call takes the next queued `<exit code>|<JSON>` line for its key; the last line repeats.
 # The fake applies the caller's --jq filter as gh does, so the script's filters run too.
+# A nonzero code prints an error and exits with that code, after the JSON when the line has one.
 FAKE_GH = r'''#!/bin/sh
 printf '%s\n' "$*" >> "$GH_FAKE/calls"
 case "$*" in
@@ -31,8 +32,11 @@ for argument in "$@"; do
   [ "$previous" = --jq ] && filter=$argument
   previous=$argument
 done
-[ "${line%%|*}" = 0 ] || { echo 'HTTP 502: fake outage' >&2; exit 1; }
-printf '%s\n' "${line#*|}" | jq -r "$filter"
+code=${line%%|*}
+body=${line#*|}
+[ -z "$body" ] || printf '%s\n' "$body" | jq -r "$filter"
+[ "$code" = 0 ] || echo 'HTTP 502: fake outage' >&2
+exit "$code"
 '''
 # The fake watch-checks.sh records its arguments and environment, then exits with FAKE_EXIT.
 FAKE_WATCH = '''#!/usr/bin/env bash
@@ -43,6 +47,7 @@ exit "$FAKE_EXIT"
 RUN = '0|{"databaseId":5,"status":"%s","conclusion":"%s"}'
 LIST = '0|[{"databaseId":9,"status":"%s","conclusion":"%s"}]'
 STATUS = '0|[{"state":"%s"}]'
+CHECKS = '%s|[{"name":"ci","state":"SUCCESS","bucket":"pass"},{"name":"better-review/review","state":"%s","bucket":"%s"}]'
 
 
 class GhWaitTests(unittest.TestCase):
@@ -83,6 +88,33 @@ class GhWaitTests(unittest.TestCase):
         self.assert_exit(result, 0)
         self.assertIn('PR 7: read failed: HTTP 502: fake outage', result.stdout)
 
+    def test_check(self):
+        args = ['check', '7', 'better-review/review']
+        label = 'check better-review/review on PR 7'
+        absent = '0|[{"name":"ci","state":"SUCCESS","bucket":"pass"}]'
+        result, calls = self.wait(args, {'pr': [absent, CHECKS % (0, 'IN_PROGRESS', 'pending'),
+                                                CHECKS % (0, 'SUCCESS', 'pass')]})
+        self.assert_exit(result, 0)
+        self.assertEqual(result.stdout.splitlines(), [
+            f'{label}: not reported yet', f'{label}: pending IN_PROGRESS', f'{label}: pass SUCCESS', f'{label}: exit 0'])
+        self.assertTrue(calls[0].startswith('pr checks 7 --json name,state,bucket'))
+        # Babysit treats neutral as no coverage, so every final result except success fails the wait.
+        for state, bucket in (('NEUTRAL', 'skipping'), ('SKIPPED', 'skipping'), ('FAILURE', 'fail'),
+                              ('CANCELLED', 'cancel')):
+            with self.subTest(state=state):
+                result, _ = self.wait(args, {'pr': [CHECKS % (0, state, bucket)]})
+                self.assert_exit(result, 1)
+                self.assertIn(f'{label}: {bucket} {state}', result.stdout)
+        result, _ = self.wait(args, {'pr': [CHECKS % (0, 'QUEUED', 'pending')]}, timeout='1')
+        self.assert_exit(result, 124)
+        result, _ = self.wait(args, {'pr': ['1|', CHECKS % (0, 'SUCCESS', 'pass')]})
+        self.assert_exit(result, 0)
+        self.assertIn('read failed', result.stdout)
+        # gh can exit nonzero while checks are pending or failing; the printed rows still count.
+        result, _ = self.wait(args, {'pr': [CHECKS % (8, 'IN_PROGRESS', 'pending'), CHECKS % (8, 'SUCCESS', 'pass')]})
+        self.assert_exit(result, 0)
+        self.assertNotIn('read failed', result.stdout)
+
     def test_failed_reads_never_count_as_success(self):
         result, calls = self.wait(['merged', '7'], {'pr': ['1|']}, timeout='1')
         self.assert_exit(result, 124)
@@ -106,15 +138,15 @@ class GhWaitTests(unittest.TestCase):
         self.assertIn('read failed', result.stdout)
 
     def test_run_by_workflow_waits_for_a_run_to_exist(self):
-        args = ['run', '--workflow', 'better-review.yml', '--commit', 'abc123', '-R', 'o/r']
+        args = ['run', '--workflow', 'ci.yml', '--commit', 'abc123', '-R', 'o/r']
         result, calls = self.wait(args, {'run': ['0|[]', '0|[]', LIST % ('completed', 'success')]})
         self.assert_exit(result, 0)
-        label = 'workflow better-review.yml at abc123'
+        label = 'workflow ci.yml at abc123'
         self.assertEqual(result.stdout.splitlines(),
                          [f'{label}: no run yet', f'{label}: run 9 completed success', f'{label}: exit 0'])
         self.assertEqual(len(calls), 3)
         self.assertTrue(calls[0].startswith(
-            'run list --workflow better-review.yml --commit abc123 --limit 1 -R o/r'))
+            'run list --workflow ci.yml --commit abc123 --limit 1 -R o/r'))
         result, _ = self.wait(args, {'run': [LIST % ('completed', 'failure')]})
         self.assert_exit(result, 1)
         result, _ = self.wait(args, {'run': ['0|[]']}, timeout='1')
@@ -162,7 +194,8 @@ class GhWaitTests(unittest.TestCase):
                 self.assertEqual(calls, [])
 
     def test_usage_errors_exit_64_without_reading_github(self):
-        for args in ([], ['bogus'], ['checks'], ['merged'], ['merged', '1', '2'], ['run'], ['run', 'abc'],
+        for args in ([], ['bogus'], ['checks'], ['check', '7'], ['check', '7', ''], ['check', '7', 'a', 'b'],
+                     ['merged'], ['merged', '1', '2'], ['run'], ['run', 'abc'],
                      ['run', '5', '6'], ['run', '5', '--workflow', 'x.yml'], ['run', '--workflow', 'x.yml'],
                      ['run', '--commit', 'abc'], ['run', '5', '-R'], ['run', '5', '--bogus', 'x'],
                      ['deploy', 'o/r'], ['deploy', 'repo', 'abc'], ['deploy', 'o/r', 'abc', 'env', 'extra']):

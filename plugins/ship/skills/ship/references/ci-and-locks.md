@@ -10,13 +10,14 @@ Read one failed log once per failure with `gh run view <run-id> --log-failed`. R
 Every GitHub wait runs `gh-wait`, short for `bash "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/gh-wait"`, with Bash `run_in_background: true`. Start the wait once, end the turn, and let its exit notification wake you. Put several waits in one background call.
 
 - `gh-wait checks <PR> <start-seconds> <remaining-seconds>`: required CI. It runs `watch-checks.sh` with the same arguments, which reads every 300 seconds and waits only for required contexts.
+- `gh-wait check <PR> <context-name>`: one named check on the PR's current head. An absent or pending check keeps the wait open. Every final result except success, including `neutral`, `skipping` and `cancel`, exits 1.
 - `gh-wait run --workflow <file> --commit <head> -R <repo>`: the latest run of a workflow at a head, including a run that has not started yet. `gh-wait run <run-id> -R <repo>` waits for a known run.
 - `gh-wait merged <PR>`: the merge after `/merge`.
 - `gh-wait deploy <owner/repo> <sha> [environment]`: the latest deployment for a head.
 
-The `run`, `merged` and `deploy` modes read every 300 seconds, exit 0 on success and 1 on failure, and exit 124 after `GH_WAIT_TIMEOUT` seconds (default 10800).
+The `check`, `run`, `merged` and `deploy` modes read every 300 seconds, exit 0 on success and 1 on failure, and exit 124 after `GH_WAIT_TIMEOUT` seconds (default 10800).
 CI waits run `gh-wait checks <PR> <start-seconds> <remaining-seconds>`. On the explicit unprotected-branch route, append both named-check options to that command.
-Better Review waits run `GH_WAIT_TIMEOUT=<remaining custody seconds> gh-wait run --workflow better-review.yml --commit <head> -R <repo>` in one background call, then take the next snapshot. Model polling outside these waits, other recurring timers, and watcher subagents are forbidden. Keep the existing stage deadlines across rearms: Better Review's 25-minute custody window; CI's 600-second start and 5400-second overall bounds. Never overlap this wait with another reader for the PR.
+Better Review waits run `GH_WAIT_TIMEOUT=<remaining custody seconds> gh-wait check <PR> better-review/review` in one background call, then take the next snapshot. Model polling outside these waits, other recurring timers, and watcher subagents are forbidden. Keep the existing stage deadlines across rearms: Better Review's 25-minute custody window; CI's 600-second start and 5400-second overall bounds. Never overlap this wait with another reader for the PR.
 The script's exit notification wakes the caller; unchanged samples stay silent. Messages contain only a state transition, a blocker, or a decision need. A timeout (exit 2 or 3 from `checks`, 124 from the other modes) supplies no completion evidence; take the stage snapshot before any rearm. Exit 5 means the branch conflicts with the base branch: merge the base branch, push, and start a new wait. An expired CI bound remains a blocker. A duplicate waiter requires custody resolution. After each exit, the sole reader verifies required contexts and Better Review coverage as [Babysit](../../babysit/SKILL.md#better-review) defines it on the exact current head within the same five-minute cadence before claiming completion.
 
 ## Flaky guard lock
