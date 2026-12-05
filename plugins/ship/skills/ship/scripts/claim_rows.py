@@ -14,9 +14,11 @@ ROW_CELL = re.compile(r'`([^`#\s\x00-\x1f\x7f]+)#([^`#\s\x00-\x1f\x7f]+)`')
 STATES = {'current': ('row', 'hand_run'), 'refuted': ('row', 'hand_run'), 'retired': ('retired',)}
 FENCE = re.compile(r' {0,3}(`{3,}|~{3,})')
 COMMENT = re.compile(r' {0,3}<!--')
-# A table ends at a blank line or where another block starts: a heading, quote, HTML block, list item or
-# thematic break here, or a fence.
-BLOCK_START = re.compile(r' {0,3}(?:#|>|<|[-*+](?:\s|$)|\d+[.)](?:\s|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$)')
+# CommonMark closes a comment on its opener line at `<!-->`, `<!--->` or the first later `-->`.
+CLOSED_COMMENT = re.compile(r'<!--(?:>|->|.*?-->)')
+# A table ends at a blank line or where another block starts: a heading, quote, list item or thematic break here,
+# or a fence. An HTML line ends it only without a pipe; GitHub renders an HTML line with a pipe as a table row.
+BLOCK_START = re.compile(r' {0,3}(?:#|>|<[^|]*$|[-*+](?:\s|$)|\d+[.)](?:\s|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$)')
 
 
 def cells(line):
@@ -50,10 +52,12 @@ def inventory_tables(body, number):
             if close and close[1][0] == fence[0] and len(close[1]) >= len(fence):
                 fence = None
             continue
-        # An HTML comment block hides its tables; it closes on the first `-->` after its opener, maybe on the same line.
-        opener = COMMENT.match(line)
-        if comment or opener:
-            comment = '-->' not in line[0 if comment else opener.end():]
+        # An HTML comment block hides its tables; a later line closes it at its first `-->`.
+        if comment:
+            comment = '-->' not in line
+            continue
+        if COMMENT.match(line):
+            comment = not CLOSED_COMMENT.match(line.lstrip(' '))
             continue
         fence = fence_open(line)
         header = [cell.lower() for cell in cells(line)]

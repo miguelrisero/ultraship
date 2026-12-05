@@ -136,7 +136,8 @@ class ClaimRowsTests(unittest.TestCase):
 
     def test_comment_opener_outside_a_block_start_hides_no_table(self):
         bad = table(claim('current', f'`{ROWS}#7`'))
-        for prefix in ('Adds `<!--` handling.\n\n', '<!-- one-line note -->\n\n', '```\n<!--\n```\n\n'):
+        for prefix in ('Adds `<!--` handling.\n\n', '<!-- one-line note -->\n\n', '```\n<!--\n```\n\n',
+                       '<!-->\n', '<!--->\n'):
             with self.subTest(prefix=prefix):
                 self.assert_refused(prefix + bad, f'{ROWS}#7: not a [[row]]')
 
@@ -145,6 +146,11 @@ class ClaimRowsTests(unittest.TestCase):
             with self.subTest(end=end):
                 body = '<details>\n\n' + table(claim('current', f'`{ROWS}#10`')) + end + '\n'
                 self.assert_passes(body, 'claims=1 rows=1 legacy=0')
+
+    def test_html_line_with_a_pipe_stays_in_the_table(self):
+        body = table(claim('current', f'`{ROWS}#10`'),
+                     f'<b>note</b> | current | x | pending | — | — | `{ROWS}#7` |')
+        self.assert_refused(body, f'table at line 1:1: {ROWS}#7: not a [[row]]')
 
     def test_each_body_file_is_parsed_on_its_own(self):
         first = table(claim('current', f'`{ROWS}#10`')) + '```\n'
