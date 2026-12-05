@@ -81,6 +81,7 @@ class ThreadGuardScopeTests(unittest.TestCase):
             'printf "it\'s gh"; curl -X PATCH "$U/repos/o/r/pulls/comments/5" -d @b.json',
             r"$'\x67\x68' api graphql -f query=@q.graphql" + unparsed,
             'G=gh; $G api graphql --input b.json' + unparsed,
+            "printf \"it's gh\"; gh \"$subcommand\" graphql --input b.json",
             r"""printf "it's"; $'\x72esolveReviewThread'""",
         )
         for command in commands:

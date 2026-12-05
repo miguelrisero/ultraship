@@ -2645,7 +2645,8 @@ def obfuscated_shell(command):
     """True when the text could run a program it never names: escapes, eval, a shell pipe or a variable command word."""
     return bool(re.search(r"\\[0-7xu]|\b(?:eval|source|exec|alias|xargs|parallel|env\s+-s)\b|git_config"
                           r"|--config-env|\|\s*(?:\S*/)?(?:ba|z|da|k|mk)?sh\b"
-                          r"|(?:^|[;&|(\n`]\s*|\bthen\s+|\bdo\s+)(?:\w+=\S*\s+)*[\"']?[$`]", command.casefold())
+                          r"|(?:^|[;&|(\n`]\s*|\bthen\s+|\bdo\s+)(?:\w+=\S*\s+)*[\"']?[$`]"
+                          r"|(?<![\w-])gh\s+[\"']?[$`]", command.casefold())
                 or re.search(r'(?:^|[;&|(\n]\s*)\.\s', command)
                 # A `git -c` setting can rewrite an alias, a hook or a pager, as GIT_CONFIG_* can.
                 or re.search(r'\bgit\b[^;&|\n]*\s(?:-c\s*|--config[=\s])\S+=', command)
