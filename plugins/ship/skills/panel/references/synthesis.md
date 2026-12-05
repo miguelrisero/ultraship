@@ -14,6 +14,8 @@
 - Give a single P0 priority over a widely shared P3.
 
 Use the majority seat verdict, with the more cautious verdict for a tie.
+Compute completeness, the required seats and the majority verdict without the optional [Neon seat](../../ship/references/neon-seat.md).
+List a present Neon response under Seats with its vote and findings as evidence, or list `Neon skipped (<reason>)`.
 Keep unresolved P0 findings prominent in the decision and action plan.
 Mark the verdict `provisional` for an incomplete panel.
 Use `UNAVAILABLE` when zero valid responses complete; provide the failure and recovery action.

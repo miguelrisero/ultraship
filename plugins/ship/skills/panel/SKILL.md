@@ -53,6 +53,7 @@ An explicit repository-root path does not authorize broader discovery.
    Copy the [security review triage block](../ship/references/pipeline.md#security-review-triage) into every seat brief, including fallback and replacement briefs.
 5. Launch one Agent call per seat, together in one message. Use the scoped `ship:reviewer--*` names and leave `model` unset.
 6. On an unavailable seat, dispatch the next agent in its fallback chain from `${CLAUDE_PLUGIN_ROOT}/skills/ship/references/roster.md`. Seats with no fallback stay missing.
+7. In `high` and `final`, also start the optional [Neon seat](../ship/references/neon-seat.md) with the same brief, in the step 5 message. It never fills a missing seat.
 
 ## Verdict
 
@@ -62,5 +63,6 @@ Read `${CLAUDE_SKILL_DIR}/references/synthesis.md` and return its report contrac
 - State explicit none with inspected scope when the panel finds no flaky risk.
 - Count one vote per model family. Two seats from one family count as one vote.
 - A failed, empty, or refused seat is missing. A missing required seat makes the verdict `provisional`.
+- Compute the quorum, the required seats and the verdict without the optional Neon seat. A present Neon vote adds evidence only. A Neon blocking finding counts only after the [verification step](../ship/references/neon-seat.md#findings) confirms it.
 - Never invent a missing response or claim a full panel when a seat is missing.
 - A panel gives advice. Implementation, commits, and publication need their own authority.
