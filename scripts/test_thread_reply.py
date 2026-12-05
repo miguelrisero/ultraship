@@ -140,7 +140,6 @@ REFUSE = (
     r'if eval g\"h\" api repos/o/r/pulls/7/comments -f body=x; then :; fi',
     r'time eval g\"h\" api repos/o/r/pulls/7/comments -f body=x',
     'exec . /dev/stdin <<<\'g"h" api repos/o/r/pulls/7/comments -f body=x\'',
-    'find . -name x && gh pr view 7',
     "watch -n 60 'query= gh api repos/o/r/pulls/7/comments --input reply.json'",
     "su -c 'query=1 gh api repos/o/r/pulls/7/comments -f body=x' miguel",
     'gh "api -X POST repos/o/r/pulls/7/comments -f body=x"',
@@ -1275,11 +1274,12 @@ class HookTests(unittest.TestCase):
                         if WRITE_MARKER.search(command):
                             self.assertEqual(result.get('permissionDecision'), 'deny')
 
-    def test_compound_discovery_denial_has_independent_read_steps(self):
+    def test_compound_discovery_and_its_read_steps_are_admitted(self):
         for caller in ('', 'ship:driver'):
             with self.subTest(caller=caller):
-                denied = self.decision('find . -name x && gh pr view 7', caller)
-                self.assert_guarded(denied)
+                # The `.` path argument of `find` is not the `.` source builtin.
+                self.assertEqual(self.decision('find . -name x && gh pr view 7', caller), {})
+                self.assert_guarded(self.decision('find . -name x && . /dev/stdin <<<\'gh pr view 7\'', caller))
                 for step in ('find . -name x', 'gh pr view https://github.com/o/r/pull/7 --json state',
                              'date -u +%FT%TZ',
                              "printf '%s\\n' '2026-11-19T07:00:00Z Review stays open.' >> /work/lane/.scratch/round.log"):
@@ -1513,7 +1513,7 @@ class HookTests(unittest.TestCase):
         commands = (
             ('GIT_CONFIG_COUNT=2 ' + search, 'git configuration token'),
             (search.replace(' grep ', ' --config-env=core.pager=PAGER grep '), 'git configuration environment option'),
-            (search + "; printf '%s' $'api'", 'ambiguous shell quote pattern'),
+            (search + r"; printf '%s' $'\x1b api'", 'ambiguous shell quote pattern'),
         )
         for command, rule in commands:
             for caller in ('', 'ship:driver'):
@@ -1522,7 +1522,7 @@ class HookTests(unittest.TestCase):
                     self.assert_guarded(result)
                     self.assertIn(f' Rule: {rule}.', self.guard_text(result))
 
-    def test_actual_ansi_quotes_keep_the_caller_refusal(self):
+    def test_ansi_quotes_with_an_encoding_escape_keep_the_caller_refusal(self):
         commands = (
             "printf '%s' $'api'",
             "printf '%s' $'gh'",
@@ -1531,9 +1531,14 @@ class HookTests(unittest.TestCase):
             "grep -nE 'gh [^\"]+$' /repo/notes.txt; printf '%s' $'api'",
         )
         for command in commands:
+            # An encoding escape can spell a program name, so only that form keeps the refusal.
+            encoded = command.replace("$'api'", r"$'\x1b api'").replace("$'gh'", r"$'\x1b gh'")
             for caller in ('', 'ship:driver'):
                 with self.subTest(command=command, caller=caller):
                     result = self.decision(command, caller)
+                    self.assertNotEqual(result.get('permissionDecision'), 'deny', result)
+                    self.assertIn(' Rule: ambiguous shell quote pattern.', self.guard_text(result))
+                    result = self.decision(encoded, caller)
                     self.assert_guarded(result)
                     self.assertIn(' Rule: ambiguous shell quote pattern.', self.guard_text(result))
 
@@ -1541,8 +1546,8 @@ class HookTests(unittest.TestCase):
         command = r'''echo "files: $(git ls-tree -r --name-only abc123 -- src/api/ | grep -c '\.toml$')"'''
         refused = (
             ('GIT_CONFIG_COUNT=2; ' + command, 'git configuration token'),
-            (command + "; printf '%s' $'api'", 'ambiguous shell quote pattern'),
-            (command + '; echo "$(printf \'%s\' $\'api\')"', 'ambiguous shell quote pattern'),
+            (command + r"; printf '%s' $'\x1b api'", 'ambiguous shell quote pattern'),
+            (command + r'''; echo "$(printf '%s' $'\x1b api')"''', 'ambiguous shell quote pattern'),
             (command + '; echo "$(gh api repos/o/r/pulls/7/comments -f body=x)"', 'REST review-comment write'),
         )
         for caller in ('', 'ship:driver'):
@@ -1570,8 +1575,9 @@ class HookTests(unittest.TestCase):
             self.assertEqual(self.decision(command, caller), {})
             for shell in other_shapes:
                 with self.subTest(caller=caller, shell=shell):
+                    # The grep end anchor holds no ANSI-C escape, so another shape proceeds with the S1 warning.
                     result = self.decision(shell, caller)
-                    self.assert_guarded(result)
+                    self.assertNotEqual(result.get('permissionDecision'), 'deny', result)
                     self.assertIn(' Rule: ambiguous shell quote pattern.', self.guard_text(result))
 
     def test_graphql_read_route_refuses_other_documents_and_options(self):
@@ -1632,7 +1638,6 @@ class HookTests(unittest.TestCase):
             "grep --filter x bash gh /tmp/x/notes.md > /tmp/x/result",
             "env printf '%s' 'bash before gh'",
             "printf '%s' \"the lane's " + write + '\"',
-            'printf "%s" "unterminated gh',
             'printf "%s" "`gh pr view 7`"',
             "printf '%s' 'bash before gh' | sh",
             '''printf '%s\\n' 'bash -c "gh pr close 7"' | at now''',
@@ -1650,6 +1655,13 @@ class HookTests(unittest.TestCase):
             for caller in ('', 'ship:driver'):
                 with self.subTest(command=command, caller=caller):
                     self.assert_guarded(self.decision(command, caller))
+
+    def test_unterminated_quote_data_proceeds_with_a_warning(self):
+        for caller in ('', 'ship:driver'):
+            with self.subTest(caller=caller):
+                result = self.decision('printf "%s" "unterminated gh', caller)
+                self.assertNotEqual(result.get('permissionDecision'), 'deny', result)
+                self.assertIn(' Rule: unparsed shell syntax rule: No closing quotation.', self.guard_text(result))
 
     def test_hidden_redirect_with_immediate_backtick_stays_refused(self):
         command = "gh '>`' api repos/o/r/pulls/7/comments -f body=x -F in_reply_to=123"
@@ -1698,7 +1710,7 @@ class HookTests(unittest.TestCase):
     def test_git_read_exemptions_preserve_config_and_quote_refusals(self):
         cases = (
             ("git -c core.quotepath=off grep -c 'api$' -- plugins", 'ambiguous shell quote pattern'),
-            ("git grep -c $'api' -- plugins", 'ambiguous shell quote pattern'),
+            (r"git grep -c $'\x1b api' -- plugins", 'ambiguous shell quote pattern'),
             ('GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=core.quotepath GIT_CONFIG_VALUE_0=off '
              'git -C /tmp/repo log --oneline -3 && gh pr view 7', 'git configuration token'),
             ('git -C /tmp/repo --config-env=core.pager=PAGER log --oneline -3 && gh pr view 7',

@@ -1054,6 +1054,15 @@ def heredoc_parts(command, *, require_complete=False):
     return ''.join(kept), bodies, bool(pending)
 
 
+def quoted_heredoc_shell(command):
+    """Split off the heredoc bodies when every delimiter is quoted, because the shell never expands such a body."""
+    kept, bodies, unclosed = heredoc_parts(command)
+    if unclosed or not bodies or not all(re.match(r'''<<-?[ \t]*['"\\]''', header[offset:])
+                                         for header, offset, _ in bodies):
+        return command, ''
+    return kept, ''.join(body for _, _, body in bodies)
+
+
 def shell_without_heredoc_bodies(command, *, require_complete=False):
     """Keep headers and following shell commands, without interpreting data as shell words."""
     kept, _, unclosed = heredoc_parts(command, require_complete=require_complete)
@@ -2634,30 +2643,42 @@ def could_build_api_call(command):
 
 def obfuscated_shell(command):
     """True when the text could run a program it never names: escapes, eval, a shell pipe or a variable command word."""
-    return bool(re.search(r"\$'|\\[0-7xu]|\b(?:eval|source|exec|alias|xargs|parallel|env\s+-s)\b|git_config"
+    return bool(re.search(r"\\[0-7xu]|\b(?:eval|source|exec|alias|xargs|parallel|env\s+-s)\b|git_config"
                           r"|--config-env|\|\s*(?:\S*/)?(?:ba|z|da|k|mk)?sh\b"
-                          r"|(?:^|[;&|(\n`]\s*|\bthen\s+|\bdo\s+)(?:\w+=\S*\s+)*[\"']?\$", command.casefold())
-                or re.search(r'(?:^|[;&|(\n]\s*)\.\s', command))
+                          r"|(?:^|[;&|(\n`]\s*|\bthen\s+|\bdo\s+)(?:\w+=\S*\s+)*[\"']?[$`]", command.casefold())
+                or re.search(r'(?:^|[;&|(\n]\s*)\.\s', command)
+                # A `git -c` setting can rewrite an alias, a hook or a pager, as GIT_CONFIG_* can.
+                or re.search(r'\bgit\b[^;&|\n]*\s(?:-c\s*|--config[=\s])\S+=', command)
+                # An ANSI-C string that holds only whitespace escapes cannot encode a program name.
+                or any(re.search(r"\\[^tnr\\']", body) for body in re.findall(r"\$'((?:[^'\\]|\\.)*)'", command)))
 
 
+# A plain quote or parse failure proceeds when its text can neither call the GitHub API nor build a call.
+PLAIN_UNREAD_REASONS = ('unparsed shell syntax rule: ', 'ambiguous shell quote pattern')
 THREAD_WRITE_REASONS = ('raw review-thread mutation', 'gh api write outside the helper',
                         'REST review-comment write or opaque endpoint')
+# `unresolveReviewThread` contains `resolveReviewThread`.
+THREAD_MUTATIONS = ('addpullrequestreviewthreadreply', 'addpullrequestreviewcomment', 'resolvereviewthread')
 
 
-def thread_write_hard(command):
-    """Return a write reason when unparsed text still shows a GitHub API write."""
+def thread_write_hard(command, reason):
+    """Return the refusal reason for text the scan could not read, or None when it shows no thread write or API call."""
     text = re.sub(r'''['"\\]''', '', command.replace('\\\n', '')).casefold()
+    if any(name in text for name in THREAD_MUTATIONS) or re.search(r'comments/\S*/replies', text):
+        return 'raw review-thread mutation'
+    method = re.search(r'(?:^|\s)(?:-x|--method|--request)(?:\s*|=)(?:post|patch|put|delete)\b', text)
+    fields = (not re.search(r'(?:-x|--method|--request)(?:\s*|=)(?:get|head)\b', text)
+              and re.search(r'(?:^|\s)(?:-f|--field|--raw-field|--input|-d|--data[a-z-]*)(?:\s|=)', text))
     if not re.search(r'gh[\s,\'"]+api\b', command.casefold()) and not hidden_gh_api_calls(text) \
             and 'api.github.com' not in text:
+        # `pulls/<n>/comments` creates a review comment or a reply; `pulls/comments/<id>` edits or deletes one.
+        if re.search(r'pulls/(?:[^/\s]+/)?comments\b', text) and (method or fields):
+            return 'REST review-comment write or opaque endpoint'
         return None
-    if re.search(r'comments/\S*/replies', text):
-        return 'raw review-thread mutation'
-    if (re.search(r'\bmutation\b', text)
-            or re.search(r'(?:^|\s)(?:-x|--method|--request)(?:\s*|=)(?:post|patch|put|delete)\b', text)
-            or ('graphql' not in text and not re.search(r'(?:-x|--method)(?:\s*|=)(?:get|head)\b', text)
-                and re.search(r'(?:^|\s)(?:-f|--field|--raw-field|--input)(?:\s|=)', text))):
+    if re.search(r'\bmutation\b', text) or method or 'graphql' not in text and fields:
         return 'gh api write outside the helper'
-    return None
+    # Every review-thread operation is a GitHub API call, so an API call the scan could not read keeps its refusal.
+    return reason
 
 
 def review_thread_denial(command, data_mode=False, *, outer=True):
@@ -2669,7 +2690,8 @@ def review_thread_denial(command, data_mode=False, *, outer=True):
     original = command
     command = command.replace('\\\n', '')
     normalized = re.sub(r'''['"\\]''', '', command).casefold()
-    if re.search(r'\bgh\b', normalized) and '`' in outside_single_quotes(command):
+    shell_text, body_text = quoted_heredoc_shell(command)
+    if re.search(r'\bgh\b', normalized) and '`' in outside_single_quotes(shell_text):
         return 'review-thread guard parse failure'
     # shortcut: mask only the first literal PR body path; use shell token offsets if later segments need it.
     body_file = re.match(r'[ \t]*gh[ \t]+pr[ \t]+edit[ \t]+[1-9][0-9]*[ \t]+--body-file[ \t]+'
@@ -2679,12 +2701,17 @@ def review_thread_denial(command, data_mode=False, *, outer=True):
         masked = command[:body_file.start(1)] + '_' + command[body_file.end(1):]
         mutation_text = re.sub(r'''['"\\]''', '', masked).casefold()
     # Mutation names inside a pure text search are data; any other command keeps the refusal.
-    if ((any(name in mutation_text for name in ('addpullrequestreviewthreadreply', 'addpullrequestreviewcomment',
-                                                'resolvereviewthread'))
-         or re.search(r'comments/\S*/replies', mutation_text))
+    if ((any(name in mutation_text for name in THREAD_MUTATIONS) or re.search(r'comments/\S*/replies', mutation_text))
             and not text_search_only(command)):
         return 'raw review-thread mutation'
-    reason = review_thread_scan(cat_heredoc_data(command), normalized, data_mode)
+    scan_text = cat_heredoc_data(command)
+    if scan_text == command and shell_text != command:
+        # A program can still run a quoted body, so its GitHub API calls and review-comment writes stay refused.
+        reason = thread_write_hard(body_text, 'GitHub API call in heredoc text')
+        if reason:
+            return reason
+        scan_text = shell_text
+    reason = review_thread_scan(scan_text, normalized, data_mode)
     if outer and reason == 'unparsed shell syntax rule: No closing quotation':
         return review_thread_preflight_denial(original, normalized, data_mode, reason)
     return reason
@@ -2744,7 +2771,12 @@ def review_thread_scan(command, normalized, data_mode):
             if seen_gh:
                 continue
             shell = os.path.basename(token) in ('bash', 'sh', 'zsh', 'dash', 'ksh', 'ash', 'mksh', 'busybox')
-            shell = shell or token in ('eval', 'source', '.')
+            # `.` is the source builtin only as a command word; `find . -name x` passes it as a path.
+            previous = tokens[index - 1] if index else ';'
+            shell = shell or token in ('eval', 'source') or token == '.' and (
+                all(char in ';&|\n()' for char in previous) or re.match(r'[A-Za-z_]\w*=', previous)
+                or previous in ('if', 'then', 'else', 'elif', 'do', 'while', 'until', '!', '{', 'time', 'command',
+                                'builtin', 'exec'))
             if os.path.basename(token) in ('watch', 'ssh', 'su', 'script', 'runuser'):
                 return 'shell runner names gh'
             if os.path.basename(token) == 'env':
@@ -3583,14 +3615,19 @@ def checks(data):
                       and "$'" in writer_quoted_grep_data(command)
                       and not LITERAL_GIT_COUNT_COMMAND.fullmatch(command)):
                     reason = 'ambiguous shell quote pattern'
+                elif any(re.search(r"\\[^tnr\\']", body) for body in re.findall(
+                        r"(?:^|[;&|(\n`]\s*|\bthen\s+|\bdo\s+)(?:\w+=\S*\s+)*\$'((?:[^'\\]|\\.)*)'", command)):
+                    reason = 'encoded ANSI-C command word'
         except Exception as error:
             reason = 'review-thread guard exception: ' + type(error).__name__
         if reason and reason not in THREAD_WRITE_REASONS:
-            # A shape the scan could not read proceeds with a warning only when its text cannot build a gh or API call.
-            hard = thread_write_hard(command)
+            # A shape the scan could not read proceeds with a warning when its text calls no thread write or API, and
+            # either the failure is plain quote or parse text or the text cannot build a gh or API call.
+            hard = thread_write_hard(command, reason)
             if hard:
                 reason = hard
-            elif not could_build_api_call(command):
+            elif (reason.startswith(PLAIN_UNREAD_REASONS) and not obfuscated_shell(command)
+                  or not could_build_api_call(command)):
                 warn('S1', f'the review-thread guard could not read this command. Rule: {reason}. Reply to and '
                            'resolve review threads only through `skills/babysit/scripts/thread_reply.py`.')
                 reason = None
