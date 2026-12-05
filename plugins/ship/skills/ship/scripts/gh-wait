@@ -24,9 +24,10 @@
 # after GH_WAIT_TIMEOUT seconds (default 10800). GH_WAIT_INTERVAL is a test hook only.
 # Agents set only GH_WAIT_TIMEOUT, to a stage bound.
 # Each GitHub call is capped at 60 seconds, so a wait can end up to 60 seconds per call after its deadline.
-# A first read that fails with HTTP 401, 403 or 404, or cannot resolve the PR, repository or run, exits 4 at
-# once. Every other failed read, including a first-read 5xx, 429, rate limit, network error or timeout, is
-# retried at the next interval. These modes print one line per state change.
+# The first read retries only a temporary error: HTTP 5xx or 429, a rate limit, a network or connection error,
+# or a call killed at its 60-second cap. Every other first-read error exits 4 at once, because the access, the
+# target or the local setup is wrong. A later failed read always retries at the next interval.
+# These modes print one line per state change.
 # Every run ends with `gh-wait <mode> <arguments> exit <N>`. Usage errors exit 64; a mktemp failure exits 70.
 set -euo pipefail
 
@@ -48,10 +49,11 @@ finish() {
 case "$mode" in
   checks)
     [[ -n "${1:-}" ]] || usage
-    child=''
     # A stopped wait stops its reader too, so no watch-checks.sh outlives it. The traps below call stop.
+    # `$!` is set as soon as the child exists, so a signal before any assignment still reaches it.
     # shellcheck disable=SC2317
     stop() {
+      local child="${!:-}"
       if [ -n "$child" ]; then
         kill -TERM "$child" 2>/dev/null || true
         wait "$child" || true
@@ -62,9 +64,8 @@ case "$mode" in
     trap 'stop 130' INT
     trap 'stop 129' HUP
     bash "$(dirname -- "${BASH_SOURCE[0]}")/watch-checks.sh" "$@" &
-    child=$!
     code=0
-    wait "$child" || code=$?
+    wait "$!" || code=$?
     finish "$code"
     ;;
   check)
@@ -135,14 +136,15 @@ timeout="${GH_WAIT_TIMEOUT:-10800}"
 run_state='"run \(.databaseId) \(.status) \(.conclusion // "")" | rtrimstr(" ")'
 # Print the current state. A failed read returns nonzero.
 sample() {
-  local found state name bucket started
+  local found state name bucket started status=0
   case "$mode" in
     check)
       # Rows printed with a nonzero exit still count, because gh can flag pending or failing checks by exit code.
       # The caller sends this function's stderr to "$err"; gh's "no checks reported" error means an absent check.
-      if ! found="$(timeout 60 gh pr checks "$pr" --json name,state,bucket,startedAt \
-        --jq '.[] | [.name, .bucket, .state, .startedAt] | @tsv')" && [ -z "$found" ]; then
-        grep -q 'no checks reported' "$err" || return 1
+      found="$(timeout 60 gh pr checks "$pr" --json name,state,bucket,startedAt \
+        --jq '.[] | [.name, .bucket, .state, .startedAt] | @tsv')" || status=$?
+      if [ "$status" -ne 0 ] && [ -z "$found" ]; then
+        grep -q 'no checks reported' "$err" || return "$status"
       fi
       while IFS=$'\t' read -r name bucket state started; do
         # ISO-8601 UTC times in one format compare correctly as strings.
@@ -176,6 +178,15 @@ sample() {
   esac
 }
 
+# A known temporary read error; any other first-read error means the access, the target or the setup is wrong.
+temporary() {
+  case "$1" in
+    124) return 0 ;; # the 60-second cap stopped the call
+    126 | 127) return 1 ;; # the command could not run, although the message names the timeout wrapper
+  esac
+  grep -qiE 'HTTP 5[0-9]{2}|HTTP 429|rate.limit|connection|timeout|TLS|EOF|i/o' "$err"
+}
+
 err="$(mktemp)" || finish 70
 trap 'rm -f "$err"' EXIT
 deadline=$((SECONDS + timeout))
@@ -195,12 +206,12 @@ while :; do # bound: the deadline exits the loop with 124
       'merged CLOSED' | 'run '*' completed'* | 'deploy '*' failure' | 'deploy '*' error' | 'deploy '*' inactive') code=1 ;;
       'check '*) code=1 ;;
     esac
-  elif [ "$first" = true ] && grep -qE 'HTTP 40[134]|[Cc]ould not resolve|no pull requests found' "$err" &&
-    ! grep -qi 'rate limit' "$err"; then
-    # Only a clearly permanent error ends the wait: wrong access or a target that does not exist.
-    echo "$label: first read failed: $(head -n 1 "$err")"
-    finish 4
   else
+    status=$?
+    if [ "$first" = true ] && ! temporary "$status"; then
+      echo "$label: first read failed: $(head -n 1 "$err")"
+      finish 4
+    fi
     state="read failed: $(head -n 1 "$err")"
   fi
   first=false

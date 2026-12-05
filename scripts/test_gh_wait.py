@@ -118,22 +118,31 @@ class GhWaitTests(unittest.TestCase):
             (['run', '--workflow', 'ci.yml', '--commit', 'abc123'], 'run', LIST % ('completed', 'success')),
             (['deploy', 'o/r', 'abc123', 'Preview'], 'deploy', '0|[{"id":3}]'),
         )
-        # Wrong access or a missing target ends the wait at once.
-        for error in ('HTTP 404: Not Found', 'HTTP 401: Bad credentials', 'HTTP 403: Resource not accessible',
-                      'GraphQL: Could not resolve to a PullRequest with the number of 7.',
-                      'no pull requests found for branch "7"'):
+        # Every first-read error that is not known to be temporary ends the wait at once.
+        for code, error in ((1, 'HTTP 404: Not Found'), (1, 'HTTP 401: Bad credentials'),
+                            (1, 'HTTP 403: Resource not accessible by integration'),
+                            (1, 'GraphQL: Could not resolve to a PullRequest with the number of 7.'),
+                            (1, 'failed to run git: fatal: not a git repository (or any of the parent directories)'),
+                            (1, 'could not find any workflows named ci.yml'),
+                            (4, 'To get started with GitHub CLI, please run:  gh auth login'),
+                            (127, "timeout: failed to run command 'gh': No such file or directory")):
             for args, key, success in modes:
                 with self.subTest(error=error, args=args):
-                    result, calls = self.wait(args, {key: [f'1||{error}', success], 'status': [STATUS % 'success']})
+                    result, calls = self.wait(args, {key: [f'{code}||{error}', success],
+                                                     'status': [STATUS % 'success']})
                     self.assert_exit(result, 4, ' '.join(args))
                     self.assertIn(f'first read failed: {error}', result.stdout)
                     self.assertEqual(len(calls), 1)
-        # A transient error on the first read retries like any later read.
-        for error in ('HTTP 502: Bad Gateway', 'HTTP 429: Too Many Requests',
-                      'HTTP 403: API rate limit exceeded for user', 'dial tcp: i/o timeout'):
+        # A known temporary error on the first read retries like any later read.
+        for code, error in ((1, 'HTTP 502: Bad Gateway'), (1, 'HTTP 503: Service Unavailable'),
+                            (1, 'HTTP 429: Too Many Requests'), (1, 'HTTP 403: API rate limit exceeded for user'),
+                            (1, 'GraphQL: RATE_LIMITED'), (1, 'dial tcp: lookup api.github.com: i/o timeout'),
+                            (1, 'read tcp: connection reset by peer'), (1, 'net/http: TLS handshake timeout'),
+                            (1, 'unexpected EOF'), (124, 'stopped at the cap')):
             for args, key, success in modes:
                 with self.subTest(error=error, args=args):
-                    result, calls = self.wait(args, {key: [f'1||{error}', success], 'status': [STATUS % 'success']})
+                    result, calls = self.wait(args, {key: [f'{code}||{error}', success],
+                                                     'status': [STATUS % 'success']})
                     self.assert_exit(result, 0, ' '.join(args))
                     self.assertIn(f'read failed: {error}', result.stdout)
                     self.assertNotIn('first read failed', result.stdout)
@@ -281,7 +290,6 @@ class GhWaitTests(unittest.TestCase):
                 self.assertLess(time.monotonic(), deadline, 'watch-checks.sh never started')
                 time.sleep(0.05)
             child = int(pid_file.read_text())
-            time.sleep(0.2)  # gh-wait records the child PID right after it starts the child.
             wait.send_signal(signal.SIGTERM)
             out, _ = wait.communicate(timeout=10)
             self.assertEqual(wait.returncode, 143)

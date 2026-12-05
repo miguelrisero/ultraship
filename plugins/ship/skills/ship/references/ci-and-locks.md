@@ -10,13 +10,13 @@ Read one failed log once per failure with `gh run view <run-id> --log-failed`. R
 Every GitHub wait runs `gh-wait`, short for `bash "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/gh-wait"`, with Bash `run_in_background: true`. Start the wait once, end the turn, and let its exit notification wake you.
 
 - `gh-wait checks <PR> <start-seconds> <remaining-seconds>`: required CI. It runs `watch-checks.sh` with the same arguments, which reads every 300 seconds and waits only for required contexts, and keeps its exit code.
-- `gh-wait check <PR> <context-name> [--after <trigger time>]`: one named check on the PR's current head. Its first read comes one interval after the start, or at the end of the whole timeout when that is shorter, so the snapshot before the wait keeps the five-minute cadence. An absent or pending check keeps the wait open. With `--after`, a check that started before that time counts as absent. Every final result except success, including `neutral`, `skipping` and `cancel`, exits 1.
+- `gh-wait check <PR> <context-name> [--after <trigger time>]`: one named check on the PR's current head. Its first read comes one interval after the start, or at the end of the whole timeout when that is shorter. An absent or pending check keeps the wait open. With `--after`, a check that started before that time counts as absent. Every final result except success, including `neutral`, `skipping` and `cancel`, exits 1.
 - `gh-wait run --workflow <file> --commit <head> -R <repo>`: the latest run of a workflow at a head, including a run that has not started yet. `gh-wait run <run-id> -R <repo>` waits for a known run.
 - `gh-wait merged <PR>`: the merge after `/merge`.
 - `gh-wait deploy <owner/repo> <sha> <environment>`: the latest deployment for a head in that environment.
 
 The `check`, `run`, `merged` and `deploy` modes read every 300 seconds, exit 0 on success and 1 on failure, and exit 124 after `GH_WAIT_TIMEOUT` seconds (default 10800). Set only `GH_WAIT_TIMEOUT`, to the stage bound.
-Exit 4 means the access or the target is wrong: the first read returned HTTP 401, 403 or 404, or the PR, repository or run could not be resolved. Fix it before you start a new wait. Every other failed read, including a first-read 5xx, 429, rate limit, network error or timeout, is retried at the next interval.
+On the first read, the wait retries only a known temporary error: HTTP 5xx or 429, a rate limit, a network or connection error, or a call stopped at its 60-second cap. Every other first-read error exits 4, because the access, the target or the local setup is wrong. Fix it before you start a new wait. A later failed read always retries at the next interval.
 Every mode ends with one line `gh-wait <mode> <arguments> exit <N>`.
 Batch only waits on different PRs. Never batch two readers on one PR or two stages of one PR. Use `(gh-wait <A>) & (gh-wait <B>) & wait` as the batch form; the output keeps each wait's final line with its exit code.
 CI waits run `gh-wait checks <PR> <start-seconds> <remaining-seconds>`. On the explicit unprotected-branch route, append both named-check options to that command.
