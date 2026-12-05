@@ -1,4 +1,4 @@
-"""gh-wait waits on GitHub in one background call; a fake `gh` stands in for GitHub."""
+"""gh-wait waits on GitHub in one background call; fake `gh`, `sleep` and `timeout` commands stand in."""
 import importlib.util
 import os
 from pathlib import Path
@@ -38,16 +38,26 @@ body=${line#*|}
 [ "$code" = 0 ] || echo 'HTTP 502: fake outage' >&2
 exit "$code"
 '''
+# The fake sleep records its argument and returns at once; the fake timeout records its cap and runs the command.
+FAKE_SLEEP = '#!/bin/sh\nprintf \'%s\\n\' "$1" >> "$GH_FAKE/sleeps"\n'
+FAKE_TIMEOUT = '#!/bin/sh\nprintf \'%s\\n\' "$1" >> "$GH_FAKE/caps"\nshift\nexec "$@"\n'
 # The fake watch-checks.sh records its arguments and environment, then exits with FAKE_EXIT.
 FAKE_WATCH = '''#!/usr/bin/env bash
 printf '%s\\n' "$@" > "$GH_FAKE/watch-args"
 printf '%s\\n' "$WATCH_CHECKS_IGNORE" > "$GH_FAKE/watch-env"
+echo 'watch-checks output'
 exit "$FAKE_EXIT"
 '''
+OPEN, MERGED = '0|{"state":"OPEN"}', '0|{"state":"MERGED"}'
 RUN = '0|{"databaseId":5,"status":"%s","conclusion":"%s"}'
 LIST = '0|[{"databaseId":9,"status":"%s","conclusion":"%s"}]'
 STATUS = '0|[{"state":"%s"}]'
-CHECKS = '%s|[{"name":"ci","state":"SUCCESS","bucket":"pass"},{"name":"better-review/review","state":"%s","bucket":"%s"}]'
+FAILED = '1|'
+
+
+def checks(state, bucket, started='2026-12-05T10:05:00Z', code=0):
+    review = f'{{"name":"better-review/review","state":"{state}","bucket":"{bucket}","startedAt":"{started}"}}'
+    return f'{code}|[{{"name":"ci","state":"SUCCESS","bucket":"pass","startedAt":"{started}"}},{review}]'
 
 
 class GhWaitTests(unittest.TestCase):
@@ -55,128 +65,161 @@ class GhWaitTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.fake = Path(tmp.name)
-        gh = self.fake / 'gh'
-        gh.write_text(FAKE_GH)
-        gh.chmod(0o755)
+        for name, text in (('gh', FAKE_GH), ('sleep', FAKE_SLEEP), ('timeout', FAKE_TIMEOUT)):
+            (self.fake / name).write_text(text)
+            (self.fake / name).chmod(0o755)
 
     def wait(self, args, queues=None, timeout='5', script=GH_WAIT, **env):
         for key, responses in (queues or {}).items():
             (self.fake / key).write_text(''.join(response + '\n' for response in responses))
-        calls = self.fake / 'calls'
-        calls.write_text('')
+        for name in ('calls', 'sleeps', 'caps'):
+            (self.fake / name).write_text('')
         env = {**os.environ, 'PATH': f'{self.fake}{os.pathsep}{os.environ["PATH"]}', 'GH_FAKE': str(self.fake),
                'GH_WAIT_INTERVAL': '0', 'GH_WAIT_TIMEOUT': timeout, **env}
+        env = {key: value for key, value in env.items() if value is not None}
         result = subprocess.run([str(script), *args], env=env, capture_output=True, text=True, timeout=30)
-        return result, calls.read_text().splitlines()
+        return result, (self.fake / 'calls').read_text().splitlines()
 
-    def assert_exit(self, result, code):
+    def lines(self, name):
+        return (self.fake / name).read_text().splitlines()
+
+    def assert_exit(self, result, code, final):
         self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+        self.assertEqual(result.stdout.splitlines()[-1], f'gh-wait {final} exit {code}')
 
     def test_merged(self):
-        result, calls = self.wait(['merged', '7'], {'pr': ['0|{"state":"OPEN"}', '0|{"state":"MERGED"}']})
-        self.assert_exit(result, 0)
-        self.assertEqual(result.stdout.splitlines(), ['PR 7: OPEN', 'PR 7: MERGED', 'PR 7: exit 0'])
+        result, calls = self.wait(['merged', '7'], {'pr': [OPEN, MERGED]})
+        self.assert_exit(result, 0, 'merged 7')
+        self.assertEqual(result.stdout.splitlines(), ['PR 7: OPEN', 'PR 7: MERGED', 'gh-wait merged 7 exit 0'])
         self.assertEqual(calls[0], 'pr view 7 --json state --jq .state')
         result, _ = self.wait(['merged', '7'], {'pr': ['0|{"state":"CLOSED"}']})
-        self.assert_exit(result, 1)
-        result, calls = self.wait(['merged', '7'], {'pr': ['0|{"state":"OPEN"}']}, timeout='1')
-        self.assert_exit(result, 124)
-        # Unchanged samples stay silent: one state line and one final line.
-        self.assertEqual(result.stdout.splitlines(), ['PR 7: OPEN', 'PR 7: timed out after 1s'])
+        self.assert_exit(result, 1, 'merged 7')
+        result, calls = self.wait(['merged', '7'], {'pr': [OPEN]}, timeout='2')
+        self.assert_exit(result, 124, 'merged 7')
+        # Unchanged samples stay silent: one state line, the timeout line and the final line.
+        self.assertEqual(result.stdout.splitlines(),
+                         ['PR 7: OPEN', 'PR 7: timed out after 2s', 'gh-wait merged 7 exit 124'])
         self.assertGreater(len(calls), 1)
-        result, _ = self.wait(['merged', '7'], {'pr': ['1|', '0|{"state":"MERGED"}']})
-        self.assert_exit(result, 0)
+        result, _ = self.wait(['merged', '7'], {'pr': [OPEN, FAILED, MERGED]})
+        self.assert_exit(result, 0, 'merged 7')
         self.assertIn('PR 7: read failed: HTTP 502: fake outage', result.stdout)
+
+    def test_a_failed_first_read_exits_4_at_once(self):
+        for args, key, success in (
+            (['merged', '7'], 'pr', MERGED),
+            (['check', '7', 'better-review/review'], 'pr', checks('SUCCESS', 'pass')),
+            (['run', '5'], 'run', RUN % ('completed', 'success')),
+            (['run', '--workflow', 'ci.yml', '--commit', 'abc123'], 'run', LIST % ('completed', 'success')),
+            (['deploy', 'o/r', 'abc123', 'Preview'], 'deploy', '0|[{"id":3}]'),
+        ):
+            with self.subTest(args=args):
+                result, calls = self.wait(args, {key: [FAILED, success], 'status': [STATUS % 'success']})
+                self.assert_exit(result, 4, ' '.join(args))
+                self.assertIn('first read failed: HTTP 502: fake outage', result.stdout)
+                self.assertEqual(len(calls), 1)
+
+    def test_later_failed_reads_never_count_as_success(self):
+        result, calls = self.wait(['merged', '7'], {'pr': [OPEN, FAILED]}, timeout='2')
+        self.assert_exit(result, 124, 'merged 7')
+        self.assertGreater(len(calls), 2)
 
     def test_check(self):
         args = ['check', '7', 'better-review/review']
         label = 'check better-review/review on PR 7'
-        absent = '0|[{"name":"ci","state":"SUCCESS","bucket":"pass"}]'
-        result, calls = self.wait(args, {'pr': [absent, CHECKS % (0, 'IN_PROGRESS', 'pending'),
-                                                CHECKS % (0, 'SUCCESS', 'pass')]})
-        self.assert_exit(result, 0)
+        absent = '0|[{"name":"ci","state":"SUCCESS","bucket":"pass","startedAt":"2026-12-05T10:00:00Z"}]'
+        result, calls = self.wait(args, {'pr': [absent, checks('IN_PROGRESS', 'pending'), checks('SUCCESS', 'pass')]})
+        self.assert_exit(result, 0, 'check 7 better-review/review')
         self.assertEqual(result.stdout.splitlines(), [
-            f'{label}: not reported yet', f'{label}: pending IN_PROGRESS', f'{label}: pass SUCCESS', f'{label}: exit 0'])
-        self.assertTrue(calls[0].startswith('pr checks 7 --json name,state,bucket'))
+            f'{label}: not reported yet', f'{label}: pending IN_PROGRESS', f'{label}: pass SUCCESS',
+            'gh-wait check 7 better-review/review exit 0'])
+        self.assertTrue(calls[0].startswith('pr checks 7 --json name,state,bucket,startedAt'))
         # Babysit treats neutral as no coverage, so every final result except success fails the wait.
         for state, bucket in (('NEUTRAL', 'skipping'), ('SKIPPED', 'skipping'), ('FAILURE', 'fail'),
                               ('CANCELLED', 'cancel')):
             with self.subTest(state=state):
-                result, _ = self.wait(args, {'pr': [CHECKS % (0, state, bucket)]})
-                self.assert_exit(result, 1)
+                result, _ = self.wait(args, {'pr': [checks(state, bucket)]})
+                self.assert_exit(result, 1, 'check 7 better-review/review')
                 self.assertIn(f'{label}: {bucket} {state}', result.stdout)
-        result, _ = self.wait(args, {'pr': [CHECKS % (0, 'QUEUED', 'pending')]}, timeout='1')
-        self.assert_exit(result, 124)
-        result, _ = self.wait(args, {'pr': ['1|', CHECKS % (0, 'SUCCESS', 'pass')]})
-        self.assert_exit(result, 0)
+        result, _ = self.wait(args, {'pr': [checks('QUEUED', 'pending')]}, timeout='1')
+        self.assert_exit(result, 124, 'check 7 better-review/review')
+        result, _ = self.wait(args, {'pr': [checks('IN_PROGRESS', 'pending'), FAILED, checks('SUCCESS', 'pass')]})
+        self.assert_exit(result, 0, 'check 7 better-review/review')
         self.assertIn('read failed', result.stdout)
         # gh can exit nonzero while checks are pending or failing; the printed rows still count.
-        result, _ = self.wait(args, {'pr': [CHECKS % (8, 'IN_PROGRESS', 'pending'), CHECKS % (8, 'SUCCESS', 'pass')]})
-        self.assert_exit(result, 0)
+        result, _ = self.wait(args, {'pr': [checks('IN_PROGRESS', 'pending', code=8), checks('SUCCESS', 'pass', code=8)]})
+        self.assert_exit(result, 0, 'check 7 better-review/review')
         self.assertNotIn('read failed', result.stdout)
 
-    def test_failed_reads_never_count_as_success(self):
-        result, calls = self.wait(['merged', '7'], {'pr': ['1|']}, timeout='1')
-        self.assert_exit(result, 124)
-        self.assertGreater(len(calls), 1)
+    def test_check_after_a_trigger_ignores_older_runs(self):
+        old = checks('SUCCESS', 'pass', started='2026-12-05T09:00:00Z')
+        queued = checks('QUEUED', 'pending', started='0001-01-01T00:00:00Z')
+        args = ['check', '7', 'better-review/review', '--after', '2026-12-05T10:00:00Z']
+        result, _ = self.wait(args, {'pr': [old, queued, checks('IN_PROGRESS', 'pending'), checks('SUCCESS', 'pass')]})
+        self.assert_exit(result, 0, ' '.join(args))
+        label = 'check better-review/review on PR 7'
+        self.assertEqual(result.stdout.splitlines()[:-1], [
+            f'{label}: not reported yet', f'{label}: pending IN_PROGRESS', f'{label}: pass SUCCESS'])
+        result, _ = self.wait(args, {'pr': [old]}, timeout='1')
+        self.assert_exit(result, 124, ' '.join(args))
+        result, _ = self.wait(args[:3], {'pr': [old]})
+        self.assert_exit(result, 0, 'check 7 better-review/review')
 
     def test_run_by_id(self):
         args = ['run', '5', '-R', 'o/r']
         result, calls = self.wait(args, {'run': [RUN % ('queued', ''), RUN % ('completed', 'success')]})
-        self.assert_exit(result, 0)
-        self.assertEqual(result.stdout.splitlines(),
-                         ['run 5: run 5 queued', 'run 5: run 5 completed success', 'run 5: exit 0'])
+        self.assert_exit(result, 0, 'run 5 -R o/r')
+        self.assertEqual(result.stdout.splitlines()[:-1], ['run 5: run 5 queued', 'run 5: run 5 completed success'])
         self.assertTrue(calls[0].startswith('run view 5 -R o/r --json databaseId,status,conclusion'))
         for conclusion in ('failure', 'cancelled', 'timed_out'):
             with self.subTest(conclusion=conclusion):
                 result, _ = self.wait(args, {'run': [RUN % ('completed', conclusion)]})
-                self.assert_exit(result, 1)
+                self.assert_exit(result, 1, 'run 5 -R o/r')
         result, _ = self.wait(args, {'run': [RUN % ('in_progress', '')]}, timeout='1')
-        self.assert_exit(result, 124)
-        result, _ = self.wait(args, {'run': ['1|', RUN % ('completed', 'success')]})
-        self.assert_exit(result, 0)
+        self.assert_exit(result, 124, 'run 5 -R o/r')
+        result, _ = self.wait(args, {'run': [RUN % ('queued', ''), FAILED, RUN % ('completed', 'success')]})
+        self.assert_exit(result, 0, 'run 5 -R o/r')
         self.assertIn('read failed', result.stdout)
 
     def test_run_by_workflow_waits_for_a_run_to_exist(self):
         args = ['run', '--workflow', 'ci.yml', '--commit', 'abc123', '-R', 'o/r']
+        final = ' '.join(args)
         result, calls = self.wait(args, {'run': ['0|[]', '0|[]', LIST % ('completed', 'success')]})
-        self.assert_exit(result, 0)
+        self.assert_exit(result, 0, final)
         label = 'workflow ci.yml at abc123'
-        self.assertEqual(result.stdout.splitlines(),
-                         [f'{label}: no run yet', f'{label}: run 9 completed success', f'{label}: exit 0'])
+        self.assertEqual(result.stdout.splitlines()[:-1],
+                         [f'{label}: no run yet', f'{label}: run 9 completed success'])
         self.assertEqual(len(calls), 3)
-        self.assertTrue(calls[0].startswith(
-            'run list --workflow ci.yml --commit abc123 --limit 1 -R o/r'))
+        self.assertTrue(calls[0].startswith('run list --workflow ci.yml --commit abc123 --limit 1 -R o/r'))
         result, _ = self.wait(args, {'run': [LIST % ('completed', 'failure')]})
-        self.assert_exit(result, 1)
+        self.assert_exit(result, 1, final)
         result, _ = self.wait(args, {'run': ['0|[]']}, timeout='1')
-        self.assert_exit(result, 124)
-        result, _ = self.wait(args, {'run': ['1|', LIST % ('completed', 'success')]})
-        self.assert_exit(result, 0)
+        self.assert_exit(result, 124, final)
+        result, _ = self.wait(args, {'run': ['0|[]', FAILED, LIST % ('completed', 'success')]})
+        self.assert_exit(result, 0, final)
         self.assertIn('read failed', result.stdout)
 
     def test_deploy(self):
         args = ['deploy', 'o/r', 'abc123', 'Preview']
+        final = ' '.join(args)
         result, calls = self.wait(args, {'deploy': ['0|[]', '0|[{"id":3}]'],
                                          'status': ['0|[]', STATUS % 'in_progress', STATUS % 'success']})
-        self.assert_exit(result, 0)
+        self.assert_exit(result, 0, final)
         label = 'deployment of abc123 in o/r (Preview)'
-        self.assertEqual(result.stdout.splitlines(), [
+        self.assertEqual(result.stdout.splitlines()[:-1], [
             f'{label}: no deployment yet', f'{label}: deployment 3 pending',
-            f'{label}: deployment 3 in_progress', f'{label}: deployment 3 success', f'{label}: exit 0'])
+            f'{label}: deployment 3 in_progress', f'{label}: deployment 3 success'])
         self.assertTrue(calls[0].startswith(
             'api -X GET repos/o/r/deployments -f sha=abc123 -f environment=Preview -f per_page=1'))
         self.assertTrue(calls[2].startswith('api repos/o/r/deployments/3/statuses?per_page=1'))
         for state in ('failure', 'error', 'inactive'):
             with self.subTest(state=state):
                 result, _ = self.wait(args, {'deploy': ['0|[{"id":3}]'], 'status': [STATUS % state]})
-                self.assert_exit(result, 1)
+                self.assert_exit(result, 1, final)
         result, _ = self.wait(args, {'deploy': ['0|[{"id":3}]'], 'status': [STATUS % 'queued']}, timeout='1')
-        self.assert_exit(result, 124)
-        result, calls = self.wait(args, {'deploy': ['1|', '0|[{"id":3}]'], 'status': ['1|', STATUS % 'success']})
-        self.assert_exit(result, 0)
+        self.assert_exit(result, 124, final)
+        result, _ = self.wait(args, {'deploy': ['0|[]', FAILED, '0|[{"id":3}]'], 'status': [STATUS % 'success']})
+        self.assert_exit(result, 0, final)
         self.assertIn('read failed', result.stdout)
-        self.assertEqual(sum('statuses' in call for call in calls), 2)
 
     def test_checks_runs_watch_checks_with_the_same_arguments(self):
         scripts = self.fake / 'scripts'
@@ -184,29 +227,47 @@ class GhWaitTests(unittest.TestCase):
         script = Path(shutil.copy2(GH_WAIT, scripts / 'gh-wait'))
         (scripts / 'watch-checks.sh').write_text(FAKE_WATCH)
         args = ['12', '0', '0', '--named-checks', '/abs/policy.json']
-        for code in (0, 1, 3, 4):
+        for code in (0, 1, 2, 3, 4, 5):
             with self.subTest(code=code):
                 result, calls = self.wait(['checks', *args], script=script,
                                           FAKE_EXIT=str(code), WATCH_CHECKS_IGNORE='Merge Queue Gate')
-                self.assert_exit(result, code)
-                self.assertEqual((self.fake / 'watch-args').read_text().splitlines(), args)
-                self.assertEqual((self.fake / 'watch-env').read_text(), 'Merge Queue Gate\n')
+                self.assert_exit(result, code, 'checks ' + ' '.join(args))
+                self.assertEqual(result.stdout.splitlines()[0], 'watch-checks output')
+                self.assertEqual(self.lines('watch-args'), args)
+                self.assertEqual(self.lines('watch-env'), ['Merge Queue Gate'])
                 self.assertEqual(calls, [])
+
+    def test_cadence_and_read_cap(self):
+        defaults = {'GH_WAIT_INTERVAL': None, 'GH_WAIT_TIMEOUT': None}
+        result, _ = self.wait(['merged', '7'], {'pr': [OPEN, OPEN, MERGED]}, **defaults)
+        self.assert_exit(result, 0, 'merged 7')
+        # Other modes read at once and pause one 300-second interval between reads.
+        self.assertEqual(self.lines('sleeps'), ['300', '300'])
+        self.assertEqual(self.lines('caps'), ['60', '60', '60'])
+        result, _ = self.wait(['check', '7', 'better-review/review'],
+                              {'pr': [checks('IN_PROGRESS', 'pending'), checks('SUCCESS', 'pass')]}, **defaults)
+        self.assert_exit(result, 0, 'check 7 better-review/review')
+        # The check mode waits one interval before its first read.
+        self.assertEqual(self.lines('sleeps'), ['300', '300'])
+        self.assertEqual(self.lines('caps'), ['60', '60'])
 
     def test_usage_errors_exit_64_without_reading_github(self):
         for args in ([], ['bogus'], ['checks'], ['check', '7'], ['check', '7', ''], ['check', '7', 'a', 'b'],
+                     ['check', '7', 'a', '--after'], ['check', '7', 'a', '--after', '2026-12-05 10:00:00'],
+                     ['check', '7', 'a', '--after', '2026-12-05T12:00:00+02:00'],
                      ['merged'], ['merged', '1', '2'], ['run'], ['run', 'abc'],
                      ['run', '5', '6'], ['run', '5', '--workflow', 'x.yml'], ['run', '--workflow', 'x.yml'],
                      ['run', '--commit', 'abc'], ['run', '5', '-R'], ['run', '5', '--bogus', 'x'],
-                     ['deploy', 'o/r'], ['deploy', 'repo', 'abc'], ['deploy', 'o/r', 'abc', 'env', 'extra']):
+                     ['deploy', 'o/r'], ['deploy', 'o/r', 'abc'], ['deploy', 'o/r', 'abc', ''],
+                     ['deploy', 'repo', 'abc', 'env'], ['deploy', 'o/r', 'abc', 'env', 'extra']):
             with self.subTest(args=args):
                 result, calls = self.wait(args)
-                self.assert_exit(result, 64)
+                self.assertEqual(result.returncode, 64, result.stdout + result.stderr)
                 self.assertEqual(calls, [])
         for name, value in (('GH_WAIT_INTERVAL', 'x'), ('GH_WAIT_TIMEOUT', '-1'), ('GH_WAIT_TIMEOUT', '08')):
             with self.subTest(**{name: value}):
                 result, calls = self.wait(['merged', '1'], **{name: value})
-                self.assert_exit(result, 64)
+                self.assertEqual(result.returncode, 64, result.stdout + result.stderr)
                 self.assertEqual(calls, [])
 
     def test_briefs_carry_the_no_poll_rule(self):
