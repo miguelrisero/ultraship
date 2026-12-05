@@ -40,6 +40,20 @@ Scope: each existing row that the PR's failing anchor CI names, when the recorde
    Mark the draft ready only after the review passes at the exact head.
 7. The repository's mutation CI runs the mutation proof after merge.
 
+`row_handoff.py` copies this block verbatim into each row handoff:
+
+```row-handoff
+The driver writes the row re-anchor admission record before the run and keeps it in place until the command returns.
+The writer runs exactly the one command below as one bare Bash call from its session checkout, with nothing before or after it; the tool resolves every path without the working directory, so no change of directory is needed.
+The writer commits the row file alone with `git -C <worktree> commit -m <message> -- <row file>`.
+Before the rerun, the driver binds a fresh admission record to the rerun command and the new full head.
+The writer then runs the rerun command below with `--head` set to the new full head.
+The rerun changes zero statements and prints the record fields for the review.
+When the command or a hook prints a refusal, the writer stops and reports the exact text to the driver.
+The driver dispatches one independent not-weaker review at the new head.
+Anchor CI runs at the exact head on the existing draft. The repository's mutation CI runs the mutation proof after merge.
+```
+
 Send these rows to the CoC: a new or changed mutant on an existing row, a changed designated test, a retirement without a replacement, and a row that the PR's own diff does not break.
 The writer locates a named row by its row ID and reads only that row's lines. It never parses or searches a whole row file.
 Keep row TOML text and pair bytes out of messages, briefs and PR bodies. Name each edit by path, row ID and field.
