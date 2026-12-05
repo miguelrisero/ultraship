@@ -57,8 +57,8 @@ class HandoffTests(unittest.TestCase):
         self.git('commit', '-qm', 'fixture')
         return self.git('rev-parse', 'HEAD')
 
-    def hook_decision(self, command, agent_type):
-        payload = {'agent_type': agent_type, 'agent_id': 'agent-1', 'cwd': str(self.repo),
+    def hook_decision(self, command, agent_type, cwd=None):
+        payload = {'agent_type': agent_type, 'agent_id': 'agent-1', 'cwd': cwd or str(self.repo),
                    'tool_name': 'Bash', 'tool_input': {'command': command}}
         printed = io.StringIO()
         with patch.object(hook, 'STATE', self.state), contextlib.redirect_stdout(printed):
@@ -114,6 +114,10 @@ class HandoffTests(unittest.TestCase):
         rerun = output.split('\nRerun command:\n', 1)[1].splitlines()[0]
         self.assertEqual(rerun, command.replace(' --head ' + self.head, ' --head <new full head>'))
         lines = self.writer_run(command, fields)
+        # The block's commit form, run by a writer whose session checkout is another directory.
+        commit = f'git -C {self.repo} commit -m row -- {self.row}'
+        self.assertIn('`git -C <worktree> commit -m <message> -- <row file>`', BLOCK)
+        self.assertNotEqual(self.hook_decision(commit, 'ship:writer--opus', cwd=str(self.root))[0], 'deny')
         self.git('commit', '-qm', 'row', '--', 'tests/mutation/rows.toml')
         rerun_lines = self.writer_run(rerun.replace('<new full head>', self.git('rev-parse', 'HEAD')), fields)
         self.assertIn('changed_statements=0', rerun_lines)

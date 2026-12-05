@@ -44,8 +44,8 @@ Scope: each existing row that the PR's failing anchor CI names, when the recorde
 
 ```row-handoff
 The driver writes the row re-anchor admission record before the run and keeps it in place until the command returns.
-The writer runs exactly the one command below from the named worktree, with nothing before or after it.
-The writer commits the row file alone.
+The writer runs exactly the one command below as one bare Bash call from its session checkout, with nothing before or after it; every path in it is absolute, so no change of directory is needed.
+The writer commits the row file alone with `git -C <worktree> commit -m <message> -- <row file>`.
 Before the rerun, the driver binds a fresh admission record to the rerun command and the new full head.
 The writer then runs the rerun command below with `--head` set to the new full head.
 The rerun changes zero statements and prints the record fields for the review.
