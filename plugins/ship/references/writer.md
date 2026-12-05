@@ -67,6 +67,14 @@ Send TERM first. Allow the existing TERM grace period before SIGKILL to a surviv
 Never signal another caller's process or a reused PID/PGID.
 Apply this boundary to cleanup commands and repository process helpers; preserve their existing grace periods and runtime caps.
 
+Never return while a background command you started still runs; the harness keeps your agent open until that command ends.
+Your return is your final report to the agent that started you.
+Before you return, wait for each such command in the foreground with a bound, such as `timeout <seconds> tail --pid=<pid> -f /dev/null`, or stop its process group under the boundary above.
+A driver may end a turn while a bounded wait from [CI reads and flaky guard locks](../skills/ship/references/ci-and-locks.md) runs, to receive its exit notification.
+Any agent sends blockers for a running wait as messages and returns only after the wait ends.
+Give every wait loop a bound: `timeout <seconds>` on the whole loop, or a deadline or counter that exits the loop.
+Mark a shell loop that exits on its own deadline or counter with a `# bound: <reason>` comment on its loop line.
+
 ### Source checkpoints
 
 You may return a frozen source checkpoint to request a GO for a run that requires GO.
