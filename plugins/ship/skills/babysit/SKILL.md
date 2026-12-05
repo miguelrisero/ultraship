@@ -85,6 +85,10 @@ Require green CI and all merge gates on the pushed head before `/merge`.
 - The bot login is `betterreview`. Resolve its threads yourself; the bot does not resolve them.
 - In repositories where a push starts a run automatically, do not post a trigger. Elsewhere, post a comment whose whole body is `/better-review`, optionally followed by one of `full`, `rerun`, or `default`. Any other text stops the trigger.
 - Coverage is a `better-review/review` check with conclusion `success` on the current head. A `neutral` conclusion is not coverage; trigger a new run when the head did not move.
+- Infrastructure fallback (CoC decision of 2026-12-05 under the CoC CI/CD and tooling grant): the latest Better Review run on the current head may end without findings because of a credential, quota, runner or timeout failure. Read that run's failed log once to classify it.
+  - Coverage is then a PR comment on that head from an independent reviewer, not the PR author or a writer.
+  - The comment names the full head SHA and gives named findings, or an explicit `none`, for each of correctness, security, tenancy, tests, and contract or migration drift.
+  - Its findings go through triage and the fix round. A Better Review run that produces findings keeps the Better Review gate.
 
 ## Prelint decisions
 
@@ -126,6 +130,6 @@ Never use a path grep to find migration conflicts.
 
 ## Done
 
-Require passing pre-command CI, an empty `threads.sh` result, and successful Better Review on the exact head where its workflow exists. Apply the queue check rule above for checks that start after `/merge`.
+Require passing pre-command CI, an empty `threads.sh` result, and successful Better Review on the exact head, or its infrastructure fallback, where its workflow exists. Apply the queue check rule above for checks that start after `/merge`.
 If this run returned a ready PR to draft, obtain independent review on the new head. Restore ready status only with authority after the [readiness gates](../ship/SKILL.md#completion-gate) pass. If another Ship step, authority, or evidence is pending, give the driver the exact head and pending ready transition. Report the PR as draft until GitHub confirms ready status.
 Apply the [ready-state integration check](#ready-state-integration-check) in Push boundary before `/merge` for a protected-row PR in `bettergroupinc/patricia-monorepo` whose last push happened while it was a draft.
