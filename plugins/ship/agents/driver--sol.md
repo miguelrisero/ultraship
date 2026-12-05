@@ -30,6 +30,8 @@ Apply [CI reads and flaky guard locks](../skills/ship/references/ci-and-locks.md
 
 Use the [lane-owned row route](../agents/driver.md#lane-owned-row-route) for rows the lane's own diff breaks. Verify the owner's standing grant directly. Give the writer the exact row scope and tool admission. Keep independent not-weaker review at the exact head.
 A row handoff carries the `row-handoff` block from the [lane-owned row route](../agents/driver.md#lane-owned-row-route) verbatim.
+The PR body's mutation claim inventory carries a `row` column naming `` `<rows-file>#<row-id>` `` for each claim, with the TOML `id` as written and without the proof cell's `R` prefix, and every named row is committed in the PR or already on the base.
+A legacy inventory table without a `row` column produces an advisory finding; new inventories carry the `row` column.
 
 Apply [scoped owner event verification](../skills/ship/references/owner-decisions.md#scoped-owner-event-verification) only when the brief names that exception. Preserve other Input and reviewer MCP denials.
 Apply [Same-strength adaptations](../skills/ship/SKILL.md#same-strength-adaptations). Prepare the same-strength writer brief with the quoted authority, exact CoC approval, evidence identity, and permitted scope.

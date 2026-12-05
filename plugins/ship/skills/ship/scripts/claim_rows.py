@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Refuse PR-body mutation claims whose row is not committed at the head; print row IDs and paths only."""
+import argparse
+import os
+import re
+import subprocess
+import sys
+import tomllib
+
+ROWS_FILE = re.compile(r'(^|/)tests/mutation/[^/]+\.toml$')
+# Refusals print a well-formed cell, so it admits no whitespace or control characters.
+ROW_CELL = re.compile(r'`([^`#\s\x00-\x1f\x7f]+)#([^`#\s\x00-\x1f\x7f]+)`')
+# Each claim state names the rows-file tables that may hold its row ID; [[row]] and [[hand_run]] share one namespace.
+STATES = {'current': ('row', 'hand_run'), 'refuted': ('row', 'hand_run'), 'retired': ('retired',)}
+
+
+def cells(line):
+    """Split a pipe-table line on unescaped pipes, as GitHub Markdown does, without the outer pipes."""
+    text = line.strip()
+    if text.startswith('|'):
+        text = text[1:]
+    if text.endswith('|') and not text.endswith('\\|'):
+        text = text[:-1]
+    return [cell.strip() for cell in re.split(r'(?<!\\)\|', text)]
+
+
+def inventory_tables(body):
+    """Yield (line number, lowercase header cells, [(line number, cells)]) for each claim inventory table."""
+    lines = body.splitlines()
+    index = 0
+    while index < len(lines):
+        start, header = index, [cell.lower() for cell in cells(lines[index])]
+        index += 1
+        if '|' not in lines[start] or header[0] != 'claim' or 'claim state' not in header:
+            continue
+        if index < len(lines) and '-' in lines[index] and re.fullmatch(r'[\s|:-]+', lines[index]):
+            index += 1
+        entries = []
+        while index < len(lines) and '|' in lines[index]:
+            entries.append((index + 1, cells(lines[index])))
+            index += 1
+        yield start + 1, header, entries
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    for name in ('worktree', 'head', 'body-file'):
+        parser.add_argument('--' + name, required=True)
+    args = parser.parse_args()
+    if not (os.path.isabs(args.worktree) and os.path.isabs(args.body_file)
+            and re.fullmatch(r'[0-9a-f]{40}', args.head)):
+        print('usage: --worktree and --body-file must be absolute paths and --head a full lowercase SHA',
+              file=sys.stderr)
+        return 2
+
+    def git(*words):
+        return subprocess.run(['git', '-C', args.worktree, *words], check=True, capture_output=True).stdout
+
+    try:
+        try:
+            git('cat-file', '-e', args.head + '^{commit}')
+        except subprocess.CalledProcessError:
+            print('error: --head is not a commit in the worktree repository', file=sys.stderr)
+            return 2
+        listing = git('ls-tree', '-r', '-z', '--full-tree', '--name-only', args.head)
+        rows_files = {path for path in listing.decode('utf-8', 'surrogateescape').split('\0')
+                      if ROWS_FILE.search(path)}
+        with open(args.body_file, encoding='utf-8') as handle:
+            body = handle.read()
+        parsed = {}
+
+        def ids(path, kinds):
+            if path not in parsed:
+                parsed[path] = tomllib.loads(git('show', f'{args.head}:{path}').decode('utf-8'))
+            tables = [parsed[path].get(kind, []) for kind in kinds]
+            return {entry.get('id') for entries in tables if isinstance(entries, list)
+                    for entry in entries if isinstance(entry, dict)}
+
+        problems, named, claims, legacy = [], set(), 0, 0
+        for table_line, header, entries in inventory_tables(body):
+            if 'row' not in header:
+                legacy += 1
+                print(f'advisory: table at line {table_line} has no row column (legacy)')
+                continue
+            state_at, row_at = header.index('claim state'), header.index('row')
+            for line, values in entries:
+                claims += 1
+                match = ROW_CELL.fullmatch(values[row_at]) if row_at < len(values) else None
+                state = values[state_at].strip('`').strip().lower() if state_at < len(values) else ''
+                # Name a claim by its row cell only; a malformed cell is untrusted text, so name its line instead.
+                where = f'refused: table at line {table_line}: ' + (
+                    f'{match[1]}#{match[2]}' if match else f'claim at line {line}') + ': '
+                if not match:
+                    problems.append(where + 'row cell must hold exactly one `<rows-file>#<row-id>` code span')
+                if state not in STATES:
+                    problems.append(where + 'unknown claim state')
+                if not match or state not in STATES:
+                    continue
+                if match[1] not in rows_files:
+                    problems.append(where + 'path is not a rows file at the head')
+                    continue
+                known = ids(match[1], STATES[state])
+                if match[2] in known:
+                    named.add(match[0])
+                elif match[2][:1] == 'R' and match[2][1:] in known:
+                    problems.append(where + 'drop the `R` prefix; the row cell names the TOML id as written')
+                else:
+                    problems.append(where + 'not a ' + ' or '.join(f'[[{kind}]]' for kind in STATES[state])
+                                    + ' id in that file')
+    except (OSError, UnicodeDecodeError, subprocess.CalledProcessError, tomllib.TOMLDecodeError) as error:
+        print('error: ' + type(error).__name__, file=sys.stderr)
+        return 2
+    for problem in problems:
+        print(problem)
+    if problems:
+        return 1
+    print(f'claims={claims} rows={len(named)} legacy={legacy} head={args.head}')
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

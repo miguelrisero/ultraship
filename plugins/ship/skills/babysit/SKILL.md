@@ -135,5 +135,6 @@ Never use a path grep to find migration conflicts.
 ## Done
 
 Require passing pre-command CI, an empty `threads.sh` result, and successful Better Review, or its recorded infrastructure fallback, on the exact head where its workflow exists. Each fallback finding needs a disposition with the fix commit or the refuting evidence, recorded where the fallback is recorded. Apply the queue check rule above for checks that start after `/merge`.
+Before `/merge`, save the PR body with `gh pr view <PR-URL> --json body --jq .body` to `<run-scratch>/claims/body.md`, run the [claim rows check](../ship/scripts/claim_rows.py) on the exact head as [completion gate](../ship/SKILL.md#completion-gate) condition 6 shows, require exit 0, and re-run it after any push or body edit.
 If this run returned a ready PR to draft, obtain independent review on the new head. Restore ready status only with authority after the [readiness gates](../ship/SKILL.md#completion-gate) pass. If another Ship step, authority, or evidence is pending, give the driver the exact head and pending ready transition. Report the PR as draft until GitHub confirms ready status.
 Apply the [ready-state integration check](#ready-state-integration-check) in Push boundary before `/merge` for a protected-row PR in `bettergroupinc/patricia-monorepo` whose last push happened while it was a draft.
