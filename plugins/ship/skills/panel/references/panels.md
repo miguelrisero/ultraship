@@ -15,6 +15,8 @@ Model families for vote counting: OpenAI (`sol`, `astra`, `luna`), Anthropic (`o
 
 Panel seat counts: `light` has 3, `design` has 3, `high` has 3, and `final` has 3.
 
+`high` and `final` add one optional [Neon seat](../../ship/references/neon-seat.md) (Google, `gemini-4-neon-xhigh`) outside these counts. It adds a Google vote as evidence; the required seats, quorum and verdict exclude it.
+
 ## Challenge lenses
 
 | Type | Persona names |

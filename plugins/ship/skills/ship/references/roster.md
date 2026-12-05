@@ -3,6 +3,7 @@
 Dispatch the scoped name. Leave the Agent `model` field unset. On an unavailable agent, dispatch the next entry in the chain and record it on the run board. If all admitted writer or planner seats are unavailable, retain the task as pending and report the missing seat. A panel with a missing seat and no fallback is incomplete.
 
 Select the plan class before each planning attempt. Within one attempt, stop at the first available seat or at the end of the chain, and never revisit a seat. A rework attempt starts again at the first seat of its class.
+When every planner in the class's chain is unavailable, run the optional [Neon seat](neon-seat.md) as the last planner fallback before you retain the task as pending.
 
 | Agent | Model | Effort | Use | Fallback chain |
 |---|---|---|---|---|
@@ -25,6 +26,7 @@ Select the plan class before each planning attempt. Within one attempt, stop at 
 | `ship:researcher--luna` | `gpt-6-luna` | medium | Research, fallback | `researcher--sonnet` |
 | `ship:verifier--opus` | `claude-opus-5-5` | xhigh | Billing and authorization | `verifier--astra` |
 | `ship:verifier--astra` | `gpt-6.2-astra` | xhigh | Billing and authorization, fallback | none |
+| [Neon seat](neon-seat.md) (optional, external) | `gemini-4-neon-xhigh` | xhigh | Extra vote in high and final panels; second researcher beside `researcher--luna`; last planner fallback. Never a writer, a verifier, the only reviewer, or a required seat | none: skip when unavailable |
 
 `claude-sonnet-5-5` at effort high is the last entry in the reviewer and researcher chains that list it. Opus agents never run at effort max. Sol agents run `gpt-6.2-sol` at explicit effort xhigh.
 

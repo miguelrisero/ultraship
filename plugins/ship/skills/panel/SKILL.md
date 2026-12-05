@@ -51,7 +51,9 @@ An explicit repository-root path does not authorize broader discovery.
    Require flaky-risk findings with file, line, and mechanism for code subjects; use relevant evidence locations for plan subjects.
    Require explicit none with inspected scope when a seat finds no flaky risk.
    Copy the [security review triage block](../ship/references/pipeline.md#security-review-triage) into every seat brief, including fallback and replacement briefs.
-5. Launch one Agent call per seat, together in one message. Use the scoped `ship:reviewer--*` names and leave `model` unset.
+5. In `high` and `final`, first prepare the optional [Neon seat](../ship/references/neon-seat.md#run): find the wrapper, write the brief file, and make the seat directory.
+   Launch one Agent call per seat, together in one message. Use the scoped `ship:reviewer--*` names and leave `model` unset.
+   In `high` and `final`, start the Neon seat in the same message. It never fills a missing seat.
 6. On an unavailable seat, dispatch the next agent in its fallback chain from `${CLAUDE_PLUGIN_ROOT}/skills/ship/references/roster.md`. Seats with no fallback stay missing.
 
 ## Verdict
@@ -62,5 +64,6 @@ Read `${CLAUDE_SKILL_DIR}/references/synthesis.md` and return its report contrac
 - State explicit none with inspected scope when the panel finds no flaky risk.
 - Count one vote per model family. Two seats from one family count as one vote.
 - A failed, empty, or refused seat is missing. A missing required seat makes the verdict `provisional`.
+- Compute the quorum, the required seats and the verdict without the optional Neon seat. A present Neon vote adds evidence only. A Neon finding counts only at the severity that another seat or `ship:reviewer--sol` confirms ([Neon findings](../ship/references/neon-seat.md#findings)).
 - Never invent a missing response or claim a full panel when a seat is missing.
 - A panel gives advice. Implementation, commits, and publication need their own authority.
