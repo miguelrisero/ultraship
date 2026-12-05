@@ -127,12 +127,12 @@ class ClaimRowsTests(unittest.TestCase):
                             f'table at line 1:10: {ROWS}#7: not a [[row]]')
 
     def test_pipe_less_note_line_keeps_the_table_open(self):
-        body = table(claim('current', f'`{ROWS}#10`'), 'Note: the next claim waits for review.',
-                     claim('current', f'`{ROWS}#7`'))
-        result = self.run_script(body)
-        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn('claim at line 1:4: row cell must hold', result.stdout)
-        self.assertIn(f'table at line 1:1: {ROWS}#7: not a [[row]]', result.stdout)
+        for note in ('Note: the next claim waits for review.', '<https://example.com/run/1>', '#note'):
+            with self.subTest(note=note):
+                result = self.run_script(table(claim('current', f'`{ROWS}#10`'), note, claim('current', f'`{ROWS}#7`')))
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('claim at line 1:4: row cell must hold', result.stdout)
+                self.assertIn(f'table at line 1:1: {ROWS}#7: not a [[row]]', result.stdout)
 
     def test_comment_opener_outside_a_block_start_hides_no_table(self):
         bad = table(claim('current', f'`{ROWS}#7`'))

@@ -14,11 +14,12 @@ ROW_CELL = re.compile(r'`([^`#\s\x00-\x1f\x7f]+)#([^`#\s\x00-\x1f\x7f]+)`')
 STATES = {'current': ('row', 'hand_run'), 'refuted': ('row', 'hand_run'), 'retired': ('retired',)}
 FENCE = re.compile(r' {0,3}(`{3,}|~{3,})')
 COMMENT = re.compile(r' {0,3}<!--')
-# CommonMark closes a comment on its opener line at `<!-->`, `<!--->` or the first later `-->`.
-CLOSED_COMMENT = re.compile(r'<!--(?:>|->|.*?-->)')
 # A table ends at a blank line or where another block starts: a heading, quote, list item or thematic break here,
-# or a fence. An HTML line ends it only without a pipe; GitHub renders an HTML line with a pipe as a table row.
-BLOCK_START = re.compile(r' {0,3}(?:#|>|<[^|]*$|[-*+](?:\s|$)|\d+[.)](?:\s|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$)')
+# an HTML line below, or a fence.
+BLOCK_START = re.compile(r' {0,3}(?:#{1,6}(?:[ \t]|$)|>|[-*+](?:\s|$)|\d+[.)](?:\s|$)|([-*_])(?:[ \t]*\1){2,}[ \t]*$)')
+# An HTML line ends a table only without a pipe; GitHub renders an HTML line with a pipe as a table row.
+# shortcut: an inline tag followed by text also ends the table; list the CommonMark HTML block types if that case appears.
+HTML_START = re.compile(r' {0,3}<(?:[!?]|/?[A-Za-z][A-Za-z0-9-]*(?:[\s/>]|$))')
 
 
 def cells(line):
@@ -52,12 +53,10 @@ def inventory_tables(body, number):
             if close and close[1][0] == fence[0] and len(close[1]) >= len(fence):
                 fence = None
             continue
-        # An HTML comment block hides its tables; a later line closes it at its first `-->`.
-        if comment:
-            comment = '-->' not in line
-            continue
-        if COMMENT.match(line):
-            comment = not CLOSED_COMMENT.match(line.lstrip(' '))
+        # An HTML comment block hides its tables; it closes at the first `-->`, and `<!-->` or `<!--->` close at once.
+        opener = COMMENT.match(line)
+        if comment or opener:
+            comment = '-->' not in line[0 if comment else opener.end() - 2:]
             continue
         fence = fence_open(line)
         header = [cell.lower() for cell in cells(line)]
@@ -67,8 +66,8 @@ def inventory_tables(body, number):
         if index < len(lines) and '-' in lines[index] and re.fullmatch(r'[\s|:-]+', lines[index]):
             index += 1
         entries = []
-        while (index < len(lines) and lines[index].strip()
-               and not BLOCK_START.match(lines[index]) and not fence_open(lines[index])):
+        while (index < len(lines) and lines[index].strip() and not BLOCK_START.match(lines[index])
+               and not ('|' not in lines[index] and HTML_START.match(lines[index])) and not fence_open(lines[index])):
             entries.append((f'{number}:{index + 1}', cells(lines[index])))
             index += 1
         yield f'{number}:{start}', header, entries
