@@ -211,6 +211,7 @@ Never request, read, copy, or print preview credentials or session tokens to unb
 **Default preview route (steps 1–5).** Use this route unless the conditional local route below qualifies.
 
 1. Record the current pushed head and verify that the selected PR preview deploy serves that exact head.
+   While that deploy is pending, wait with one background `gh-wait deploy <owner/repo> <head> <environment>` from [CI reads](ci-and-locks.md#github-quota).
 2. Refuse unsafe data isolation before login, seed, interaction, or capture. Use only an owned synthetic preview fixture.
    A preview containing production-copy data requires a safely isolated synthetic fixture; an unqualified boundary blocks the check.
 3. Use only the existing authorized preview authentication and seed path, including `/preview login` when applicable and permitted.

@@ -116,6 +116,7 @@ Re-read `headRefOid` after verification. A changed head reopens the affected ste
 Mutation proof runs after merge; the required real-browser UI check runs before merge and remains a merge gate.
 
 - Send `/merge` within 30 minutes after all applicable pre-command gates pass. Keep the repository's merge rules and queue holds.
+- Wait for the merge with one background `GH_WAIT_TIMEOUT=<the repository's documented merge-queue bound, else 3600> gh-wait merged <PR>` from [CI reads](references/ci-and-locks.md#github-quota). On exit 124, take one snapshot of the PR and its queue, and handle a queue rejection then.
 - The repository's mutation CI runs the proof once at the merge commit within 24 hours of the merge. Post its record on the merged PR.
 - A survivor's fix ships in a follow-up PR.
 
