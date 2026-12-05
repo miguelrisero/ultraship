@@ -57,6 +57,8 @@ Anchor CI runs at the exact head on the existing draft. The repository's mutatio
 Send these rows to the CoC: a new or changed mutant on an existing row, a changed designated test, a retirement without a replacement, and a row that the PR's own diff does not break.
 The writer locates a named row by its row ID and reads only that row's lines. It never parses or searches a whole row file.
 Keep row TOML text and pair bytes out of messages, briefs and PR bodies. Name each edit by path, row ID and field.
+The PR body's mutation claim inventory carries a `row` column naming `` `<rows-file>#<row-id>` `` for each claim, with the TOML `id` as written and without the proof cell's `R` prefix, and every named row is committed in the PR or already on the base.
+A legacy inventory table without a `row` column produces an advisory finding; new inventories carry the `row` column.
 The driver applies zero protected edits. Writers keep zero publication authority.
 
 ### Adaptation routes and refusals

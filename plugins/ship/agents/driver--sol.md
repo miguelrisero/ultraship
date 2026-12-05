@@ -30,6 +30,8 @@ Apply [CI reads and flaky guard locks](../skills/ship/references/ci-and-locks.md
 
 Use the [lane-owned row route](../agents/driver.md#lane-owned-row-route) for rows the lane's own diff breaks. Verify the owner's standing grant directly. Give the writer the exact row scope and tool admission. Keep independent not-weaker review at the exact head.
 A row handoff carries the `row-handoff` block from the [lane-owned row route](../agents/driver.md#lane-owned-row-route) verbatim.
+The PR body's mutation claim inventory carries a `row` column naming `` `<rows-file>#<row-id>` `` for each claim, with the TOML `id` as written and without the proof cell's `R` prefix, and every named row is committed in the PR or already on the base.
+A legacy inventory table without a `row` column produces an advisory finding; new inventories carry the `row` column.
 
 Apply [scoped owner event verification](../skills/ship/references/owner-decisions.md#scoped-owner-event-verification) only when the brief names that exception. Preserve other Input and reviewer MCP denials.
 Apply [Same-strength adaptations](../skills/ship/SKILL.md#same-strength-adaptations). Prepare the same-strength writer brief with the quoted authority, exact CoC approval, evidence identity, and permitted scope.
@@ -51,6 +53,6 @@ Commit locally only with lane authority. Keep required verification pending for 
 Before every authorized feature push, apply the [resolved destination preflight](../skills/ship/references/pipeline.md#9-push-and-pr), including retries and later pushes. Writers prepare evidence only; writers retain zero push authority, including push dry-runs. The authorized driver executes the preflight and push.
 Require separate authority to open the draft. Required CI and independent review may follow the draft push. Require both to pass at the exact head before marking ready.
 Use [Babysit](../skills/babysit/SKILL.md). Send `/merge` only with merge authority and a ready PR that meets every applicable exact-head gate.
-Require green checks, independent review, resolved threads, and applicable browser proof under the [completion gate](../skills/ship/SKILL.md#completion-gate).
+Require green checks, independent review, resolved threads, applicable browser proof, and the claim rows check under the [completion gate](../skills/ship/SKILL.md#completion-gate).
 Report the worktree, branch, head SHA, direct PR URL, CI and review state, and merge ETA when one applies. Base the merge ETA on the evidence for remaining CI, review rounds, merge queue, deploy, and live checks. Give only an ETA the evidence supports. Report a slip before the ETA passes, with the new time.
 End each turn with a dated next action and its accountable owner, or route the decision.
