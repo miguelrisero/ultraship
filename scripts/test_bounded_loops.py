@@ -4,8 +4,9 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-LOOP = re.compile(r'(?:^|[;&|(`]\s*|\bthen\s+|\bdo\s+)(?:until\s|while\s+(?::|true)(?:\s|;|$))')
-BOUND = re.compile(r'\btimeout\s+\d|#\s*bound:\s*\S')
+LOOP = re.compile(r'(?:^\s*|[;&|(`\'"{]\s*|\b(?:then|do|else)\s+)'
+                  r'(?:until\s|while\s+(?::|true)(?:\s|;|$)|while\s.*\bsleep\b)')
+BOUND = re.compile(r'\btimeout\s+\S|#\s*bound:\s*\S')
 FENCE = re.compile(r'^\s*(```|~~~)')
 INLINE = re.compile(r'`([^`\n]+)`')
 
@@ -51,12 +52,19 @@ class BoundedLoopTests(unittest.TestCase):
             '```\ntimeout 600 bash -c \'until test -f out; do sleep 5; done\'\n```': 0,
             '```\nwhile :; do x; done # bound: deadline exits\n```': 0,
             '```\nwhile IFS= read -r line; do echo "$line"; done\n```': 0,
+            '```\n   until gh pr checks 1; do sleep 60; done\n```': 1,
+            '```\nnohup bash -c \'until test -f out; do sleep 5; done\' &\n```': 1,
+            '```\nsh -c "while :; do x; done"\n```': 1,
+            '```\n{ until x; do sleep 1; done; }\n```': 1,
+            '```\nwhile kill -0 "$pid"; do sleep 5; done\n```': 1,
+            '```\nwhile ! gh pr checks 1; do sleep 60; done\n```': 1,
+            '```\ntimeout -k 10 600 bash -c \'until test -f out; do sleep 5; done\'\n```': 0,
             'Keep lanes pending until the gate passes.': 0,
         }
         for text, count in cases.items():
             with self.subTest(text=text):
                 self.assertEqual(len(unbounded(md, text)), count)
-        self.assertEqual(len(unbounded(Path('s.sh'), 'while true; do :; done\n# until x; do\n')), 1)
+        self.assertEqual(len(unbounded(Path('s.sh'), 'f() {\n  while true; do :; done\n}\n# until x; do\n')), 1)
 
 
 if __name__ == '__main__':

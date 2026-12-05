@@ -1129,6 +1129,8 @@ class ExecutionPolicyTests(unittest.TestCase):
             'Honor a no-run brief and every effective permission denial.',
             'The CoC can always issue a GO to unblock a stuck lane or chief within existing authority.',
             'A GO overrides no permission denial, approval hold, publication rule, or customer safety rule.',
+            'Never return while a background command you started still runs; the harness keeps your agent open until that command ends.',
+            'Give every wait loop a bound: `timeout <seconds>` on the command, or a deadline or counter that exits the loop.',
         ):
             with self.subTest(path=WRITER_REFERENCE, requirement=requirement):
                 self.assertIn(requirement, admission)
@@ -1153,6 +1155,7 @@ class ExecutionPolicyTests(unittest.TestCase):
                 self.assertIn('[execution admission and cleanup](../references/writer.md#execution-admission-and-cleanup)', text)
                 self.assertIn('including paid-run GOs and caps', text)
                 self.assertIn('caller-owned TERM-grace boundary', text)
+                self.assertIn('Its background-command rule applies to the driver', text)
                 self.assertNotIn('no SIGKILL', text)
         ship = read('plugins/ship/skills/ship/SKILL.md')
         self.assertIn('[execution admission and cleanup](../../references/writer.md#execution-admission-and-cleanup)', ship)
