@@ -2648,6 +2648,8 @@ def reader_options_known(program, words):
     return True
 
 
+# shortcut: the hook cannot read a script that `. ./x.sh`, `source`, `bash x.sh` or python runs, including one a heredoc wrote;
+# agent context covers that case, since a block would refuse ordinary script runs. Upgrade only if such a bypass is seen live.
 def could_build_api_call(command):
     """True when shell text could name gh, the GitHub API or a client, or build a command word it cannot show."""
     text = re.sub(r'''['"\\]''', '', command.replace('\\\n', '')).casefold()
