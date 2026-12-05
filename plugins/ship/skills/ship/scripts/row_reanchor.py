@@ -409,17 +409,25 @@ def adapt_packet(path, digest, row_file, row_id):
     return fields, decision['sha256']
 
 
-def adapt_need(old, new, base, head):
-    """Admit the adapt route only when the same-mutant derivation refuses because the site is gone, moved or rewritten."""
+def adapt_need(row, fields, base, head):
+    """Admit the adapt route when the same-mutant derivation refuses because the site is gone, moved or rewritten,
+    or when the packet repeats the derived pair and changes the base row's designated test or failure text.
+
+    Return whether the mutant is unchanged. Compare with the base row, so a rerun after the committed write admits.
+    """
     try:
-        derive(old, new, base, head)
+        pair = derive(row['old'], row['new'], base, head)[:2]
     except PreWriteRefused:
-        return
+        return False
     except Refused as error:
         if str(error) in ADAPT_NEEDS:
-            return
+            return False
         raise
-    raise Refused('the same mutant re-anchors at head; use the plain re-anchor route')
+    require((fields['old'], fields['new']) == pair
+            and any(key in fields and fields[key] != row.get(key) for key in ('test', 'failure_contains'))
+            and ('expect' not in fields or fields['expect'] == row.get('expect')),
+            'the same mutant re-anchors at head; use the plain re-anchor route')
+    return True
 
 
 def derive(old, new, base, head, pair=None):
@@ -657,9 +665,9 @@ def run(args):
     if adapt is None:
         pair = None if digest is None else exact_pair(args.pairs, digest, args.row_file, args.row_id)
         old, new, count = derive(base_values['old'], base_values['new'], base, head, pair)
-        values, expect = {'old': old, 'new': new}, head_values.get('expect', 1)
+        values, expect, unchanged = {'old': old, 'new': new}, head_values.get('expect', 1), True
     else:
-        adapt_need(base_values['old'], base_values['new'], base, head)
+        unchanged = adapt_need(base_values, adapt[0], base, head)
         values = adapt[0]
         old, new, expect = values['old'], values['new'], values.get('expect', head_values.get('expect', 1))
         require(head.count(old) == expect, 'head old count must equal expect')
@@ -724,7 +732,7 @@ def run(args):
     entry = {'row_file': relative, 'row_id': args.row_id, 'subject': args.subject,
              **({} if adapt is None else {'kind': 'adapt'}),
              'expected_count': expect, 'head_old_count': head.count(old),
-             'hunk_count': count, 'mutant_unchanged': adapt is None, 'changed_statements': changed,
+             'hunk_count': count, 'mutant_unchanged': unchanged, 'changed_statements': changed,
              'base_lines': base_extent, 'lines': edited_extent, **restoration_fields,
              **({} if digest is None else {'pairs_sha256': digest}), **adapt_fields}
     identity = {'lane': lane, 'base': base_sha, 'head': head_sha}

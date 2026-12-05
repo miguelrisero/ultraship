@@ -1389,6 +1389,34 @@ class ToolTests(unittest.TestCase):
         self.setup_pair(old, 'start\nkeep\nduplicate\nspacer\nchanged\nafter\nend\n', old)
         self.invoke(2, 'anchor is not the first occurrence on main', **self.freeze_adapt([entry]))
 
+    def test_adapt_changes_only_the_test_or_failure_text_when_the_mutant_re_anchors_unchanged(self):
+        for key, value, written in (('test', 'test_renamed', b'test = "test_renamed"\n'),
+                                    ('failure_contains', 'guard(x)',
+                                     b'test = "test_subject"\nfailure_contains = "guard(x)"\n')):
+            with self.subTest(key=key):
+                self.setup_adapt('start()\nguard(x)\nend()\nadded()\n')
+                options = self.freeze_adapt([{'id': 'target', 'old': self.old, 'new': self.new, key: value}])
+                before, output = self.invoke(**options)
+                self.assertEqual(self.row.read_bytes(), before.replace(b'test = "test_subject"\n', written, 1))
+                for line in ('kind=adapt', 'changed_statements=1', 'mutant_unchanged=true', 'record=none'):
+                    self.assertIn(line, output.splitlines())
+                # The rerun at the committed head compares with the base row, so it admits and records the receipt.
+                self.head_sha = self.commit()
+                _, output = self.invoke(**options)
+                for line in ('changed_statements=0', 'mutant_unchanged=true'):
+                    self.assertIn(line, output.splitlines())
+
+    def test_adapt_refuses_a_re_anchoring_mutant_unless_the_packet_repeats_the_pair_and_changes_the_test(self):
+        self.setup_adapt('start()\nguard(x)\nend()\nadded()\n')
+        pair = {'id': 'target', 'old': self.old, 'new': self.new}
+        for entry in (pair, {**pair, 'test': 'test_subject'},
+                      {**pair, 'new': 'start()\nguard(y)\nend()\n', 'test': 'test_renamed'},
+                      {'id': 'target', 'old': 'guard(x)\n', 'new': 'guard(y)\n', 'test': 'test_renamed'},
+                      {**pair, 'test': 'test_renamed', 'expect': 2}):
+            with self.subTest(entry=entry):
+                self.invoke(2, 'the same mutant re-anchors at head; use the plain re-anchor route',
+                            **self.freeze_adapt([entry]))
+
     def test_adapt_packet_guards(self):
         self.setup_adapt('start()\nguard_v2(x)\nguard_v2(x)\nend()\n')
         entry = {'id': 'target', 'old': 'guard_v2(x)\n', 'new': 'guard_v3(x)\n', 'expect': 2}

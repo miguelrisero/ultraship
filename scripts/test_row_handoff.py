@@ -187,6 +187,15 @@ class HandoffTests(unittest.TestCase):
         self.assertEqual(parsed['decision.json']['kind'], 'adapt')
         self.assertEqual(parsed['decision.json']['guarantee_evidence'], EVIDENCE)
 
+    def test_adapt_handoff_changes_only_the_test_when_the_mutant_re_anchors_unchanged(self):
+        self.head = self.commit('before()\n' + OLD + 'after()\nadded()\n')
+        before = self.row.read_text()
+        edit = {'old': OLD, 'new': NEW, 'test': 'test_renamed', 'guarantee_evidence': EVIDENCE}
+        _, lines = self.admitted(self.generate('adapt', edit))
+        for line in ('kind=adapt', 'mutant_unchanged=true', 'changed_statements=1'):
+            self.assertIn(line, lines)
+        self.assertEqual(self.row.read_text(), before.replace('test = "test_subject"\n', 'test = "test_renamed"\n'))
+
     def test_decision_names_the_packet_path_that_the_command_uses(self):
         for kind, edit in (('pairs', {'old': OLD, 'new': NEW}),
                            ('adapt', {'old': OLD, 'new': NEW, 'guarantee_evidence': EVIDENCE})):
