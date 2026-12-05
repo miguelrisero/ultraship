@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import re
+import sys
 
 SCRIPTS = Path(__file__).resolve().parent
 PLUGIN = SCRIPTS.parents[2]
@@ -59,6 +60,7 @@ def load_hook():
     """Use the installed hook's own path rules, so a generated handoff never names a path the gate refuses."""
     spec = importlib.util.spec_from_file_location('ultraship_hook', PLUGIN / 'hooks/ultraship.py')
     hook = importlib.util.module_from_spec(spec)
+    sys.dont_write_bytecode = True  # keep the installed plugin folder free of a bytecode cache
     spec.loader.exec_module(hook)
     return hook
 
@@ -129,7 +131,7 @@ def run(args):
 
     handoff = (f'Row handoff for {args.pr}, row {row_id}, kind {args.kind}.\n\n{blocks[0]}\n'
                f'Ship version: {version}. The writer session must load the ship version in the command path. '
-               'On a mismatch, the driver regenerates the handoff.\n'
+               'On a mismatch, the writer stops and reports the version to the driver.\n'
                f'Worktree: {args.worktree}\nHead: {args.head}\nCommand:\n{command(args.head)}\n'
                f'Rerun command:\n{command("<new full head>")}\n')
     write(handoff_path, handoff.encode('utf-8'))

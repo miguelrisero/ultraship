@@ -182,7 +182,7 @@ class HandoffTests(unittest.TestCase):
         version = json.loads((ROOT / 'plugins/ship/.claude-plugin/plugin.json').read_text())['version']
         self.assertEqual(output.splitlines()[0], f'Row handoff for {PR}, row target, kind plain.')
         self.assertIn('\n\n' + BLOCK + f'\nShip version: {version}. The writer session must load the ship version in '
-                      'the command path. On a mismatch, the driver regenerates the handoff.\nWorktree: '
+                      'the command path. On a mismatch, the writer stops and reports the version to the driver.\nWorktree: '
                       + str(self.repo) + '\nHead: ' + self.head + '\n', output)
         self.assertEqual((self.out / 'handoff.txt').read_text(), output.rsplit('admission=', 1)[0])
         plugin = self.root / 'plugin'
