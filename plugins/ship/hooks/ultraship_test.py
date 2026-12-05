@@ -284,7 +284,7 @@ class CompoundReadHookTests(unittest.TestCase):
 
     def test_compound_metadata_keeps_thread_guards(self):
         write = 'gh api repos/sample/project/pulls/235/comments -X POST -f body=sample'
-        self.assert_refused(f'git diff -- . && {write}', 'gh api write outside the helper')
+        self.assert_refused(f'git diff -- . && {write}', 'REST review-comment write or opaque endpoint')
         self.assert_refused(f'sh -c {shlex.quote(self.metadata)}', 'shell runner names gh')
         self.assert_refused('git diff -- . && gh "$subcommand"', self.thread_guard)
 
