@@ -9,7 +9,7 @@
       "name": "ship",
       "source": "./plugins/ship",
       "description": "Ship a task through planned slices, frozen-SHA reviews, cross-model panels, one fix batch, Better Review babysitting, and an exact-head completion gate.",
-      "version": "1.18.18"
+      "version": "1.18.19"
     },
     {
       "name": "chief",
