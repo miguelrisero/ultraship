@@ -27,7 +27,9 @@ SENTINEL = 'EDIT_SENTINEL_5d1e'
 PR = 'https://github.com/example/repo/pull/7'
 EVIDENCE = {'subject_line': 'subject.txt:3', 'test_path': 'test_guard_v2 calls guard_v2 at subject.txt:3',
             'assertion': 'tests/test_subject.py:12'}
-GIT_ENV = {**os.environ, 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1'}
+GIT_ENV = {**os.environ, 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1',
+           **{f'GIT_{role}_{field}': value for role in ('AUTHOR', 'COMMITTER')
+              for field, value in (('NAME', 't'), ('EMAIL', 't@example.invalid'))}}
 OLD = 'begin()\nguard_a()\nmiddle()\nguard_b()\nend()\n'
 NEW = 'begin()\nmiddle()\nend()\n'
 BLOCK = re.search(r'^```row-handoff\n(.*?)^```$', DRIVER.read_text(), re.M | re.S)[1]
@@ -100,9 +102,9 @@ class HandoffTests(unittest.TestCase):
         expires = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() + 3600))
         record.write_text(json.dumps({**fields, 'agent_id': 'agent-1', 'expires_at': expires}))
         record.chmod(0o600)
-        decision = self.hook_decision(command, 'ship:writer--opus')
+        decision = self.hook_decision(command, 'ship:writer--opus', cwd=str(self.root))
         self.assertNotEqual(decision[0], 'deny', decision[1])
-        result = subprocess.run(command.split(' '), cwd=self.repo, env=GIT_ENV, capture_output=True, text=True)
+        result = subprocess.run(command.split(' '), cwd=self.root, env=GIT_ENV, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertTrue(result.stdout.startswith('PASS\n'), result.stdout)
         return result.stdout.splitlines()
@@ -118,7 +120,8 @@ class HandoffTests(unittest.TestCase):
         commit = f'git -C {self.repo} commit -m row -- {self.row}'
         self.assertIn('`git -C <worktree> commit -m <message> -- <row file>`', BLOCK)
         self.assertNotEqual(self.hook_decision(commit, 'ship:writer--opus', cwd=str(self.root))[0], 'deny')
-        self.git('commit', '-qm', 'row', '--', 'tests/mutation/rows.toml')
+        committed = subprocess.run(commit.split(' '), cwd=self.root, env=GIT_ENV, capture_output=True, text=True)
+        self.assertEqual(committed.returncode, 0, committed.stdout + committed.stderr)
         rerun_lines = self.writer_run(rerun.replace('<new full head>', self.git('rev-parse', 'HEAD')), fields)
         self.assertIn('changed_statements=0', rerun_lines)
         return fields, lines
