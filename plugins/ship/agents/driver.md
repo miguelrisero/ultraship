@@ -41,7 +41,15 @@ Scope: each existing row that the PR's failing anchor CI names, when the recorde
    Mark the draft ready only after the review passes at the exact head.
 7. The repository's mutation CI runs the mutation proof after merge.
 
-`row_handoff.py` copies this block verbatim into each row handoff:
+Manual preparation grants zero protected read or execution authority.
+
+Compose each row handoff using the block below verbatim. Give the PR URL, row ID, route, and canonical absolute worktree. Use a canonical row file inside that worktree. Give the full 40-digit lowercase hexadecimal base and head SHAs.
+Give the exact initial and rerun commands using the [row re-anchor tool admission record](../skills/ship/references/owner-decisions.md#row-re-anchor-tool-admission-record). State the Ship version in the command path. Require the writer to load that version. Require the writer to stop and report its loaded version on a mismatch.
+
+Verify the CoC approval and evidence provenance through the existing trusted route. Match each applicable frozen decision and packet by absolute path and SHA-256. Verify any cited receipt's trusted path, SHA-256, PR, row file, row ID, full head, command, and approver.
+Bind the decision, packet, receipt, and exact commands to the approved row scope and applicable full heads. Give the independent reviewer those identities and the subject blob IDs required by the admission route. Require the not-weaker review to use that evidence at the exact review head.
+
+For `--adapt`, verify that the frozen decision's `guarantee_evidence` contains exactly three nonempty strings. Verify that `subject_line` cites the mutated line as `subject:line` and matches the command's subject. Verify that `test_path` shows how the designated test reaches that line. Verify that `assertion` cites the assertion that fails under the mutant as `file:line`. Require paths without whitespace or colons and positive line numbers in both citations.
 
 ```row-handoff
 The driver writes the row re-anchor admission record before the run and keeps it in place until the command returns.
