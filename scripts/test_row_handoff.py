@@ -25,6 +25,8 @@ hook = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(hook)
 SENTINEL = 'EDIT_SENTINEL_5d1e'
 PR = 'https://github.com/example/repo/pull/7'
+EVIDENCE = {'subject_line': 'subject.txt:3', 'test_path': 'test_guard_v2 calls guard_v2 at subject.txt:3',
+            'assertion': 'tests/test_subject.py:12'}
 GIT_ENV = {**os.environ, 'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1'}
 OLD = 'begin()\nguard_a()\nmiddle()\nguard_b()\nend()\n'
 NEW = 'begin()\nmiddle()\nend()\n'
@@ -164,7 +166,7 @@ class HandoffTests(unittest.TestCase):
         self.head = self.commit('before()\nbegin()\nguard_v2(x, y)  # ' + SENTINEL + '\nend()\nafter()\n')
         edit = {'old': 'guard_v2(x, y)  # ' + SENTINEL + '\n', 'new': 'guard_v2(y, x)  # ' + SENTINEL + '\n',
                 'test': 'test_guard_v2'}
-        fields, lines = self.admitted(self.generate('adapt', edit))
+        fields, lines = self.admitted(self.generate('adapt', {**edit, 'guarantee_evidence': EVIDENCE}))
         adapt, decision = self.out / 'adapt.json', self.out / 'decision.json'
         self.assertEqual(fields['adapt_sha256'], hashlib.sha256(adapt.read_bytes()).hexdigest())
         self.assertEqual(fields['adapt'], str(adapt))
@@ -176,6 +178,17 @@ class HandoffTests(unittest.TestCase):
             'path': str(decision), 'sha256': hashlib.sha256(decision.read_bytes()).hexdigest()}})
         self.assertEqual(parsed['decision.json']['packet'], str(adapt))
         self.assertEqual(parsed['decision.json']['kind'], 'adapt')
+        self.assertEqual(parsed['decision.json']['guarantee_evidence'], EVIDENCE)
+
+    def test_decision_names_the_packet_path_that_the_command_uses(self):
+        for kind, edit in (('pairs', {'old': OLD, 'new': NEW}),
+                           ('adapt', {'old': OLD, 'new': NEW, 'guarantee_evidence': EVIDENCE})):
+            self.out = self.root / ('out-' + kind)
+            output = self.generate(kind, edit)
+            named = json.loads((self.out / 'decision.json').read_text())['packet']
+            command = next(line for line in output.splitlines() if line.startswith('python3 -I '))
+            self.assertEqual(named, command.split(' --' + kind + ' ')[1].split(' ')[0])
+            self.assertEqual(named, str(self.out / (kind + '.json')))
 
     def test_handoff_holds_the_driver_block_verbatim_and_the_generator_fails_without_it(self):
         output = self.generate()
@@ -223,15 +236,23 @@ class HandoffTests(unittest.TestCase):
     def test_refusals_write_nothing_and_print_no_edit_value(self):
         edit = {'old': SENTINEL + 'a', 'new': SENTINEL + 'b'}
         keys = 'edit file has unknown or missing keys'
+        evidence = 'guarantee_evidence needs subject_line and assertion as file:line, and a test_path'
+        proven = {**edit, 'guarantee_evidence': EVIDENCE}
         for reason, kind, given, overrides in (
                 ('edit file goes with pairs and adapt only', 'plain', edit, {}),
                 ('edit file goes with pairs and adapt only', 'pairs', None, {}),
                 ('edit file goes with pairs and adapt only', 'adapt', None, {}),
                 (keys, 'pairs', {**edit, 'test': SENTINEL}, {}),
-                (keys, 'adapt', {**edit, 'claim': SENTINEL}, {}),
-                (keys, 'adapt', {'old': SENTINEL}, {}),
-                ('edit file holds an invalid value', 'adapt', {**edit, 'new': edit['old']}, {}),
-                ('edit file holds an invalid value', 'adapt', {**edit, 'expect': True}, {}),
+                (keys, 'adapt', {**proven, 'claim': SENTINEL}, {}),
+                (keys, 'adapt', {'old': SENTINEL, 'guarantee_evidence': EVIDENCE}, {}),
+                (keys, 'adapt', edit, {}),
+                (keys, 'pairs', {**edit, 'guarantee_evidence': EVIDENCE}, {}),
+                (evidence, 'adapt', {**edit, 'guarantee_evidence': {**EVIDENCE, 'assertion': SENTINEL}}, {}),
+                (evidence, 'adapt', {**edit, 'guarantee_evidence': {**EVIDENCE, 'subject_line': 'subject.txt:0'}}, {}),
+                (evidence, 'adapt', {**edit, 'guarantee_evidence': {**EVIDENCE, 'test_path': ''}}, {}),
+                (evidence, 'adapt', {**edit, 'guarantee_evidence': {'subject_line': 'subject.txt:3'}}, {}),
+                ('edit file holds an invalid value', 'adapt', {**proven, 'new': edit['old']}, {}),
+                ('edit file holds an invalid value', 'adapt', {**proven, 'expect': True}, {}),
                 ('base and head must be full 40-hex commit SHAs', 'plain', None, {'base': 'HEAD'}),
                 ('base and head must be full 40-hex commit SHAs', 'plain', None, {'head': self.head.upper()}),
                 ('base and head must be full 40-hex commit SHAs', 'plain', None, {'head': self.head[:39]}),

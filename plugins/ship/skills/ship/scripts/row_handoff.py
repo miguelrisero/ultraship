@@ -15,7 +15,11 @@ TOOL = SCRIPTS / 'row_reanchor.py'
 DRIVER = PLUGIN / 'agents/driver.md'
 WORD = re.compile(r'[A-Za-z0-9_./:@+,-]+')  # the characters `row_reanchor_gate` admits in each argument
 BLOCK = re.compile(r'^```row-handoff\n(.*?)^```$', re.M | re.S)
-EDIT_KEYS = {'pairs': {'old', 'new'}, 'adapt': {'old', 'new', 'test', 'expect', 'failure_contains'}}
+EDIT_KEYS = {'pairs': {'old', 'new'},
+             'adapt': {'old', 'new', 'test', 'expect', 'failure_contains', 'guarantee_evidence'}}
+# Why the new mutant fails the designated test: the mutated subject line, the test's path to it, and the failing assertion.
+EVIDENCE_KEYS = {'subject_line', 'test_path', 'assertion'}
+FILE_LINE = re.compile(r'[^\s:]+:[1-9][0-9]*')
 
 
 class Refused(Exception):
@@ -36,12 +40,18 @@ def unique_keys(pairs):
 def load_edit(path, kind):
     """Read the edit; refusals name keys only, so no edit value reaches the output."""
     edit = json.loads(Path(path).read_bytes(), object_pairs_hook=unique_keys)
-    require(isinstance(edit, dict) and {'old', 'new'} <= edit.keys() <= EDIT_KEYS[kind],
+    required = {'old', 'new'} | ({'guarantee_evidence'} if kind == 'adapt' else set())
+    require(isinstance(edit, dict) and required <= edit.keys() <= EDIT_KEYS[kind],
             'edit file has unknown or missing keys')
+    evidence = edit.pop('guarantee_evidence', None)
+    require(evidence is None or isinstance(evidence, dict) and evidence.keys() == EVIDENCE_KEYS
+            and all(isinstance(value, str) and value for value in evidence.values())
+            and FILE_LINE.fullmatch(evidence['subject_line']) and FILE_LINE.fullmatch(evidence['assertion']),
+            'guarantee_evidence needs subject_line and assertion as file:line, and a test_path')
     require(edit['old'] != edit['new'] and all(
         type(value) is int and value >= 1 if key == 'expect' else isinstance(value, str) and value
         for key, value in edit.items()), 'edit file holds an invalid value')
-    return edit
+    return edit, evidence
 
 
 def write(path, data):
@@ -94,7 +104,7 @@ def run(args):
     blocks = BLOCK.findall(DRIVER.read_text(encoding='utf-8'))
     require(len(blocks) == 1, 'driver.md must hold one row-handoff block')
     version = json.loads((PLUGIN / '.claude-plugin/plugin.json').read_bytes())['version']
-    edit = None if args.edit is None else load_edit(args.edit, args.kind)
+    edit, evidence = (None, None) if args.edit is None else load_edit(args.edit, args.kind)
 
     out = Path(args.out)
     decision_path, packet_path, handoff_path = out / 'decision.json', out / (args.kind + '.json'), out / 'handoff.txt'
@@ -108,7 +118,8 @@ def run(args):
 
     decision = {'pr_url': args.pr, 'row_file': row_file, 'row_id': row_id, 'subject': args.subject,
                 'base': args.base, 'head': args.head, 'kind': args.kind,
-                **({} if edit is None else {'packet': str(packet_path)})}
+                **({} if edit is None else {'packet': str(packet_path)}),
+                **({} if evidence is None else {'guarantee_evidence': evidence})}
     decision_digest = write(decision_path, encode(decision))
     admission, suffix = {'pr': args.pr, 'row_file': row_file, 'row_id': row_id}, ''
     if edit is not None:
