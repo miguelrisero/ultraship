@@ -108,6 +108,31 @@ class ClaimRowsTests(unittest.TestCase):
         result = self.assert_refused(legacy + '\n' + valid, f'table at line 5: {ROWS}#7: not a [[row]] or [[hand_run]] id')
         self.assertIn('advisory: table at line 1 has no row column (legacy)', result.stdout)
 
+    def test_mixed_case_aligned_header_passes(self):
+        body = ('| Claim | Claim State | Mutant edit | Verdict | Proof | Survivor resolution | Row |\n'
+                '|:---|---:|:---:|---|---|---|---|\n' + claim('Current', f'`{ROWS}#10`'))
+        self.assert_passes(body, 'claims=1 rows=1 legacy=0')
+
+    def test_fenced_or_commented_tables_are_skipped(self):
+        bad = table(claim('current', f'`{ROWS}#7`'))
+        for body in ('```markdown\n' + bad + '```\n', '~~~~\n' + bad + '~~~\n```\n~~~~\n',
+                     '<!-- example\n' + bad + '-->\n', '<!--\n' + bad):
+            with self.subTest(body=body):
+                self.assert_passes(body, 'claims=0 rows=0 legacy=0')
+
+    def test_line_numbers_count_lines_inside_comments_and_fences(self):
+        body = '<!-- one\ntwo -->\n```\n' + table(claim('current', f'`{ROWS}#7`')) + '```\n\n'
+        self.assert_refused(body + '```inline``` text\n' + table(claim('current', f'`{ROWS}#7`')),
+                            f'table at line 10: {ROWS}#7: not a [[row]]')
+
+    def test_pipe_less_note_line_keeps_the_table_open(self):
+        body = table(claim('current', f'`{ROWS}#10`'), 'Note: the next claim waits for review.',
+                     claim('current', f'`{ROWS}#7`'))
+        result = self.run_script(body)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('claim at line 4: row cell must hold', result.stdout)
+        self.assertIn(f'table at line 1: {ROWS}#7: not a [[row]]', result.stdout)
+
     def test_absent_row_id_refused(self):
         # The PR 10394 shape: the body claims a row that the PR never committed.
         self.assert_refused(table(claim('current', f'`{ROWS}#7`')), f'table at line 1: {ROWS}#7: not a [[row]]')

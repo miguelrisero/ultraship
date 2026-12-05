@@ -12,6 +12,9 @@ ROWS_FILE = re.compile(r'(^|/)tests/mutation/[^/]+\.toml$')
 ROW_CELL = re.compile(r'`([^`#\s\x00-\x1f\x7f]+)#([^`#\s\x00-\x1f\x7f]+)`')
 # Each claim state names the rows-file tables that may hold its row ID; [[row]] and [[hand_run]] share one namespace.
 STATES = {'current': ('row', 'hand_run'), 'refuted': ('row', 'hand_run'), 'retired': ('retired',)}
+FENCE = re.compile(r' {0,3}(`{3,}|~{3,})')
+# A table ends at a blank line or where another block starts: a heading, quote or list item here, or a fence.
+BLOCK_START = re.compile(r' {0,3}(?:#|>|[-*+](?:\s|$)|\d+\.(?:\s|$))')
 
 
 def cells(line):
@@ -24,22 +27,39 @@ def cells(line):
     return [cell.strip() for cell in re.split(r'(?<!\\)\|', text)]
 
 
+def fence_open(line):
+    """Return the line's fence run; a backtick fence's info string holds no backtick, as in CommonMark."""
+    match = FENCE.match(line)
+    return match[1] if match and not (match[1][0] == '`' and '`' in line[match.end():]) else None
+
+
 def inventory_tables(body):
-    """Yield (line number, lowercase header cells, [(line number, cells)]) for each claim inventory table."""
+    """Yield (line number, lowercase header cells, [(line number, cells)]) for each rendered claim inventory table."""
+    # A table inside an HTML comment does not render; keep the comment's newlines so line numbers stay correct.
+    body = re.sub(r'<!--.*?(?:-->|\Z)', lambda span: '\n' * span[0].count('\n'), body, flags=re.S)
     lines = body.splitlines()
-    index = 0
+    index, fence = 0, None
     while index < len(lines):
-        start, header = index, [cell.lower() for cell in cells(lines[index])]
+        line = lines[index]
         index += 1
-        if '|' not in lines[start] or header[0] != 'claim' or 'claim state' not in header:
+        if fence:
+            close = FENCE.fullmatch(line.rstrip())
+            if close and close[1][0] == fence[0] and len(close[1]) >= len(fence):
+                fence = None
             continue
+        fence = fence_open(line)
+        header = [cell.lower() for cell in cells(line)]
+        if fence or '|' not in line or header[0] != 'claim' or 'claim state' not in header:
+            continue
+        start = index
         if index < len(lines) and '-' in lines[index] and re.fullmatch(r'[\s|:-]+', lines[index]):
             index += 1
         entries = []
-        while index < len(lines) and '|' in lines[index]:
+        while (index < len(lines) and lines[index].strip()
+               and not BLOCK_START.match(lines[index]) and not fence_open(lines[index])):
             entries.append((index + 1, cells(lines[index])))
             index += 1
-        yield start + 1, header, entries
+        yield start, header, entries
 
 
 def main():
