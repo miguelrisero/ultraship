@@ -37,17 +37,18 @@ def unique_keys(pairs):
     return value
 
 
-def load_edit(path, kind):
+def load_edit(path, kind, subject):
     """Read the edit; refusals name keys only, so no edit value reaches the output."""
     edit = json.loads(Path(path).read_bytes(), object_pairs_hook=unique_keys)
     required = {'old', 'new'} | ({'guarantee_evidence'} if kind == 'adapt' else set())
     require(isinstance(edit, dict) and required <= edit.keys() <= EDIT_KEYS[kind],
             'edit file has unknown or missing keys')
     evidence = edit.pop('guarantee_evidence', None)
-    require(evidence is None or isinstance(evidence, dict) and evidence.keys() == EVIDENCE_KEYS
+    require(kind == 'pairs' or isinstance(evidence, dict) and evidence.keys() == EVIDENCE_KEYS
             and all(isinstance(value, str) and value for value in evidence.values())
-            and FILE_LINE.fullmatch(evidence['subject_line']) and FILE_LINE.fullmatch(evidence['assertion']),
-            'guarantee_evidence needs subject_line and assertion as file:line, and a test_path')
+            and FILE_LINE.fullmatch(evidence['subject_line']) and FILE_LINE.fullmatch(evidence['assertion'])
+            and evidence['subject_line'].rpartition(':')[0] == subject,
+            'guarantee_evidence needs subject_line as subject:line, assertion as file:line, and a test_path')
     require(edit['old'] != edit['new'] and all(
         type(value) is int and value >= 1 if key == 'expect' else isinstance(value, str) and value
         for key, value in edit.items()), 'edit file holds an invalid value')
@@ -104,7 +105,7 @@ def run(args):
     blocks = BLOCK.findall(DRIVER.read_text(encoding='utf-8'))
     require(len(blocks) == 1, 'driver.md must hold one row-handoff block')
     version = json.loads((PLUGIN / '.claude-plugin/plugin.json').read_bytes())['version']
-    edit, evidence = (None, None) if args.edit is None else load_edit(args.edit, args.kind)
+    edit, evidence = (None, None) if args.edit is None else load_edit(args.edit, args.kind, args.subject)
 
     out = Path(args.out)
     decision_path, packet_path, handoff_path = out / 'decision.json', out / (args.kind + '.json'), out / 'handoff.txt'

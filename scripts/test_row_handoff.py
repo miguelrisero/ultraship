@@ -236,7 +236,7 @@ class HandoffTests(unittest.TestCase):
     def test_refusals_write_nothing_and_print_no_edit_value(self):
         edit = {'old': SENTINEL + 'a', 'new': SENTINEL + 'b'}
         keys = 'edit file has unknown or missing keys'
-        evidence = 'guarantee_evidence needs subject_line and assertion as file:line, and a test_path'
+        evidence = 'guarantee_evidence needs subject_line as subject:line, assertion as file:line, and a test_path'
         proven = {**edit, 'guarantee_evidence': EVIDENCE}
         for reason, kind, given, overrides in (
                 ('edit file goes with pairs and adapt only', 'plain', edit, {}),
@@ -250,6 +250,11 @@ class HandoffTests(unittest.TestCase):
                 (evidence, 'adapt', {**edit, 'guarantee_evidence': {**EVIDENCE, 'assertion': SENTINEL}}, {}),
                 (evidence, 'adapt', {**edit, 'guarantee_evidence': {**EVIDENCE, 'subject_line': 'subject.txt:0'}}, {}),
                 (evidence, 'adapt', {**edit, 'guarantee_evidence': {**EVIDENCE, 'test_path': ''}}, {}),
+                (evidence, 'adapt', {**edit, 'guarantee_evidence': None}, {}),
+                (evidence, 'adapt', {**edit, 'guarantee_evidence': SENTINEL}, {}),
+                (evidence, 'adapt', {**edit, 'guarantee_evidence': {**EVIDENCE, 'extra': 'x'}}, {}),
+                (evidence, 'adapt', {**edit, 'guarantee_evidence': {**EVIDENCE, 'assertion': 'a.py:12 x'}}, {}),
+                (evidence, 'adapt', {**edit, 'guarantee_evidence': {**EVIDENCE, 'subject_line': 'tests/test_x.py:5'}}, {}),
                 (evidence, 'adapt', {**edit, 'guarantee_evidence': {'subject_line': 'subject.txt:3'}}, {}),
                 ('edit file holds an invalid value', 'adapt', {**proven, 'new': edit['old']}, {}),
                 ('edit file holds an invalid value', 'adapt', {**proven, 'expect': True}, {}),
