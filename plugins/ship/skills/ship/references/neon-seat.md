@@ -44,4 +44,4 @@ Treat Neon findings like the findings of any panel seat: they go through the sam
 A Neon vote or finding alone never changes a verdict.
 A Neon finding counts only at the severity that another seat or `ship:reviewer--sol` confirms.
 For a high panel, the `ship:reviewer--sol` confirmation is the selection read of [step 6](pipeline.md#6-select-findings).
-For a final panel, give each Neon-only P0 or P1 to `ship:reviewer--sol` in one selection read before step 7.
+For a final panel, give each Neon-only P0 or P1 to `ship:reviewer--sol` in one selection read at step 8, before any return to step 7 and before step 9.
