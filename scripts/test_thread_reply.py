@@ -34,7 +34,6 @@ WRITE_MARKER = re.compile(r'(?i)mutation|/replies|in_reply_to|(?:-X|--method)[ =
 # Reads that a parse failure once refused; reads pass for every session (owner Input 1c3aff94).
 PARSE_FAILURE_READS = (
     'gh api graphql -f query=query\\{viewer{login}}',
-    'gh api graphql -f query=\'query{viewer{login}}',
     'bash -c \'gh api graphql -f "query=query{viewer{login}}"\'',
     r'''S=/home/u/ws/.scratch; for i in $(seq 1 60); do h=$(gh pr view 7 --json headRefOid -q .headRefOid 2>/dev/null); if [ "${h:0:12}" = "abc123abc123" ]; then r=$(gh run list --branch b --workflow ci --limit 5 --json databaseId,headSha -q ".[] | select(.headSha==\"$h\") | .databaseId" | head -1); if [ -n "$r" ]; then j=$(gh run view $r --json jobs -q '.jobs[] | select(.name | test("guard")) | "\(.databaseId) \(.status) \(.conclusion)"' 2>/dev/null); case "$j" in *completed*) id=${j%% *}; gh api repos/o/r/actions/jobs/$id/logs > $S/guard.log 2>&1; echo "head=$h"; exit 0;; esac; fi; fi; sleep 90; done''',
     'gh api repos/o/r/pulls/7/comments --jq .[].id',
@@ -205,6 +204,14 @@ REFUSE = (
     "cat > /home/u/ws/x.md <<'EOF'\ngh\\\nEOF\ngh api repos/o/r/pulls/7/comments -f body=x\nEOF",
     "cat <<<'EOF' /home/u/ws/x\nbash -c x\nEOF\ngh pr view 7",
     "cat <<<'EOF'\nbash -c x\nEOF\ngh pr view 7",
+    'gh api graphql -f query=\'query{viewer{login}}',
+    'gh api repos/o/r/issues/$N/comments -fbody=/merge',
+    'gh api -X GET repos/o/r/pulls/$N && gh api repos/o/r/issues/$N/comments -f body=x',
+    "gh api graphql -H 'Accept: query=query' -F query=@m.graphql -F n=$N",
+    "gh api graphql -H 'X-Note: query=query' -F query=@m.graphql -F n=$N",
+    "gh api repos/o/r/issues/$N/comments -H 'X-HTTP-Method-Override: POST'",
+    "gh api graphql -f query='query{viewer{login}}' -f operationName=M -F n=$N",
+    'gh api graphql -f query="query{viewer{login}} $(cat m.graphql)" -F n=$N',
 )
 
 ADMIT = (
