@@ -31,6 +31,14 @@ SENTINEL = f'$(echo x > {SENTINEL_FILE})'
 
 # A visible review-thread write; the guard must deny it even when it cannot parse the rest.
 WRITE_MARKER = re.compile(r'(?i)mutation|/replies|in_reply_to|(?:-X|--method)[ =]?(?:POST|PATCH|PUT|DELETE)')
+# Reads that a parse failure once refused; reads pass for every session (owner Input 1c3aff94).
+PARSE_FAILURE_READS = (
+    'gh api graphql -f query=query\\{viewer{login}}',
+    'gh api graphql -f query=\'query{viewer{login}}',
+    'bash -c \'gh api graphql -f "query=query{viewer{login}}"\'',
+    r'''S=/home/u/ws/.scratch; for i in $(seq 1 60); do h=$(gh pr view 7 --json headRefOid -q .headRefOid 2>/dev/null); if [ "${h:0:12}" = "abc123abc123" ]; then r=$(gh run list --branch b --workflow ci --limit 5 --json databaseId,headSha -q ".[] | select(.headSha==\"$h\") | .databaseId" | head -1); if [ -n "$r" ]; then j=$(gh run view $r --json jobs -q '.jobs[] | select(.name | test("guard")) | "\(.databaseId) \(.status) \(.conclusion)"' 2>/dev/null); case "$j" in *completed*) id=${j%% *}; gh api repos/o/r/actions/jobs/$id/logs > $S/guard.log 2>&1; echo "head=$h"; exit 0;; esac; fi; fi; sleep 90; done''',
+    'gh api repos/o/r/pulls/7/comments --jq .[].id',
+)
 REFUSE = (
     "gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}' -F id=PRRT_kwDOabc",
     'gh api graphql -f query=\'mutation{addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:"PRRT_x",body:"done"}){comment{url}}}\'',
@@ -54,11 +62,9 @@ REFUSE = (
     'echo PRRT_x | xargs -I{} gh api graphql -f query=\'mutation{resolveReviewThread(input:{threadId:"{}"}){thread{id}}}\'',
     'python3 - <<\'EOF\'\nimport subprocess\nsubprocess.run([\'gh\', \'api\', \'graphql\', \'-f\', \'query=mutation{resolveReviewThread(input:{threadId:"PRRT_x"}){thread{id}}}\'])\nEOF',
     'gh api graphql -f query="query($id:ID!){node(id:$id){id}}"',
-    'gh api graphql -f query=query\\{viewer{login}}',
     'gh api repos/o/r/pulls/7/comments --method=PATCH -f body=x',
     'gh api "repos/o/r/pulls/${NUMBER}suffix/comments" -X POST -f body=x',
     'gh api -X POST -f body=x',
-    'gh api graphql -f query=\'query{viewer{login}}',
     "gh api 'graphql?x=1' --input body.json",
     "gh api 'repos/o/r/pulls/7/comments?x=1' -F in_reply_to=123 -f body=done",
     "gh api 'graphql#x' -F query=@q.graphql",
@@ -122,7 +128,6 @@ REFUSE = (
     'gh api repos/o/r/issues/7/comments -f body=hello',
     'gh api graphql -f "query=query{viewer{login}}"',
     'gh api graphql -f query=query{viewer{login}}',
-    'bash -c \'gh api graphql -f "query=query{viewer{login}}"\'',
     'gh api repos/{owner}/{repo}/issues/7/comments -f body=hello',
     'gh api repos/o/r/issues/7/comments -f body="$BODY"',
     'bash -o posix -c \'g"h" api repos/o/r/pulls/7/comments -f body=x\'',
@@ -179,8 +184,6 @@ REFUSE = (
     r'true x\<&gh api repos/o/r/pulls/7/comments -f body=x',
     r"tmux new 'true x\>|gh api repos/o/r/pulls/7/comments -f body=x'",
     r'true \\>|gh api repos/o/r/pulls/7/comments -f body=x',
-    r'''S=/home/u/ws/.scratch; for i in $(seq 1 60); do h=$(gh pr view 7 --json headRefOid -q .headRefOid 2>/dev/null); if [ "${h:0:12}" = "abc123abc123" ]; then r=$(gh run list --branch b --workflow ci --limit 5 --json databaseId,headSha -q ".[] | select(.headSha==\"$h\") | .databaseId" | head -1); if [ -n "$r" ]; then j=$(gh run view $r --json jobs -q '.jobs[] | select(.name | test("guard")) | "\(.databaseId) \(.status) \(.conclusion)"' 2>/dev/null); case "$j" in *completed*) id=${j%% *}; gh api repos/o/r/actions/jobs/$id/logs > $S/guard.log 2>&1; echo "head=$h"; exit 0;; esac; fi; fi; sleep 90; done''',
-    'gh api repos/o/r/pulls/7/comments --jq .[].id',
     'gh pr comment 7 --body-file notes-[0-9].md',
     'gh pr review 7 --approve --body-file r*.md',
     "gh alias set pv 'pr view' && gh pv 7 --jq .[].x",
@@ -1236,11 +1239,11 @@ class HookTests(unittest.TestCase):
     def guard_text(self, result):
         return result.get('permissionDecisionReason') or result.get('additionalContext', '')
 
-    def decision(self, command, agent_type, cwd=None):
+    def decision(self, command, agent_type, cwd=None, session_id=None):
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
             try:
-                ultraship.pre({'agent_type': agent_type, 'cwd': cwd, 'tool_name': 'Bash',
+                ultraship.pre({'agent_type': agent_type, 'cwd': cwd, 'tool_name': 'Bash', 'session_id': session_id,
                                'tool_input': {'command': command}})
             except SystemExit as error:
                 self.assertEqual(error.code, 0)
@@ -1311,18 +1314,51 @@ class HookTests(unittest.TestCase):
                 if not caller:
                     self.assertIn('If the brief names no superior, report it here.', reason)
 
-    def test_literal_ruleset_put_passes_the_thread_guard(self):
-        command = 'gh api --method PUT repos/o/r/rulesets/123 --input ruleset.json'
-        compound = ("cd /work/lane/.scratch && python3 - <<'EOF'\n"
-                    "from pathlib import Path\n"
-                    "Path('rs-new.json').write_bytes(Path('rs.json').read_bytes())\nEOF\n"
-                    "gh api -X PUT repos/o/r/rulesets/123 --input rs-new.json --jq '[.rules[].type]'")
-        for candidate in (command, compound, command.replace('/o/r/', '/o/.github/')):
-            for caller in ('', 'ship:driver'):
-                with self.subTest(candidate=candidate, caller=caller):
-                    self.assertEqual(self.decision(candidate, caller), {})
-            self.assert_guarded(self.decision(candidate, 'ship:writer--sol'))
-        self.assert_guarded(self.decision(command.replace('ruleset.json', '"$BODY_FILE"'), 'ship:driver'))
+    def test_only_the_coc_session_writes_rulesets(self):
+        writes = ('gh api --method PUT repos/o/r/rulesets/123 --input ruleset.json',
+                  'gh api -X POST repos/o/.github/rulesets --input ruleset.json',
+                  'gh api repos/o/r/rulesets --input ruleset.json',
+                  "cd /work/coc/.scratch && gh api -X PUT repos/o/r/rulesets/123 --input rs.json --jq '[.rules[].type]'")
+        refused = ('gh api -X PATCH repos/o/r/rulesets/123 --input ruleset.json',
+                   'gh api -X DELETE repos/o/r/rulesets/123',
+                   'gh api -X PUT repos/o/r/rulesets --input ruleset.json',
+                   'gh api -X POST repos/o/r/rulesets/123 --input ruleset.json',
+                   'gh api -X PUT repos/o/r/rulesets/123 --input "$BODY_FILE"',
+                   'gh api -X PUT repos/o/r/rulesets/123 --input rs.json && gh api -X POST repos/o/r/issues/1/comments -f body=x',
+                   'gh api -X POST repos/o/r/issues/1/comments -f body=x',
+                   'gh api -X PUT repos/o/r/branches/main/protection --input p.json')
+        with tempfile.TemporaryDirectory() as directory:
+            runtime = Path(directory) / 'runtime.json'
+            runtime.write_text(json.dumps({'owner': {'session_id': 'coc-session', 'workspace': directory}}))
+            with patch.object(ultraship, 'COC_RUNTIME', runtime):
+                for command in writes:
+                    with self.subTest(command=command):
+                        self.assertEqual(self.decision(command, '', session_id='coc-session'), {})
+                        for caller, session in (('', 'lane-session'), ('', None), ('ship:driver', 'coc-session'),
+                                                ('ship:writer--sol', 'coc-session')):
+                            self.assert_guarded(self.decision(command, caller, session_id=session))
+                for command in refused:
+                    with self.subTest(command=command):
+                        self.assert_guarded(self.decision(command, '', session_id='coc-session'))
+            with patch.object(ultraship, 'COC_RUNTIME', Path(directory) / 'missing.json'):
+                self.assert_guarded(self.decision(writes[0], '', session_id='coc-session'))
+
+    def test_gh_api_reads_pass_for_every_session(self):
+        reads = ('gh api repos/o/r/rulesets', 'gh api repos/o/r/rulesets/123', 'gh api repos/o/r/rules/branches/main',
+                 "gh api repos/o/r/commits/$SHA/check-runs --jq '.check_runs[].name'",
+                 'for n in 1 2; do gh api repos/o/r/pulls/$n --jq .state; done',
+                 "gh api repos/o/r/actions/runs?per_page=5 --jq '.workflow_runs[].status'",
+                 "gh api graphql -F owner=o -f query='query($owner:String!){repository(owner:$owner,name:\"r\"){id}}'",
+                 "gh api -X GET search/issues -f q='repo:o/r is:pr is:open'") + PARSE_FAILURE_READS
+        for command in reads:
+            for caller in ('', 'ship:driver', 'ship:reviewer--sol'):
+                with self.subTest(command=command, caller=caller):
+                    self.assertNotEqual(self.decision(command, caller).get('permissionDecision'), 'deny')
+        # A GraphQL document the text does not show can carry a mutation.
+        for command in ('gh api graphql -f query="$(cat q.graphql)"', 'gh api graphql --input q.json',
+                        'for q in a; do gh api graphql -f query="$(cat $q)"; done'):
+            with self.subTest(command=command):
+                self.assert_guarded(self.decision(command, ''))
 
     def test_raw_thread_reply_still_requires_the_helper(self):
         for caller in ('', 'ship:driver'):
