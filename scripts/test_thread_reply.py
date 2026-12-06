@@ -1191,7 +1191,6 @@ else:
                     self.assertEqual((code, stdout.getvalue()), (1, ''))
                     self.assertEqual(stderr.getvalue(), 'failed: thread page unavailable.\n')
 
-
     def test_reserve_check_is_exact_when_the_deadline_crosses_a_power_of_two(self):
         # At 2008.003 the hard deadline lies above 2048 and the transport deadline below it.
         class Spawned(Exception):
@@ -1199,6 +1198,7 @@ else:
         clock = patch.object(page_helper, 'monotonic', side_effect=[2008.003, 2008.013])
         with clock, patch.object(page_helper, 'Popen', side_effect=Spawned), self.assertRaises(Spawned):
             page_helper.PageProcess().run(['git'], Path.cwd())
+
 
 class WatcherTests(unittest.TestCase):
     def test_watcher_passes_paginate_to_gh_graphql(self):
