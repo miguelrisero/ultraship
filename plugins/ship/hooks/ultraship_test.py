@@ -406,6 +406,21 @@ class MergeCommentGateTests(unittest.TestCase):
                 self.assertEqual(self.pre(command), {})
                 self.assertEqual(self.calls, [])
 
+    def test_a_plain_review_comment_posts_alone_and_a_merge_body_waits(self):
+        self.view = '{"isDraft": true, "headRefOid": "abc123"}'
+        url, review, merge = 'https://github.com/o/r/pull/7', self.home / 'review.md', self.home / 'merge.md'
+        review.write_text('Review record: PASS at abc123, no P0 or P1.\n')
+        merge.write_text('/merge fix(x): y\n')
+        self.assertEqual(self.pre(f'gh pr comment {url} --body-file {review}'), {})
+        self.assertEqual(self.calls, [])
+        lone = 'in a lone command with `--body-file <absolute path>`: a pipe, `;`, `&&` or `$(...)`'
+        for command, reason in (
+                (f'gh pr comment {url} --body-file {merge}', 'o/r#7 is a draft'),
+                (f'gh pr comment {url} --body-file {review} 2>&1 | tail -1', 'o/r#7 is a draft'),
+                (f'cd {self.home}; gh pr comment 7 --body-file review.md', 'could not parse the PR number')):
+            with self.subTest(command=command):
+                self.assertIn(lone, self.assert_refused(command, reason, wait=reason != 'could not parse the PR number'))
+
     def test_red_or_pending_checks_are_refused(self):
         for code in (1, 2, 3):
             with self.subTest(code=code):
