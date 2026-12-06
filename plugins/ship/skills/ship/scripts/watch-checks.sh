@@ -2,7 +2,8 @@
 # Wait for the required checks on a PR. Exit 0 when all pass, 1 on a failure,
 # 2 when no required check starts within the start timeout, 3 on the overall timeout,
 # 4 when the base branch's required contexts cannot be determined, 5 when the PR branch conflicts,
-# so CI cannot start.
+# so CI cannot start. A base branch that requires no check makes every check reported on the head required;
+# exit 4 when the head then reports none within the start timeout.
 # Usage: watch-checks.sh <PR URL or number> [start-timeout-seconds] [timeout-seconds]
 # WATCH_CHECKS_IGNORE: exact context names, one per line; empty by default.
 # Example: WATCH_CHECKS_IGNORE="Merge Queue Gate" watch-checks.sh 123
@@ -23,7 +24,8 @@ if [ -z "$repo" ] || [ -z "$base" ]; then
   echo "cannot determine required contexts: PR base is missing"
   exit 4
 fi
-# Read both protection sources once. Each poll reads the merge state and the checks once each.
+# Read both protection sources once. Each poll reads the merge state and the checks once each,
+# and on a base that requires no check, the head's workflow runs once.
 # On a ready PR it reads the ready event list once until it succeeds. Each poll reads each green Actions run once,
 # and the jobs of a run created before that event once.
 err="$(mktemp)"
@@ -42,15 +44,22 @@ if ! rules="$(gh api "repos/$repo/rules/branches/$base" --paginate --jq '.[] | s
   echo "cannot determine required contexts: branch rules read failed: $(head -n 1 "$err")"
   exit 4
 fi
+unignored() {
+  while IFS= read -r name; do
+    if [ -n "$name" ] && ! grep -Fxq -- "$name" <<<"${WATCH_CHECKS_IGNORE:-}"; then printf '%s\n' "$name"; fi
+  done
+}
 required="$(printf '%s\n' "$classic" "$rules" | sed '/^$/d' | sort -u)"
+every=
+required_flag=--required
 if [ -z "$required" ]; then
-  echo "cannot determine required contexts for $repo base $base: protection APIs returned no contexts"
-  exit 4
+  # Both reads succeeded with no contexts: the base requires nothing, so every reported check must pass.
+  # shortcut: an outside status that first posts after every workflow run finished is missed; a protected base avoids it.
+  every=1
+  required_flag=
 fi
-required="$(while IFS= read -r name; do
-  if ! grep -Fxq -- "$name" <<<"${WATCH_CHECKS_IGNORE:-}"; then printf '%s\n' "$name"; fi
-done <<<"$required")"
-if [ -z "$required" ]; then
+required="$(unignored <<<"$required")"
+if [ -z "$every" ] && [ -z "$required" ]; then
   echo "cannot determine required contexts for $repo base $base: WATCH_CHECKS_IGNORE removed every required context"
   exit 4
 fi
@@ -86,7 +95,33 @@ while :; do # bound: the start and remaining deadlines exit the loop
       --jq '.[] | select(.event == "ready_for_review") | .created_at' 2>/dev/null | tail -n 1)" || ready=ERROR
   fi
   : >"$skips"
-  rows="$(gh pr checks "$pr" --required --json bucket,name,link --jq '.[] | [.bucket, .name, .link] | @tsv' 2>/dev/null || true)"
+  status=0
+  active=
+  if [ -n "$every" ]; then
+    # Read runs before checks: a run that is complete here has all its check runs for the read below.
+    active="$(gh api "repos/$repo/actions/runs?head_sha=$head&per_page=100" \
+      --jq '.workflow_runs[] | select(.status != "completed" or .conclusion == "startup_failure")
+        | "\(.id)\t\(.name) run\t\(if .status == "completed" then "fail" else "pending" end)\t\(.html_url)"' 2>/dev/null)" ||
+      active=$'0\tworkflow runs read\tpending\t'
+  fi
+  rows="$(gh pr checks "$pr" ${required_flag:+"$required_flag"} --json bucket,name,link --jq '.[] | [.bucket, .name, .link] | @tsv' 2>"$err")" || status=$?
+  if [ -n "$every" ]; then
+    # A failed read stays pending; gh's "no checks reported" error means the head has no check yet.
+    if [ "$status" -ne 0 ] && [ -z "$rows" ] && ! grep -q 'no checks reported' "$err"; then
+      rows=$'pending\tchecks read\t'
+    fi
+    shown="$(cut -f2 <<<"$rows" | sed '/^$/d')"
+    required="$(unignored <<<"$shown" | sort -u)"
+    # An unfinished run can still add checks; a run whose reported checks are all ignored holds nothing.
+    # A run that failed at startup has no job and no linked check, so its row stays.
+    active="$(while IFS=$'\t' read -r id name bucket link; do
+      [ -n "$id" ] || continue
+      linked="$(awk -F'\t' -v run="/actions/runs/$id/" 'index($3 "/", run) {print $2}' <<<"$rows")"
+      if [ -z "$linked" ] || [ -n "$(unignored <<<"$linked")" ]; then
+        printf '%s\t%s\t%s\n' "$bucket" "$name" "$link"
+      fi
+    done <<<"$active")"
+  fi
   # Each run is read at most once per poll.
   rows="$(declare -A verdict=()
   while IFS=$'\t' read -r bucket name link; do
@@ -101,7 +136,16 @@ while :; do # bound: the start and remaining deadlines exit the loop
       printf '%s\t%s\t%s\n' "$bucket" "$name" "$link"
     fi
   done <<<"$rows")"
+  rows="$(printf '%s\n%s\n' "$rows" "$active" | sed '/^$/d')"
   if [ -z "$rows" ]; then
+    if [ "$waited" -ge "$start_timeout" ] && [ -n "$every" ] && [ -n "$shown" ]; then
+      echo "cannot determine required contexts for $repo base $base: WATCH_CHECKS_IGNORE removed every required context"
+      exit 4
+    fi
+    if [ "$waited" -ge "$start_timeout" ] && [ -n "$every" ]; then
+      echo "cannot determine required contexts for $repo base $base: the base requires no check and the head reports none"
+      exit 4
+    fi
     if [ "$waited" -ge "$start_timeout" ]; then
       echo "no required checks started after ${waited}s"
       exit 2
