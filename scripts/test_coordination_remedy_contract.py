@@ -16,7 +16,8 @@ class CoordinationRemedyContractTests(unittest.TestCase):
                                  section, maxsplit=1, flags=re.MULTILINE)[0]
 
     def test_contract_binds_both_drivers_and_shared_consumers(self):
-        for name in ('driver.md', 'driver--sol.md'):
+        self.assertIn('](../agents/driver.md#adaptation-routes-and-refusals)', (ROOT / 'plugins/ship/agents/driver--sol.md').read_text())
+        for name in ('driver.md',):
             with self.subTest(driver=name):
                 driver = (ROOT / 'plugins/ship/agents' / name).read_text()
                 self.assertIn('Apply [Loaded instructions and refusals]' + LINK
