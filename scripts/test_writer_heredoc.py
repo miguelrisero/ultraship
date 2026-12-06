@@ -734,9 +734,23 @@ class WriterHeredocTests(unittest.TestCase):
             "python3 - <<'EOF'; git status\nprint(1)\nEOF\n",
             "alias python3='git status #'\npython3 - <<'EOF'\nprint(1)\nEOF\n",
             "python3 - <<'EOF'\nprint(1)\nEOF git status\n",
+            "uv run - <<'EOF'\nprint(1)\nEOF\n",
+            "bash <<'EOF'\npython3 - <<'PY'\nprint(1)\nPY\nEOF\n",
+            "cat <<'EOF' | sh\npython3 - <<'PY'\nprint(1)\nPY\nEOF\n",
+            "pyth\\\non3 - <<'EOF'\nprint(1)\nEOF\n",
+            "stdbuf -o0 python3 - <<'EOF'\nprint(1)\nEOF\n",
+            "timeout 60 python3 <<'EOF'\nprint(1)\nEOF\n",
         ):
             assert_refused(command)
-        self.assertFalse(self.denied('python3 -I /w/.scratch/check.py'), self.reason)
+        for command in (
+            'python3 -I /w/.scratch/check.py',
+            "python3 -c 'print(1 << 3)'",
+            "git status --short && rg -n '^(<<<<<<<|=======|>>>>>>>)' a.py && python3 -m pytest -q",
+            "git commit -F - <<< 'chore(python): raise the floor'",
+            "cd /w/lane/sdk/python && cat > README.md <<'EOF'\ntext\nEOF\n",
+        ):
+            with self.subTest(command=command):
+                self.assertFalse(self.denied(command), self.reason)
 
 
 if __name__ == '__main__':

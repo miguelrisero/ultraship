@@ -137,17 +137,56 @@ def read_only_shell(command):
     return True
 
 
-# A word that ends in a Python interpreter name, read after quotes and backslashes are removed.
-PYTHON_WORD = re.compile(r'python[\d.]*t?(?![\w./-])')
+# A program name that ends in a Python interpreter name.
+# shortcut: a name the shell builds (`py${x}thon3`, `pytho[n]3`) does not match; upgrade to writers without push credentials.
+PYTHON_NAME = re.compile(r'.*python[\d.]*t?')
 
 
-def python_heredoc(command):
-    """Whether shell text outside heredoc bodies runs Python beside a heredoc or here-string operator."""
-    for text in (command, shell_without_heredoc_bodies(command)):
-        text = re.sub(r'''['"\\]''', '', text)
-        if '<<' not in text or not PYTHON_WORD.search(text):
-            return False
-    return True
+def runs_python(words):
+    """Whether a simple command starts Python, or gives a stdin script to Python or `uv run`."""
+    names = [index for index, word in enumerate(words) if PYTHON_NAME.fullmatch(os.path.basename(word))]
+    if os.path.basename(words[0]) == 'uv' and words[1:2] == ['run']:
+        return '-' in words or bool(names)
+    return bool(names) and (names[0] == 0 or '-' in words[names[0]:])
+
+
+def python_heredoc(command, depth=0):
+    """Whether a command holds an unquoted heredoc or here-string operator and a command that starts Python.
+
+    The body of a heredoc that a shell reads is checked again as shell text."""
+    if '<<' not in command:
+        return False
+    if depth > 3:
+        raise ValueError('nested shell text')
+    kept, bodies, _ = heredoc_parts(command)
+    kept = kept.replace('\\\n', '')
+    if '<<' not in literal_quotes_removed(kept):
+        return False
+    try:
+        tokens = shell_raw_words(kept)
+    except ValueError:
+        # Shell text that the lexer cannot read counts any Python word.
+        return any(PYTHON_NAME.fullmatch(os.path.basename(word))
+                   for word in re.split(r'[\s;&|()<>`]+', re.sub(r'''['"\\]''', '', kept)))
+    separators = {';', '&', '|', '(', ')', '`', '\n'}
+    words, positions, shell = list(shell_without_redirections(tokens)), shell_command_positions(tokens), False
+    for index, word in enumerate(words):
+        if word[2] not in positions:
+            continue
+        args = []
+        for raw, value, _, _ in words[index:]:
+            if raw in separators:
+                break
+            args.append(value)
+        while args and os.path.basename(args[0]) in WRAPPERS:
+            program, args = os.path.basename(args[0]), args[1:]
+            while args and (args[0].startswith('-') or SHELL_ASSIGNMENT.match(args[0])
+                            or program == 'timeout' and re.fullmatch(r'[\d.]+[smhd]?', args[0])):
+                args = args[2:] if args[0] in WRAPPERS[program] else args[1:]
+        if args and runs_python(args):
+            return True
+        shell = shell or bool(args) and os.path.basename(args[0]) in SHELL_INTERPRETERS
+    return shell and any(python_heredoc(body, depth + 1) for _, _, body in bodies)
 
 
 def literal_ps_awk_filter(command):
