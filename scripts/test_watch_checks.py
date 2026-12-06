@@ -11,14 +11,15 @@ WATCH = ROOT / 'plugins/ship/skills/ship/scripts/watch-checks.sh'
 
 class WatchChecksTests(unittest.TestCase):
     def watch(self, classic='build', rules='', rows='pass\tbuild\thttps://example.com/run', ignore='',
-              view='example/repo\tmain', events='', runs='', skipped='', timeout='0', events_fail_once='', state=''):
+              view='example/repo\tmain', events='', runs='', skipped='', timeout='0', events_fail_once='', state='',
+              all_rows=None):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             gh = directory / 'gh'
             gh.write_text('''#!/bin/sh
 case "$1 $2" in
   'pr view') case "$*" in *mergeable*) printf '%s\\n' "$STATE" ;; *) printf '%s\\n' "$VIEW" ;; esac ;;
-  'pr checks') printf '%s\\n' "$ROWS" ;;
+  'pr checks') case "$*" in *--required*) printf '%s\\n' "$ROWS" ;; *) printf '%s\\n' "$ALL_ROWS" ;; esac ;;
   'api repos/example/repo/branches/main/protection/required_status_checks')
     [ "$CLASSIC" != ERROR ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
     [ "$CLASSIC" != NOTPROTECTED ] || { echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1; }
@@ -48,6 +49,7 @@ esac
             sleep.chmod(0o755)
             env = {**os.environ, 'PATH': f'{directory}{os.pathsep}{os.environ["PATH"]}',
                    'CLASSIC': classic, 'RULES': rules, 'ROWS': rows, 'WATCH_CHECKS_IGNORE': ignore,
+                   'ALL_ROWS': rows if all_rows is None else all_rows,
                    'VIEW': view, 'EVENTS': events, 'RUNS': runs, 'SKIPPED': skipped,
                    'EVENTS_FAIL_ONCE': events_fail_once,
                    'STATE': state,
@@ -72,12 +74,27 @@ esac
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_unknown_required_set_fails_closed(self):
-        for classic, rules in (('ERROR', 'ERROR'), ('', ''), ('ERROR', ''), ('NOTPROTECTED', ''),
-                               ('ERROR', 'build'), ('build', 'ERROR')):
+        for classic, rules in (('ERROR', 'ERROR'), ('ERROR', ''), ('ERROR', 'build'), ('build', 'ERROR')):
             with self.subTest(classic=classic, rules=rules):
                 result = self.watch(classic=classic, rules=rules)
                 self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
                 self.assertIn('required contexts', result.stdout)
+
+    def test_a_base_that_requires_no_check_requires_every_reported_check(self):
+        for classic in ('', 'NOTPROTECTED'):
+            for all_rows, ignore, code in (
+                    ('pass\tbuild\turl\nskipping\tlint\turl', '', 0),
+                    ('pass\tbuild\turl\nfail\tlint\turl', '', 1),
+                    ('pass\tbuild\turl\npending\tlint\turl', '', 3),
+                    ('pass\tbuild\turl\npending\tMerge Queue Gate\turl', 'Merge Queue Gate', 0),
+                    ('', '', 4),
+                    ('pending\tMerge Queue Gate\turl', 'Merge Queue Gate', 4)):
+                with self.subTest(classic=classic, all_rows=all_rows, ignore=ignore):
+                    # The required-only read of an unprotected base reports nothing.
+                    result = self.watch(classic=classic, rows='', all_rows=all_rows, ignore=ignore)
+                    self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                    if code == 4:
+                        self.assertIn('the base requires no check and the head reports none', result.stdout)
 
     def test_either_api_can_supply_contexts(self):
         for classic, rules in (('build', ''), ('', 'build'), ('NOTPROTECTED', 'build')):
