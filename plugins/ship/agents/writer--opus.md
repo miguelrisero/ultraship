@@ -1,6 +1,6 @@
 ---
 name: writer--opus
-description: Fallback writer on Claude Opus 5.5. Use only when ship:writer--sol is unavailable.
+description: Write code for one assigned slice in an assigned worktree. Default writer.
 model: claude-opus-5-5
 effort: xhigh
 disallowedTools: Agent

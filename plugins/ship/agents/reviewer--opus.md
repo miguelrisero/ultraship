@@ -1,6 +1,6 @@
 ---
 name: reviewer--opus
-description: Deep review and simplify lenses at a frozen SHA.
+description: Slice review, finding selection, fix read, closing pass, deep review, simplify, light and high panel seat, and babysit breaker review at a frozen SHA.
 model: claude-opus-5-5
 effort: xhigh
 tools: Read, Grep, Glob, LSP, WebFetch, WebSearch

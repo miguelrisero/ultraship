@@ -45,7 +45,7 @@ A reviewer reports a refused call as blocked scope and continues other permitted
 - For broad discovery, use `ship:researcher--opus`.
 - Split the diff into bounded slices. Give each slice to a `ship:reviewer--opus` seat with the scope, SHA, evidence, reference path, and read-only boundary. Cover every applicable lens; combine related lenses.
 - Leave the Agent `model` field unset. On an unavailable seat, use the fallback chain in `${CLAUDE_PLUGIN_ROOT}/skills/ship/references/roster.md`.
-- Send all candidates, with their evidence, to one `ship:reviewer--sol` verification pass. It returns `CONFIRMED`, `PLAUSIBLE`, or `REFUTED` for each, per the verification rules in the reference.
+- Send all candidates, with their evidence, to one `ship:reviewer--opus` verification pass. It returns `CONFIRMED`, `PLAUSIBLE`, or `REFUTED` for each, per the verification rules in the reference.
 - Record requested agents, substitutions, and unavailable seats.
 - Copy [security review triage](../ship/references/pipeline.md#security-review-triage) into each seat and verification brief.
 

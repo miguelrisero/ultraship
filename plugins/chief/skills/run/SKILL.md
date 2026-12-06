@@ -32,7 +32,7 @@ Only the owner's own words approve a critical item.
 Route decisions through the CoC, or the designated driver in a standalone run.
 Keep product, billing, security policy, and major architecture scope holds. Keep live authority separate.
 
-Chief needs the `ship` plugin. Check that `ship:driver` and `ship:writer--sol` are available before the first dispatch.
+Chief needs the `ship` plugin. Check that `ship:driver` and `ship:writer--opus` are available before the first dispatch.
 
 Read the [native peer routing contract](references/dispatch.md#native-peer-routing-contract) and the shared owner-decision contract at `skills/ship/references/owner-decisions.md` in the installed ship plugin.
 Apply both contracts before dispatch and after every timer or recovery wake.
@@ -65,7 +65,7 @@ Preserve actual owner Input event delivery and the canonical CoC Input ID → ex
 |---|---|
 | Planning | `ship:planner--opus` |
 | Important planning, including P0 | `ship:planner--fable52` |
-| Code for one slice | `ship:writer--sol` |
+| Code for one slice | `ship:writer--opus` |
 | A lane's ship tail: reviews, PR, CI, gate | `ship:driver` |
 | Broad research | `ship:researcher--opus` |
 | Independent review | `ship:review` or a `ship:reviewer--*` seat |
@@ -127,7 +127,7 @@ Each driver brief has:
 - The instruction to run `ship:ship light` inline, with this contract as its task.
 - The report fields: agent ID, head SHA, PR URL, CI and review state, next action.
 
-The driver dispatches `ship:writer--sol` for code and keeps every fix inside its lane.
+The driver dispatches `ship:writer--opus` for code and keeps every fix inside its lane.
 
 There is no lane cap (owner, 2026-10-22, until new notice). Run as many lanes as the work needs. When cap risk is flagged, follow [state and recovery](references/state.md). Surface lanes queued over four hours with an ETA or a priority decision.
 

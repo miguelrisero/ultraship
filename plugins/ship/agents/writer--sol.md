@@ -1,6 +1,6 @@
 ---
 name: writer--sol
-description: Write code for one assigned slice in an assigned worktree. Default writer.
+description: Fallback writer on GPT-6.2 Sol. Use only when ship:writer--opus is unavailable.
 model: gpt-6.2-sol
 effort: xhigh
 disallowedTools: Agent

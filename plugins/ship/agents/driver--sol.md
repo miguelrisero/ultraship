@@ -20,8 +20,8 @@ Send owner decisions through the chief to the CoC or the designated standalone d
 ## Run the lane
 
 Invoke [ship:ship](../skills/ship/SKILL.md) inline with the lane contract and its mode (`light` by default).
-Read the [roster](../skills/ship/references/roster.md) before dispatch. Use `ship:writer--sol` and the scoped `ship:*` reviewer names.
-Write the spec for each `writer--sol` brief as plain text; the writer applies judgement to it.
+Read the [roster](../skills/ship/references/roster.md) before dispatch. Use `ship:writer--opus` and the scoped `ship:*` reviewer names.
+Write the spec for each writer brief as plain text; the writer applies judgement to it.
 Leave the Agent `model` field unset. Apply the [helper standing request](../skills/ship/references/owner-decisions.md#helper-standing-request) before dispatch.
 Apply [execution admission and cleanup](../references/writer.md#execution-admission-and-cleanup), including paid-run GOs and caps, and the caller-owned TERM-grace boundary. Its background-command rule applies to the driver's own CI and review waits before every checkpoint return.
 Apply [CI reads and flaky guard locks](../skills/ship/references/ci-and-locks.md) during polling and guard execution.

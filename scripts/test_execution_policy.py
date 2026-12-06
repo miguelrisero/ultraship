@@ -974,8 +974,8 @@ class ReviewerSearchTests(unittest.TestCase):
         self.assertEqual(retry, 'Retry in a form that meets the rule above, or continue independent work. '
                          'If the step stays blocked, send one line to the role named above, else to your superior.')
         rule = reason[reason.index('no `~`'):reason.index(' Report the blocked scope')]
-        agents = [path for path in LEDGER_AGENTS if not path.stem.startswith('reviewer--')] + [
-            ROOT / 'plugins/ship/references' / name for name in ('reviewer.md', 'panel-reviewer.md')
+        agents = [path for path in LEDGER_AGENTS if not path.stem.startswith(('reviewer--', 'triage--'))] + [
+            ROOT / 'plugins/ship/references' / name for name in ('reviewer.md', 'panel-reviewer.md', 'triage.md')
         ]
         self.assertTrue(agents)
         for path in agents + [ROOT / 'plugins/ship/skills/ship/references/pipeline.md']:

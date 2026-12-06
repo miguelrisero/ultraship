@@ -41,6 +41,6 @@ Read `${CLAUDE_SKILL_DIR}/references/synthesis.md` and return its report contrac
 - State explicit none with inspected scope when the panel finds no flaky risk.
 - Count one vote per model family. Two seats from one family count as one vote.
 - A failed, empty, or refused seat is missing. A missing required seat makes the verdict `provisional`.
-- Compute the quorum, the required seats and the verdict without the optional Neon seat. A present Neon vote adds evidence only. A Neon finding counts only at the severity that another seat or `ship:reviewer--sol` confirms ([Neon findings](../ship/references/neon-seat.md#findings)).
+- Compute the quorum, the required seats and the verdict without the optional Neon seat. A present Neon vote adds evidence only. A Neon finding counts only at the severity that another seat or `ship:reviewer--opus` confirms ([Neon findings](../ship/references/neon-seat.md#findings)).
 - Never invent a missing response or claim a full panel when a seat is missing.
 - A panel gives advice. Implementation, commits, and publication need their own authority.

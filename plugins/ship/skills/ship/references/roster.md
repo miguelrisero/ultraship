@@ -1,27 +1,28 @@
 # Agent roster
 
-Dispatch the scoped name. Leave the Agent `model` field unset. On an unavailable agent, dispatch the next entry in the chain and record it on the run board. If all admitted writer or planner seats are unavailable, retain the task as pending and report the missing seat. A panel with a missing seat and no fallback is incomplete.
+Dispatch the scoped name. Leave the Agent `model` field unset. On an unavailable agent, dispatch the next entry in the chain and record it on the run board. A Sol seat with no output for 10 minutes is unavailable: stop it and dispatch the next entry in its chain. If all admitted writer or planner seats are unavailable, retain the task as pending and report the missing seat. A panel with a missing seat and no fallback is incomplete.
 
 Select the plan class before each planning attempt. Within one attempt, stop at the first available seat or at the end of the chain, and never revisit a seat. A rework attempt starts again at the first seat of its class.
 When every planner in the class's chain is unavailable, run the optional [Neon seat](neon-seat.md) as the last planner fallback before you retain the task as pending.
 
 | Agent | Model | Effort | Use | Fallback chain |
 |---|---|---|---|---|
-| `ship:planner--fable52` | `claude-fable-5-2` | xhigh | Important and P0 plans, first seat | `planner--sol`, then `planner--opus` |
-| `ship:planner--opus` | `claude-opus-5-5` | xhigh | Plans that are not important or P0, first seat | Normal: `planner--sol`; important and P0: none |
-| `ship:planner--sol` | `gpt-6.2-sol` | xhigh | Fallback for normal, important, and P0 plans | Normal: none; important and P0: `planner--opus` |
-| `ship:writer--sol` | `gpt-6.2-sol` | xhigh | All code | `writer--opus` |
-| `ship:writer--opus` | `claude-opus-5-5` | xhigh | Code when `writer--sol` is unavailable | none |
-| `ship:writer--fable52` | `claude-fable-5-2` | high | Code, only when the brief or the owner names Fable 5.2 | `writer--sol`, then `writer--opus` |
+| `ship:planner--fable52` | `claude-fable-5-2` | xhigh | Important and P0 plans, first seat | `planner--opus`, then `planner--sol` |
+| `ship:planner--opus` | `claude-opus-5-5` | xhigh | Plans that are not important or P0, first seat; important and P0 plans, second seat | `planner--sol` |
+| `ship:planner--sol` | `gpt-6.2-sol` | xhigh | Fallback for normal, important, and P0 plans | none |
+| `ship:writer--opus` | `claude-opus-5-5` | xhigh | All code | `writer--sol` |
+| `ship:writer--sol` | `gpt-6.2-sol` | xhigh | Code when `writer--opus` is unavailable | none |
+| `ship:writer--fable52` | `claude-fable-5-2` | high | Code, only when the brief or the owner names Fable 5.2 | `writer--opus`, then `writer--sol` |
 | `ship:driver` | `claude-opus-5-5` | xhigh | Lane ship tail | `driver--sol` at low Claude quota only |
 | `ship:driver--sol` | `gpt-6.2-sol` | xhigh | Lane ship tail at low Claude quota, with a recorded quota reading | none |
-| `ship:reviewer--sol` | `gpt-6.2-sol` | xhigh | Light panel, selection, high and final panels, babysit breaker; fallback for slice review, fix read, closing pass | `reviewer--opus`, `reviewer--sonnet` for its primary routes |
-| `ship:reviewer--opus` | `claude-opus-5-5` | xhigh | High panel, deep review, simplify; slice review, fix read, closing pass | `reviewer--sol` (slice review, fix read, closing pass); `reviewer--sonnet` (other routes) |
+| `ship:reviewer--opus` | `claude-opus-5-5` | xhigh | Slice review, fix read, closing pass, selection, light and high panels, babysit breaker; deep review, simplify | `reviewer--sol`, then `reviewer--sonnet`; deep review and simplify: `reviewer--sonnet` |
+| `ship:reviewer--sol` | `gpt-6.2-sol` | xhigh | Fallback for `reviewer--opus` and `reviewer--astra` | `reviewer--sonnet` |
 | `ship:reviewer--opus-panel` | `claude-opus-5-5` | xhigh | Design and final panels (required seat) | `reviewer--astra` |
 | `ship:reviewer--fable52` | `claude-fable-5-2` | xhigh | Review or panel seat, only when the brief or the owner names Fable 5.2 | `reviewer--opus-panel` |
-| `ship:reviewer--astra` | `gpt-6.2-astra` | xhigh | Design, high and light panels | `reviewer--sol`, `reviewer--sonnet` |
-| `ship:reviewer--luna` | `gpt-6-luna` | medium | Design, light and final panels | `reviewer--sonnet` |
-| `ship:triage--sol` | `gpt-6.2-sol` | xhigh | Babysit triage | `reviewer--sol`, `reviewer--sonnet` |
+| `ship:reviewer--astra` | `gpt-6.2-astra` | xhigh | All panels | `reviewer--sol`, `reviewer--sonnet` |
+| `ship:reviewer--luna` | `gpt-6-luna` | medium | All panels | `reviewer--sonnet` |
+| `ship:triage--opus` | `claude-opus-5-5` | xhigh | Babysit triage | `triage--sol`, then `reviewer--sonnet` |
+| `ship:triage--sol` | `gpt-6.2-sol` | xhigh | Babysit triage when `triage--opus` is unavailable | `reviewer--sonnet` |
 | `ship:researcher--opus` | `claude-opus-5-5` | xhigh | Research, first seat | `researcher--luna`, then `researcher--sonnet` |
 | `ship:researcher--luna` | `gpt-6-luna` | medium | Research, fallback | `researcher--sonnet` |
 | `ship:verifier--opus` | `claude-opus-5-5` | xhigh | Billing and authorization | `verifier--astra` |
