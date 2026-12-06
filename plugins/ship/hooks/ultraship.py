@@ -2559,17 +2559,39 @@ def api_call_visible(command):
 
 # Options a `gh api` read may carry. Fields read only with a parsed GET, or as a literal GraphQL query.
 API_READ_FLAGS = {'--paginate', '--slurp', '-i', '--include', '--silent', '--verbose'}
-API_READ_VALUES = {'-q', '--jq', '-t', '--template', '--cache', '-p', '--preview', '-H', '--header'}
+API_READ_VALUES = {'-q', '--jq', '-t', '--template', '--cache', '-p', '--preview', '-H', '--header', '--hostname'}
 API_FIELDS = {'-f', '-F', '--field', '--raw-field'}
+# One part of a raw shell word: single-quoted, double-quoted (group 1), an escape, or unquoted text (group 2).
+WORD_PARTS = re.compile(r"""'[^']*'|"((?:\\.|[^"\\])*)"|\\.|([^'"\\]+)""", re.S)
+# A double-quoted `"$@"`, `"${A[@]}"` or zsh `"${(f)X}"` expands to several words.
+MANY_WORDS = re.compile(r'@|\$\{?[(=~^]')
+
+
+def word_expansions(raw):
+    """Return the unquoted and the double-quoted text of one raw shell word: the text where the shell expands `$`."""
+    parts = list(WORD_PARTS.finditer(raw))
+    return ''.join(part[2] or '' for part in parts), ''.join(re.sub(r'\\.', '', part[1] or '') for part in parts)
 
 
 def api_read_call(words):
-    """True when the words after `gh api` hold one literal endpoint and only read options."""
-    endpoints, method, fields, index = [], None, [], 0
+    """True when the (value, raw) words after `gh api` hold one endpoint and only read options, each as one argument."""
+    kept, index = [], 0
     while index < len(words):
-        word, value = words[index], (words[index + 1] if index + 1 < len(words) else None)
+        word, raw = words[index]
+        if re.match(r'[0-9]*(?:&>|[<>])', word):  # a redirect and its target never become arguments
+            index += 2 if re.fullmatch(r'[0-9]*(?:&>>?|[<>]+[&|]?)', word) else 1
+            continue
+        unquoted, doubled = word_expansions(raw)
+        # The shell splits and globs an unquoted expansion into arguments the text does not show.
+        if re.search(r'[$`]', unquoted) or raw[:1] in '{*?[' or '$' in doubled and MANY_WORDS.search(doubled):
+            return False
+        kept.append((word, raw))
+        index += 1
+    endpoints, method, fields, index = [], None, [], 0
+    while index < len(kept):
+        word, value = kept[index][0], (kept[index + 1][0] if index + 1 < len(kept) else None)
         attached = re.fullmatch(r'-X(\S+)|--(?:method|request)=(\S*)', word)
-        if word in API_READ_FLAGS or re.fullmatch(r'-[qt]\S+|--(?:jq|template|cache|preview)=.*', word, re.S):
+        if word in API_READ_FLAGS or re.fullmatch(r'-[qt]\S+|--(?:jq|template|cache|preview|hostname)=.*', word, re.S):
             index += 1
         elif attached or word in ('-X', '--method', '--request'):
             method = (attached[1] or attached[2] if attached else value or '').upper()
@@ -2579,49 +2601,59 @@ def api_read_call(words):
                 return False
             index += 2
         elif word in API_FIELDS and value is not None:
-            fields.append((word, value))
+            fields.append((word, value, kept[index + 1][1]))
             index += 2
-        elif re.fullmatch(r'[0-9]*[<>]+&?', word) or word.isdigit() and (value or ' ')[0] in '<>':
-            index += 1 if word.isdigit() else 2  # a redirect and its target
         elif word.startswith('-'):
             return False
         else:
             endpoints.append(word)
             index += 1
-    if (len(endpoints) != 1 or endpoints[0][:1] in '$`~' or re.search(r'`|\$\(|://', endpoints[0])
-            or method not in (None, 'GET', 'HEAD')):
+    if len(endpoints) != 1 or endpoints[0][:1] in '$`~' or '://' in endpoints[0] or method not in (None, 'GET', 'HEAD'):
         return False
-    for option, value in fields:
-        if '=' not in value or re.search(r'`|\$\(', value) or option in ('-F', '--field') and '=@' in value:
+    for option, value, _ in fields:
+        if '=' not in value or re.search(r'[$`]', value.split('=', 1)[0]) or option in ('-F', '--field') and '=@' in value:
             return False
     if endpoints[0].strip('/').casefold() == 'graphql':
-        documents = [value[6:] for _, value in fields if value.startswith('query=')]
+        documents = [(value[6:], raw) for _, value, raw in fields if value.startswith('query=')]
         # gh sends every GraphQL call as POST: one literal query document with plain variables reads.
-        return (method is None and len(documents) == 1 and re.match(r'\s*(?:query\b|\{)', documents[0]) is not None
-                and not re.search(r'(?i)\bmutation\b', documents[0])
-                and not any(value.casefold().startswith('operationname=') for _, value in fields))
+        return (method is None and len(documents) == 1 and re.match(r'\s*(?:query\b|\{)', documents[0][0]) is not None
+                and not re.search(r'(?i)\bmutation\b', documents[0][0])
+                and not re.search(r'[$`]', word_expansions(documents[0][1])[1])
+                and not any(value.casefold().startswith('operationname=') for _, value, _ in fields))
     return method is not None or not fields
 
 
 def api_read_calls(command, depth=0):
-    """Count the gh api calls the shell words show, and whether each one is a known read; (0, False) when unparsable."""
+    """Count the gh api calls that start a command, and whether each one is a known read; (0, False) when unparsable."""
+    command = command.replace('\\\n', '')
     try:
-        lexer = shlex.shlex(command.replace('\\\n', '').replace('\n', ';'), posix=True, punctuation_chars=';&|()<>')
-        lexer.whitespace_split = True
-        lexer.commenters = ''
-        words = list(lexer)
-    except ValueError:
+        shlex.split(command)
+        segments, words = [], []
+        for match in re.finditer(SHELL_RAW_WORDS, command):
+            if all(char in ';&|\n()' for char in match[0]):
+                segments.append(words)
+                words = []
+            else:
+                words.append((shlex.split(match[0])[0], match[0]))
+        segments.append(words)
+    except (ValueError, IndexError):
         return 0, False
     calls, reads = 0, True
-    for index, word in enumerate(words):
-        if os.path.basename(word) == 'gh' and words[index + 1:index + 2] == ['api']:
-            end = next((at for at in range(index + 2, len(words)) if words[at] and set(words[at]) <= set(';&|()')),
-                       len(words))
-            calls += 1
-            reads = reads and api_read_call(words[index + 2:end])
-        elif depth < 2 and re.search(r'\s', word) and 'gh' in word:  # a shell string such as `bash -c '...'`
-            nested_calls, nested_reads = api_read_calls(word, depth + 1)
-            calls, reads = calls + nested_calls, reads and nested_reads
+    for words in segments:
+        start = True  # the word starts a command: only assignments and pass-through prefixes come before it
+        for index, (word, raw) in enumerate(words):
+            if start and os.path.basename(word) == 'gh' and index + 1 < len(words) and words[index + 1][0] == 'api':
+                calls += 1
+                reads = reads and api_read_call(words[index + 2:])
+                break
+            # `bash -c '<literal>'` as a whole command: its string is a command; other runners split words again.
+            if (start and os.path.basename(word) in ('bash', 'sh', 'zsh', 'dash') and depth < 2
+                    and len(words) == index + 3 and re.fullmatch(r'-[a-z]*c[a-z]*', words[index + 1][0])
+                    and not re.search(r'[$`]', ''.join(word_expansions(words[index + 2][1])))):
+                nested_calls, nested_reads = api_read_calls(words[index + 2][0], depth + 1)
+                calls, reads = calls + nested_calls, reads and nested_reads
+                break
+            start = start and (word in COMMAND_PREFIXES and word != 'env' or re.match(r'[A-Za-z_]\w*=', word) is not None)
     return calls, reads
 
 
@@ -2682,7 +2714,8 @@ def thread_write_hard(command, reason):
     if (reads and calls >= len(re.findall(r'\bgh[\s,]+api\b', text)) > 0 and 'api.github.com' not in text
             and not obfuscated_shell(command)):
         return None
-    return reason
+    return (reason + '. A gh api read passes when each gh api call starts its own command and double-quotes each '
+            'expansion, as in gh api "repos/o/r/pulls/$N"')
 
 
 def review_thread_denial(command, data_mode=False, rulesets=False):

@@ -35,7 +35,7 @@ WRITE_MARKER = re.compile(r'(?i)mutation|/replies|in_reply_to|(?:-X|--method)[ =
 PARSE_FAILURE_READS = (
     'gh api graphql -f query=query\\{viewer{login}}',
     'bash -c \'gh api graphql -f "query=query{viewer{login}}"\'',
-    r'''S=/home/u/ws/.scratch; for i in $(seq 1 60); do h=$(gh pr view 7 --json headRefOid -q .headRefOid 2>/dev/null); if [ "${h:0:12}" = "abc123abc123" ]; then r=$(gh run list --branch b --workflow ci --limit 5 --json databaseId,headSha -q ".[] | select(.headSha==\"$h\") | .databaseId" | head -1); if [ -n "$r" ]; then j=$(gh run view $r --json jobs -q '.jobs[] | select(.name | test("guard")) | "\(.databaseId) \(.status) \(.conclusion)"' 2>/dev/null); case "$j" in *completed*) id=${j%% *}; gh api repos/o/r/actions/jobs/$id/logs > $S/guard.log 2>&1; echo "head=$h"; exit 0;; esac; fi; fi; sleep 90; done''',
+    r'''S=/home/u/ws/.scratch; for i in $(seq 1 60); do h=$(gh pr view 7 --json headRefOid -q .headRefOid 2>/dev/null); if [ "${h:0:12}" = "abc123abc123" ]; then r=$(gh run list --branch b --workflow ci --limit 5 --json databaseId,headSha -q ".[] | select(.headSha==\"$h\") | .databaseId" | head -1); if [ -n "$r" ]; then j=$(gh run view $r --json jobs -q '.jobs[] | select(.name | test("guard")) | "\(.databaseId) \(.status) \(.conclusion)"' 2>/dev/null); case "$j" in *completed*) id=${j%% *}; gh api "repos/o/r/actions/jobs/$id/logs" > $S/guard.log 2>&1; echo "head=$h"; exit 0;; esac; fi; fi; sleep 90; done''',
     'gh api repos/o/r/pulls/7/comments --jq .[].id',
 )
 REFUSE = (
@@ -212,6 +212,16 @@ REFUSE = (
     "gh api repos/o/r/issues/$N/comments -H 'X-HTTP-Method-Override: POST'",
     "gh api graphql -f query='query{viewer{login}}' -f operationName=M -F n=$N",
     'gh api graphql -f query="query{viewer{login}} $(cat m.graphql)" -F n=$N',
+    "N='1/comments -fbody=x'; gh api repos/o/r/issues/$N",
+    'N=$(cat n); gh api repos/o/r/issues/$N/comments --jq .',
+    'gh api repos/o/r/pulls/1 --jq $(cat j)',
+    'gh api repos/o/r/issues/1/comments {-fbody=x,--silent}',
+    'gh api repos/o/r/issues/1/comments *',
+    'A=(-f body=x); gh api "repos/o/r/issues/$N/comments" "${A[@]}"',
+    "bash -c 'gh api repos/o/r/issues/1/comments $1' _ -fbody=x",
+    "bash -c 'gh api \"repos/o/r/issues/$N/comments\" \"$@\"' _ -fbody=x",
+    "watch gh api repos/o/r/issues/1/comments -H 'Accept: x -fbody=y'",
+    'ssh host gh api repos/o/r/issues/1/comments --jq "\'. -fbody=x\'"',
 )
 
 ADMIT = (
@@ -1352,8 +1362,8 @@ class HookTests(unittest.TestCase):
 
     def test_gh_api_reads_pass_for_every_session(self):
         reads = ('gh api repos/o/r/rulesets', 'gh api repos/o/r/rulesets/123', 'gh api repos/o/r/rules/branches/main',
-                 "gh api repos/o/r/commits/$SHA/check-runs --jq '.check_runs[].name'",
-                 'for n in 1 2; do gh api repos/o/r/pulls/$n --jq .state; done',
+                 "gh api \"repos/o/r/commits/$SHA/check-runs\" --jq '.check_runs[].name'",
+                 'for n in 1 2; do gh api "repos/o/r/pulls/$n" --jq .state; done',
                  "gh api repos/o/r/actions/runs?per_page=5 --jq '.workflow_runs[].status'",
                  "gh api graphql -F owner=o -f query='query($owner:String!){repository(owner:$owner,name:\"r\"){id}}'",
                  "gh api -X GET search/issues -f q='repo:o/r is:pr is:open'") + PARSE_FAILURE_READS
