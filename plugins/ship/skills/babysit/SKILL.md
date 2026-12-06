@@ -83,7 +83,8 @@ Require green CI and all merge gates on the pushed head before `/merge`.
 ## Better Review
 
 - The bot login is `betterreview`. Resolve its threads yourself; the bot does not resolve them.
-- In repositories where a push starts a run automatically, do not post a trigger. Elsewhere, post a comment whose whole body is `/better-review`, optionally followed by one of `full`, `rerun`, or `default`. Any other text stops the trigger.
+- In repositories where a push starts a run automatically, do not post a trigger. Elsewhere, post a comment whose whole body is `/better-review`, optionally followed by one of `full`, `rerun`, or `default`. Post it inline with `gh pr comment <PR-URL> -b`. Any other text, including the trailing newline of a body file, stops the trigger.
+  The Better Review reconciler covers only `patricia-monorepo`. In another repository, when admission skips a head's automatic review with `commit-storm-active`, post one trigger for the final head after its last push. The central run in `bettergroupinc/better-review` shows that skip reason as a notice.
   Read the UTC trigger time before each trigger or rerun using the [Better Review wait procedure](../ship/references/ci-and-locks.md#github-quota). Pass `--after <trigger time>` on every wait after that trigger or rerun.
 - Coverage is a `better-review/review` check with conclusion `success` on the current head. A `neutral` conclusion is not coverage; trigger a new run when the head did not move, and wait for it with `--after <trigger time>`.
 - Infrastructure fallback. The CoC decided this rule on 2026-12-05 under the CoC CI/CD and tooling grant.
