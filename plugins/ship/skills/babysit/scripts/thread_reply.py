@@ -28,8 +28,9 @@ class PageProcess:
     def __init__(self):
         started = monotonic()
         self.work_deadline = started + 30
-        self.transport_deadline = started + 29
         self.deadline = started + 40
+        # Derive from the hard deadline: two separate float sums can round apart and fail the 11-second reserve check.
+        self.transport_deadline = self.deadline - 11
         self.overhead = 0
         self.child, self.pid, self.reaped = None, None, False
         self.environment = {key: value for key, value in os.environ.items()
