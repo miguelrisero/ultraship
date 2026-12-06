@@ -110,6 +110,10 @@ class ImportantPlanningContractTests(unittest.TestCase):
                 self.assertIn('${CLAUDE_PLUGIN_ROOT}/references/planner.md in full', planner)
                 self.assertNotIn('Agent', checks.frontmatter(planner)['tools'])
         self.assertIn('#important-planning', (self.ship / 'references/planner.md').read_text())
+        for seat in ('researcher--opus', 'researcher--luna', 'researcher--sonnet'):
+            with self.subTest(seat=seat):
+                self.assertIn('${CLAUDE_PLUGIN_ROOT}/references/researcher.md in full',
+                              (self.ship / 'agents' / (seat + '.md')).read_text())
         for seat in ('reviewer--astra', 'reviewer--opus'):
             with self.subTest(seat=seat):
                 reviewer = (self.ship / 'agents' / (seat + '.md')).read_text()

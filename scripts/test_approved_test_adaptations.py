@@ -14,15 +14,6 @@ def section(text, heading):
     return re.split(r'^#{1,6} ', text.split(marker, 1)[1], maxsplit=1, flags=re.M)[0]
 
 
-def lane_text(path):
-    """A lane's text plus the driver.md adaptation section when the lane links it instead of copying it."""
-    text = Path(path).read_text()
-    if '](../agents/driver.md#adaptation-routes-and-refusals)' in text:
-        driver = (Path(path).parent / 'driver.md').read_text()
-        text += driver.split('### Adaptation routes and refusals\n', 1)[1]
-    return text
-
-
 class ApprovedTestAdaptationsTests(unittest.TestCase):
     def test_low_quota_driver_and_writer_use_the_lane_owned_row_route(self):
         for file in ('agents/driver--sol.md', 'references/writer.md'):
@@ -37,7 +28,10 @@ class ApprovedTestAdaptationsTests(unittest.TestCase):
             'plugins/ship/agents/driver.md', 'plugins/ship/agents/driver--sol.md',
             'plugins/ship/skills/ship/SKILL.md',
         ):
-            text = lane_text(ROOT / name)
+            text = (ROOT / name).read_text()
+            if name.endswith('driver--sol.md'):
+                self.assertIn('](../agents/driver.md#adaptation-routes-and-refusals)', text)
+                continue
             policy = section((SHIP / 'skills/ship/SKILL.md').read_text(), '### Same-strength adaptations')
             if name != 'plugins/ship/skills/ship/SKILL.md':
                 self.assertIn('Apply [Same-strength adaptations](../skills/ship/SKILL.md#same-strength-adaptations).', text)
@@ -145,7 +139,8 @@ class ScopedDecisionRouteTests(unittest.TestCase):
         ))
         for path in (self.skill, *(self.ship / name for name in self.lanes)):
             with self.subTest(path=path):
-                self.assertIn('owner-decisions.md#scoped-owner-event-verification', lane_text(path))
+                expected = 'owner-decisions.md#scoped-owner-event-verification'
+                self.assertIn('](../agents/driver.md#adaptation-routes-and-refusals)' if path.name == 'driver--sol.md' else expected, path.read_text())
         for name in ('reviewer.md', 'panel-reviewer.md'):
             with self.subTest(reviewer=name):
                 text = (self.ship / 'references' / name).read_text()

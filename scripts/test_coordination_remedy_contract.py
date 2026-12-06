@@ -8,15 +8,6 @@ OWNER = ROOT / 'plugins/ship/skills/ship/references/owner-decisions.md'
 LINK = '(../skills/ship/references/owner-decisions.md#loaded-instructions-and-refusals)'
 
 
-def lane_text(path):
-    """A lane's text plus the driver.md adaptation section when the lane links it instead of copying it."""
-    text = Path(path).read_text()
-    if '](../agents/driver.md#adaptation-routes-and-refusals)' in text:
-        driver = (Path(path).parent / 'driver.md').read_text()
-        text += driver.split('### Adaptation routes and refusals\n', 1)[1]
-    return text
-
-
 class CoordinationRemedyContractTests(unittest.TestCase):
     def setUp(self):
         self.owner = OWNER.read_text()
@@ -25,9 +16,10 @@ class CoordinationRemedyContractTests(unittest.TestCase):
                                  section, maxsplit=1, flags=re.MULTILINE)[0]
 
     def test_contract_binds_both_drivers_and_shared_consumers(self):
-        for name in ('driver.md', 'driver--sol.md'):
+        self.assertIn('](../agents/driver.md#adaptation-routes-and-refusals)', (ROOT / 'plugins/ship/agents/driver--sol.md').read_text())
+        for name in ('driver.md',):
             with self.subTest(driver=name):
-                driver = lane_text(ROOT / 'plugins/ship/agents' / name)
+                driver = (ROOT / 'plugins/ship/agents' / name).read_text()
                 self.assertIn('Apply [Loaded instructions and refusals]' + LINK
                               + ', including its retry rule, its coordination text remedy and its safety blocks.', driver)
                 self.assertIn('When a writer or reviewer asks for permission to run a refused command, '

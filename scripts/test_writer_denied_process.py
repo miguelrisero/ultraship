@@ -58,8 +58,9 @@ class WriterDeniedProcessTests(unittest.TestCase):
             'A compliant retry never bypasses a hook, uses a different credential, or edits a guard.'
         )
         agents = [path for path in sorted((ROOT / 'plugins/ship/agents').glob('*.md'))
-                  if not path.name.startswith(('writer--', 'driver', 'reviewer--'))]
-        reviewers = [ROOT / 'plugins/ship/references' / name for name in ('reviewer.md', 'panel-reviewer.md')]
+                  if not path.name.startswith(('writer--', 'driver', 'reviewer--', 'planner--', 'researcher--'))]
+        reviewers = [ROOT / 'plugins/ship/references' / name
+                     for name in ('reviewer.md', 'panel-reviewer.md', 'planner.md', 'researcher.md')]
         for path in agents + reviewers:
             with self.subTest(file=path.name):
                 text = path.read_text(encoding='utf-8')
@@ -70,7 +71,7 @@ class WriterDeniedProcessTests(unittest.TestCase):
             ('plugins/ship/skills/ship/SKILL.md', 'Apply [Loaded instructions and refusals]'),
             ('plugins/chief/skills/run/SKILL.md', "Apply Ship's `Loaded instructions and refusals`"),
             ('plugins/ship/agents/driver.md', 'Apply [Loaded instructions and refusals]'),
-            ('plugins/ship/agents/driver--sol.md', 'Apply [Loaded instructions and refusals]'),
+            ('plugins/ship/agents/driver--sol.md', '](../agents/driver.md#adaptation-routes-and-refusals)'),
             (WRITER_REFERENCE, 'apply the owner-decisions [retry rule]'),
         ):
             with self.subTest(file=name):
