@@ -935,6 +935,26 @@ class WriterGitHubGuardTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertTrue(denied(hook('pre', {**self.writer, 'tool_input': {'command': command}}, self.env)))
 
+    def assert_writer_gh_denied(self, commands):
+        for command in commands:
+            with self.subTest(command=command):
+                result = hook('pre', {**self.writer, 'tool_input': {'command': command}}, self.env)
+                self.assertTrue(denied(result))
+                self.assertIn('writer GitHub read-only rule', result['hookSpecificOutput']['permissionDecisionReason'])
+
+    def test_writer_field_value_brace_is_denied_quoted_or_not(self):
+        self.assert_writer_gh_denied(("gh api -X GET search/issues -f 'q={a}'", 'gh api -X GET search/issues -f q={a}'))
+
+    def test_writer_gh_words_inside_option_values_are_denied(self):
+        self.assert_writer_gh_denied(("gh pr view 1 --jq '.title | gh'",
+                                      "gh api -X GET repos/o/r/issues -f 'q=x; gh issue close 1'"))
+
+    def test_writer_gh_words_in_comments_are_denied(self):
+        self.assert_writer_gh_denied(('ls # gh issue close 1', 'gh pr view 1 # see [docs]'))
+
+    def test_writer_redirect_joined_to_gh_word_is_denied(self):
+        self.assert_writer_gh_denied(('gh pr view>out', 'gh api repos/o/r -X GET>out'))
+
     def test_writer_comment_continuation_cannot_hide_next_command(self):
         command = 'gh pr view 1 # comment ' + '\\' + '\n' + 'gh repo sync o/r'
         result = hook('pre', {**self.writer, 'tool_input': {'command': command}}, self.env)

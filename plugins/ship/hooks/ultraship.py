@@ -1962,126 +1962,92 @@ def writer_quoted_grep_data(command):
     return command
 
 
-def writer_gh_denial_main(command, depth=0):
-    if depth == 0:
-        command = writer_quoted_grep_data(commit_message_removed(command))
-    command = cat_heredoc_data(command).replace('\\\n', '')
-    unquoted = re.sub(r'''['"\\]''', '', command)
-    if not re.search(r'\bgh\b', unquoted):
+def writer_gh_segment_denial(words, data):
+    """Refuse a GraphQL field request, or a segment naming gh with an expansion, a glob outside `data` or a non-read."""
+    if 'api' in words and any(word.strip('/') == 'graphql' for word in words) and any(
+            GH_FIELD.fullmatch(word) for word in words):
+        return 'writers cannot send GraphQL requests; use a REST GET with the query in the path'
+    if not any(re.search(r'\bgh\b', word) for word in words):
         return None
-    if depth >= 4:
-        return 'Writers cannot run deeply nested GitHub commands.'
     reason = 'Writers may run only read-only gh commands.'
     reads = {'pr': ('view', 'list', 'checks', 'diff', 'status'),
              'issue': ('view', 'list', 'status'), 'run': ('view', 'list', 'watch'),
              'repo': ('view',), 'workflow': ('view', 'list')}
-    if any(marker in command for marker in ('$(', '<(', '>(', '`')):
-        return reason
-    try:
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=';&|\n()')
-        lexer.whitespace = ' \t\r'
-        lexer.whitespace_split = True
-        lexer.commenters = ''
-        tokens = list(lexer)
-    except ValueError as error:
-        return 'unparsed shell syntax rule: ' + str(error)
-    for token in tokens:
-        if any(char.isspace() or char in ';&|()' for char in token):
-            nested = writer_gh_denial_main(token, depth + 1)
-            if nested:
-                return nested
-    segments, segment = [], []
-    for index, token in enumerate(tokens):
-        redirect = (token == '&' and (segment and segment[-1].endswith(('<', '>'))
-                    or index + 1 < len(tokens) and tokens[index + 1].startswith('>')))
-        if token and all(char in ';&|\n()' for char in token) and not redirect:
-            segments.append(segment)
-            segment = []
-        else:
-            segment.append(token)
-    segments.append(segment)
-    for words in segments:
-        if not any(re.search(r'\bgh\b', word) for word in words):
+    for index, word in enumerate(words):
+        if any(char in word for char in '$`'):
+            return reason
+        if index not in data and any(char in word for char in '*[{'):
+            return reason
+    for index, word in enumerate(words):
+        if os.path.basename(word) != 'gh':
             continue
-        if 'api' in words and any(word.strip('/') == 'graphql' for word in words) and any(
-                GH_FIELD.fullmatch(word) for word in words):
-            return 'writers cannot send GraphQL requests; use a REST GET with the query in the path'
-        exempt = False
-        for word in words:
-            if any(char in word for char in '$`'):
+        if any(os.path.basename(previous) in ('xargs', 'parallel') for previous in words[:index]):
+            return reason
+        arguments = words[index + 1:]
+        cursor = 0
+        if arguments in (['--version'], ['--help']):
+            continue
+        if not arguments or arguments[0].startswith('-'):
+            return reason
+        group = arguments[cursor]
+        if group in ('search', 'version', 'help'):
+            continue
+        if group != 'api':
+            cursor += 1
+            if group not in reads or cursor == len(arguments) or arguments[cursor] not in reads[group]:
                 return reason
-            if exempt:
-                exempt = False
-                continue
-            if word in ('-q', '--jq', '-t', '--template', '-H', '--header'):
-                exempt = True
-                continue
-            if any(char in word for char in '*[{'):
-                return reason
-        for index, word in enumerate(words):
-            if os.path.basename(word) != 'gh':
-                continue
-            if any(os.path.basename(previous) in ('xargs', 'parallel') for previous in words[:index]):
-                return reason
-            arguments = words[index + 1:]
-            cursor = 0
-            if arguments in (['--version'], ['--help']):
-                continue
-            if not arguments or arguments[0].startswith('-'):
-                return reason
-            group = arguments[cursor]
-            if group in ('search', 'version', 'help'):
-                continue
-            if group != 'api':
-                cursor += 1
-                if group not in reads or cursor == len(arguments) or arguments[cursor] not in reads[group]:
-                    return reason
-                continue
-            arguments = arguments[cursor:]
-            methods, fields, endpoints = [], False, []
-            cursor = 1
-            while cursor < len(arguments):
-                argument = arguments[cursor]
-                method = GH_METHOD.fullmatch(argument)
-                if method:
-                    value = method[1] if argument.startswith('--') else method[2]
-                    if value is None or value == '':
-                        cursor += 1
-                        value = arguments[cursor] if cursor < len(arguments) else ''
-                    methods.append(value.removeprefix('=').upper())
-                elif GH_FIELD.fullmatch(argument):
-                    fields = True
-                    if argument in ('-f', '-F', '--field', '--raw-field', '--input'):
-                        cursor += 1
-                elif argument in ('-H', '--header', '-q', '--jq', '-t', '--template', '--hostname', '--cache',
-                                  '-p', '--preview'):
+            continue
+        arguments = arguments[cursor:]
+        methods, fields, endpoints = [], False, []
+        cursor = 1
+        while cursor < len(arguments):
+            argument = arguments[cursor]
+            method = GH_METHOD.fullmatch(argument)
+            if method:
+                value = method[1] if argument.startswith('--') else method[2]
+                if value is None or value == '':
                     cursor += 1
-                elif not argument.startswith('-'):
-                    endpoints.append(argument.strip('/'))
+                    value = arguments[cursor] if cursor < len(arguments) else ''
+                methods.append(value.removeprefix('=').upper())
+            elif GH_FIELD.fullmatch(argument):
+                fields = True
+                if argument in ('-f', '-F', '--field', '--raw-field', '--input'):
+                    cursor += 1
+            elif argument in ('-H', '--header', '-q', '--jq', '-t', '--template', '--hostname', '--cache',
+                              '-p', '--preview'):
                 cursor += 1
-            if fields and 'graphql' in endpoints:
-                return 'writers cannot send GraphQL requests; use a REST GET with the query in the path'
-            if any(method not in ('GET', 'HEAD') for method in methods) or (
-                    fields and (not methods or any(method != 'GET' for method in methods))):
-                return 'Writers cannot send mutating GitHub API requests; use a REST GET.'
+            elif not argument.startswith('-'):
+                endpoints.append(argument.strip('/'))
+            cursor += 1
+        if fields and 'graphql' in endpoints:
+            return 'writers cannot send GraphQL requests; use a REST GET with the query in the path'
+        if any(method not in ('GET', 'HEAD') for method in methods) or (
+                fields and (not methods or any(method != 'GET' for method in methods))):
+            return 'Writers cannot send mutating GitHub API requests; use a REST GET.'
     return None
 
 
-def writer_gh_denial(command, depth=0):
+def writer_gh_denial(command, depth=0, lexer_only=False):
+    """Refuse gh calls other than reads, and Git configuration, editor and transport shapes, in writer shell text.
+
+    Two passes read the text. Raw shell words keep their quoting. The shlex pass (`lexer_only`) also reads
+    comments, words that gh option values hold, and redirects joined to a word."""
+    if depth == 0 and not lexer_only:
+        reason = writer_gh_denial(command, lexer_only=True)
+        if reason:
+            return reason
     if depth == 0:
         command = writer_quoted_grep_data(commit_message_removed(command))
     command = cat_heredoc_data(command).replace('\\\n', '')
-    unquoted = writer_trigger_text(command)
-    if not re.search(r'\bgh\b|GIT_|\b(?:EDITOR|VISUAL|PAGER)\b|\bgit\b|ext::|-[iv0]*S|--s', unquoted):
+    unquoted = re.sub(r'''['"\\]''', '', command) if lexer_only else writer_trigger_text(command)
+    trigger = r'\bgh\b' if lexer_only else r'\bgh\b|GIT_|\b(?:EDITOR|VISUAL|PAGER)\b|\bgit\b|ext::|-[iv0]*S|--s'
+    if not re.search(trigger, unquoted):
         return None
     if depth >= 4:
         return 'Writers cannot run deeply nested GitHub commands.'
     reason = 'Writers may run only read-only gh commands.'
-    if re.search(r'\*\(e:', command):
+    if not lexer_only and re.search(r'\*\(e:', command):
         return 'zsh executable glob qualifier rule'
-    reads = {'pr': ('view', 'list', 'checks', 'diff', 'status'),
-             'issue': ('view', 'list', 'status'), 'run': ('view', 'list', 'watch'),
-             'repo': ('view',), 'workflow': ('view', 'list')}
     if re.search(r'\bgh\b', unquoted) and any(marker in command for marker in ('$(', '<(', '>(', '`')):
         return reason
     try:
@@ -2093,7 +2059,7 @@ def writer_gh_denial(command, depth=0):
     except ValueError as error:
         return 'unparsed shell syntax rule: ' + str(error)
     quoted_tokens = [False] * len(tokens)
-    if re.search(r'\bgh\b', unquoted):
+    if not lexer_only and re.search(r'\bgh\b', unquoted):
         try:
             raw_tokens = shell_raw_words(command)
         except ValueError:
@@ -2113,6 +2079,22 @@ def writer_gh_denial(command, depth=0):
             quoted_segment.append(quoted_tokens[index])
     segments.append(segment)
     quoted_segments.append(quoted_segment)
+    if lexer_only:
+        for token in tokens:
+            if any(char.isspace() or char in ';&|()' for char in token):
+                nested = writer_gh_denial(token, depth + 1, lexer_only=True)
+                if nested:
+                    return nested
+        for words in segments:
+            # In this pass only the value after a jq, template or header option may hold globs and braces.
+            exempt = set()
+            for index, word in enumerate(words):
+                if index not in exempt and word in ('-q', '--jq', '-t', '--template', '-H', '--header'):
+                    exempt.add(index + 1)
+            nested = any(re.search(r'\bgh\b', word) for word in words) and writer_gh_segment_denial(words, exempt)
+            if nested:
+                return nested
+        return None
     for words, quoted in zip(segments, quoted_segments):
         # Resolve only known wrappers; a command argument named gh grants no data exemption.
         command_index, wrapper, skip = None, None, False
@@ -2140,9 +2122,6 @@ def writer_gh_denial(command, depth=0):
                 quoted = quoted[:command_index] + [False, False] + quoted[command_index + 1:]
         gh_index = (command_index if command_index is not None
                     and os.path.basename(words[command_index]) == 'gh' else None)
-        if 'api' in words and any(word.strip('/') == 'graphql' for word in words) and any(
-                GH_FIELD.fullmatch(word) for word in words):
-            return 'writers cannot send GraphQL requests; use a REST GET with the query in the path'
         data = set()
         if gh_index is not None:
             for index in range(gh_index + 1, len(words)):
@@ -2254,59 +2233,9 @@ def writer_gh_denial(command, depth=0):
                 nested = writer_gh_denial(nested_word, depth + 1)
                 if nested:
                     return nested
-        if not any(re.search(r'\bgh\b', word) for word in words):
-            continue
-        for index, word in enumerate(words):
-            if any(char in word for char in '$`'):
-                return reason
-            if index not in data and any(char in word for char in '*[{'):
-                return reason
-        for index, word in enumerate(words):
-            if os.path.basename(word) != 'gh':
-                continue
-            if any(os.path.basename(previous) in ('xargs', 'parallel') for previous in words[:index]):
-                return reason
-            arguments = words[index + 1:]
-            cursor = 0
-            if arguments in (['--version'], ['--help']):
-                continue
-            if not arguments or arguments[0].startswith('-'):
-                return reason
-            group = arguments[cursor]
-            if group in ('search', 'version', 'help'):
-                continue
-            if group != 'api':
-                cursor += 1
-                if group not in reads or cursor == len(arguments) or arguments[cursor] not in reads[group]:
-                    return reason
-                continue
-            arguments = arguments[cursor:]
-            methods, fields, endpoints = [], False, []
-            cursor = 1
-            while cursor < len(arguments):
-                argument = arguments[cursor]
-                method = GH_METHOD.fullmatch(argument)
-                if method:
-                    value = method[1] if argument.startswith('--') else method[2]
-                    if value is None or value == '':
-                        cursor += 1
-                        value = arguments[cursor] if cursor < len(arguments) else ''
-                    methods.append(value.removeprefix('=').upper())
-                elif GH_FIELD.fullmatch(argument):
-                    fields = True
-                    if argument in ('-f', '-F', '--field', '--raw-field', '--input'):
-                        cursor += 1
-                elif argument in ('-H', '--header', '-q', '--jq', '-t', '--template', '--hostname', '--cache',
-                                  '-p', '--preview'):
-                    cursor += 1
-                elif not argument.startswith('-'):
-                    endpoints.append(argument.strip('/'))
-                cursor += 1
-            if fields and 'graphql' in endpoints:
-                return 'writers cannot send GraphQL requests; use a REST GET with the query in the path'
-            if any(method not in ('GET', 'HEAD') for method in methods) or (
-                    fields and (not methods or any(method != 'GET' for method in methods))):
-                return 'Writers cannot send mutating GitHub API requests; use a REST GET.'
+        segment_reason = writer_gh_segment_denial(words, data)
+        if segment_reason:
+            return segment_reason
     return None
 
 
@@ -2505,77 +2434,6 @@ def hidden_gh_api_calls(text):
     return max(counts)
 
 
-# Each approved target binds the Git host, repository, exact queue URL, and PR number.
-REVIEW_THREAD_PREFLIGHT_TARGETS: frozenset[tuple[str, str, str, int]] = frozenset()
-REVIEW_THREAD_QUEUE_CHECK = (
-    'import json,sys; '
-    'unique=lambda pairs:dict(pairs) if len(dict(pairs))==len(pairs) else sys.exit(1); '
-    'q=json.load(sys.stdin,object_pairs_hook=unique,parse_constant=lambda _:sys.exit(1)); '
-    'uint=lambda n:type(n) is int and n>=0; '
-    'ok=(type(q) is dict and q.get("truncated") is False and type(q.get("entries")) is list '
-    'and uint(q.get("limit")) and q["limit"]==100 and uint(q.get("total")) and uint(q.get("returned")) '
-    'and q["total"]==q["returned"]==len(q["entries"])<=q["limit"] '
-    'and all(type(e) is dict and uint(e.get("pr_number")) and e["pr_number"]>0 '
-    'and e["pr_number"]!=int(sys.argv[1]) for e in q["entries"])); sys.exit(0 if ok else 1)')
-
-# shortcut: recognize one ordered preflight shape; use a shell parser for broader syntax.
-REVIEW_THREAD_PREFLIGHT = re.compile(
-    r'[ \t]*set -euo pipefail; w=/[A-Za-z0-9_./-]+; cd "\$w"; '
-    r'root=\$\(git rev-parse --show-toplevel\); test "\$root" = "\$w"; '
-    r'branch=\$\(git branch --show-current\); test "\$branch" = (?P<branch>[A-Za-z0-9_][A-Za-z0-9_./-]*); '
-    r'commit=\$\(git rev-parse --verify HEAD\); test "\$commit" = [0-9a-f]{40}; '
-    r'dirty=\$\(git --no-optional-locks -c core\.fsmonitor=false status --porcelain=v1 --untracked-files=all\); '
-    r'test -z "\$dirty"; '
-    r'''upstream=\$\(git rev-parse --symbolic-full-name --verify '@\{u\}'\); '''
-    r'test "\$upstream" = "refs/remotes/origin/\$branch"; '
-    r'''remote=\$\(git for-each-ref --format='%\(upstream:remotename\) %\(upstream:remoteref\)' "refs/heads/\$branch"\); '''
-    r'test "\$remote" = "origin refs/heads/\$branch"; '
-    r'''git remote get-url --push --all origin \| awk '\$0=="(?P<url>https://(?P<host>[A-Za-z0-9.-]+)/'''
-    r'''(?P<repo>[A-Za-z0-9_][A-Za-z0-9_.-]*/[A-Za-z0-9_.-]+)\.git)" \{n\+\+\} END\{exit !\(n==1 && NR==1\)\}'; '''
-    r'url=\$\(GIT_ASKPASS= GIT_TERMINAL_PROMPT=0 git -c http\.(?P=url)\.followRedirects=false -c credential\.helper= '
-    r"ls-remote --get-url '(?P=url)'\); test \"\$url\" = '(?P=url)'; "
-    r'env -i PATH="\$PATH" HOME="\$HOME" '
-    r'GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ALLOW_PROTOCOL=https '
-    r'GIT_ASKPASS= GIT_TERMINAL_PROMPT=0 git -C / -c http\.sslVerify=true '
-    r'-c http\.(?P=url)\.followRedirects=false -c credential\.helper= '
-    r"ls-remote --symref '(?P=url)' HEAD \| "
-    r'''awk 'NR==1 && NF==3 && \$1=="ref:" && \$2=="refs/heads/(?P<default>[A-Za-z0-9_./-]+)" && \$3=="HEAD" \{n\+\+\} '''
-    r'''NR==2 && NF==2 && \$1 ~ /\^\[0-9a-f\]\+\$/ && length\(\$1\)==40 && \$2=="HEAD" \{n\+\+\} '''
-    r"END\{exit !\(n==2 && NR==2\)\}'; "
-    r'repo="\$\(gh repo view (?P=host)/(?P=repo) '
-    r'''--json nameWithOwner,defaultBranchRef --jq '(?P<filter>\.nameWithOwner\+" "\+\.defaultBranchRef\.name)'\)"; '''
-    r"test \"\$repo\" = '(?P=repo) (?P=default)'; "
-    r'test "\$upstream" != "refs/remotes/origin/(?P=default)"; '
-    r"curl -q -fsS --proto '=https' --max-time 15 '(?P<queue>https://[A-Za-z0-9.-]+/mq/queue\?limit=100)' \| "
-    rf"python3 -I -c '{re.escape(REVIEW_THREAD_QUEUE_CHECK)}' (?P<pr>[1-9][0-9]{{0,9}})")
-
-
-def approved_review_thread_preflight(command):
-    if not REVIEW_THREAD_PREFLIGHT_TARGETS or len(command) > 4096 or '"$(gh repo view ' not in command:
-        return None
-    match = REVIEW_THREAD_PREFLIGHT.match(command)
-    if not match or match['branch'] in ('main', match['default']):
-        return None
-    if (match['host'], match['repo'], match['queue'], int(match['pr'])) not in REVIEW_THREAD_PREFLIGHT_TARGETS:
-        return None
-    return match
-
-
-def review_thread_preflight_denial(command, normalized, data_mode, reason):
-    match = approved_review_thread_preflight(command)
-    if not match:
-        return reason
-    tail = command[match.end():].strip(' \t')
-    if tail not in ('', ';'):
-        # A literal API suffix can refine the denial only.
-        api_tail = re.fullmatch(r';[ \t]*(gh api(?:[ \t]+[A-Za-z0-9_./:@=+,%\-]+)+)', tail)
-        return (review_thread_denial(api_tail[1], outer=False) or reason) if api_tail else reason
-    start, end = match.span('filter')
-    # The outer shlex pass removes these escapes before the nested scan reads the jq argument.
-    quoted = command[:start] + match['filter'].replace('"', r'\"') + command[end:]
-    return review_thread_scan(quoted, normalized, data_mode)
-
-
 def text_search_only(command):
     """True when every segment is a plain text reader with no substitution, heredoc or redirect."""
     if re.search(r'\$\(|`|<<|>|<\(', command):
@@ -2732,13 +2590,12 @@ def thread_write_hard(command, reason):
     return reason
 
 
-def review_thread_denial(command, data_mode=False, *, outer=True):
+def review_thread_denial(command, data_mode=False):
     if read_only_shell(command) or literal_search_shell(command):
         return None
     if '$' not in command and re.fullmatch(
             r"git commit(?: +-[A-Za-z]+| +--[a-z-]+)*(?: +-m +'[^']*'(?: +-[A-Za-z]+| +--[a-z-]+)*)+ *", command):
         return None
-    original = command
     command = command.replace('\\\n', '')
     normalized = re.sub(r'''['"\\]''', '', command).casefold()
     shell_text, body_text = quoted_heredoc_shell(command)
@@ -2762,10 +2619,7 @@ def review_thread_denial(command, data_mode=False, *, outer=True):
         if reason:
             return reason
         scan_text = shell_text
-    reason = review_thread_scan(scan_text, normalized, data_mode)
-    if outer and reason == 'unparsed shell syntax rule: No closing quotation':
-        return review_thread_preflight_denial(original, normalized, data_mode, reason)
-    return reason
+    return review_thread_scan(scan_text, normalized, data_mode)
 
 
 PR_METADATA_READ = re.compile(
@@ -2865,7 +2719,7 @@ def review_thread_scan(command, normalized, data_mode):
             if any(gh_word(token) for token in re.split(r'[\s;&|()<>`]+', text)):
                 api_calls = hidden_gh_api_calls(text)
                 argument_data = data_command and position > 0 and not api_calls
-                reason = review_thread_denial(text if argument_data else value, data_mode=argument_data, outer=False)
+                reason = review_thread_denial(text if argument_data else value, data_mode=argument_data)
                 if reason == 'unparsed shell syntax rule: No closing quotation' and (
                         position > 0 and words[0][1] == 'grep' and '"' in value and not api_calls
                         and re.fullmatch(r"'[^']*'", raw)
@@ -3608,9 +3462,6 @@ def checks(data):
                 match = WRITER_BASH.search(file_text_removed)
                 if match:
                     deny(publication_reason + ' Rule: WRITER_BASH ' + repr(match[2].strip()) + '.')
-                reason = writer_gh_denial_main(file_text_removed)
-                if reason:
-                    deny(publication_reason + ' Rule: writer GitHub read-only rule: ' + reason)
                 names_gh = re.search(r'\bgh\b', writer_trigger_text(file_text_removed))
                 github_reason = writer_gh_denial(file_text_removed)
                 if names_gh and github_reason:
@@ -3650,8 +3501,6 @@ def checks(data):
             command = pr_comment_body_removed(tin.get('command', ''))
             reason = review_thread_denial(command)
             if reason is None:
-                preflight = approved_review_thread_preflight(command)
-                exact_preflight = preflight and command[preflight.end():].strip(' \t') in ('', ';')
                 separated = re.sub(r'''['"\\]''', ' ', command).casefold()
                 normalized = re.sub(r'''['"\\]''', '', command.replace('\\\n', '')).casefold()
                 if re.search(r'\bgh\b', separated) and not re.search(r'\bgh\b', normalized):
@@ -3659,7 +3508,7 @@ def checks(data):
                 elif (re.search(r'(?<!<)<<(?!<)', command) and '\\\n' in command
                       and (re.search(r'\bgh\b', separated) or re.search(r'\bgh\b', normalized))):
                     reason = 'heredoc with line continuation'
-                elif not exact_preflight and thread_command_config(command):
+                elif thread_command_config(command):
                     reason = 'git configuration token'
                 elif '--config-env' in command:
                     reason = 'git configuration environment option'
