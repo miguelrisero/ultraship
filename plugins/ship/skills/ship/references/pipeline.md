@@ -61,7 +61,7 @@ Apply the [helper standing request](owner-decisions.md#helper-standing-request) 
 List exact permitted paths and exclusions. Apply the reviewer search rules and [security review triage](#security-review-triage) above.
 Share only authorized evidence. Keep secrets, protected content, and confidential data outside the brief and any external query.
 
-Dispatch `ship:planner--fable52` first for important planning. If Fable is unavailable, use `ship:planner--sol` next.
+Dispatch `ship:planner--fable52` first for important planning. If Fable is unavailable, use `ship:planner--opus` next.
 Follow the important planner chain in the [roster](roster.md). Record the planner that authored the draft.
 
 Before refutation, freeze all evidence outside the repository commit in permitted read-only snapshots.
@@ -113,7 +113,7 @@ Apply [Loaded instructions and refusals](owner-decisions.md#loaded-instructions-
 
 For each slice, in order:
 
-1. Dispatch `writer--sol` with the driver's spec (Opus-written; `driver--sol` writes it at low Claude quota), the worktree, base SHA, tests, and commit authority.
+1. Dispatch `writer--opus` with the driver's spec (Opus-written; `driver--sol` writes it at low Claude quota), the worktree, base SHA, tests, and commit authority.
 2. Confirm the tests pass on the writer's head. When the brief bans local test execution, the writer runs no tests and CI or the coordinator's gated run proves them instead.
 3. Dispatch `reviewer--opus` on the slice diff at that SHA, with `reviewer--sol` as fallback.
 4. Send real P0 and P1 findings back to the same writer. Commit the fixed slice.
@@ -128,11 +128,11 @@ Freeze the branch head. Run `ship:review simplify` and `ship:review` on the same
 
 ## 6. Select findings
 
-Give `reviewer--sol` every finding from steps 4 and 5 with its evidence. It returns the accepted list, each with a reason, and the rejected list, each with the refuting evidence.
+Give `reviewer--opus` every finding from steps 4 and 5 with its evidence. It returns the accepted list, each with a reason, and the rejected list, each with the refuting evidence.
 
 ## 7. One fix batch and one fix read
 
-1. Send the accepted list to `writer--sol` as one batch. Follow the [writer brief rules](#3-slices). The writer returns one fix commit.
+1. Send the accepted list to `writer--opus` as one batch. Follow the [writer brief rules](#3-slices). The writer returns one fix commit.
 2. Dispatch `reviewer--opus` once on the fix diff, with `reviewer--sol` as fallback: did each fix land, and did it break anything?
 3. A new P0 or P1 from the fix read gets one more fix commit and one more read. After that, stop and report.
 

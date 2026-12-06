@@ -1,6 +1,6 @@
 ---
 name: reviewer--sol
-description: Slice review, finding selection, fix read, high and final panel seat, closing pass, and babysit breaker review at a frozen SHA.
+description: Fallback reviewer on GPT-6.2 Sol. Use only when ship:reviewer--opus or ship:reviewer--astra is unavailable.
 model: gpt-6.2-sol
 effort: xhigh
 tools: Read, Grep, Glob, LSP, WebFetch, WebSearch

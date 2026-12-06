@@ -53,7 +53,7 @@ class ImportantPlanningContractTests(unittest.TestCase):
                 rows[seat.removeprefix('`ship:').removesuffix('`')] = (model, effort, fallback)
         for plan_class, expected in (
             ('normal', ('planner--opus', 'planner--sol')),
-            ('important and P0', ('planner--fable52', 'planner--sol', 'planner--opus')),
+            ('important and P0', ('planner--fable52', 'planner--opus', 'planner--sol')),
         ):
             with self.subTest(plan_class=plan_class):
                 self.assertIn(f'Start {plan_class} plans with `ship:{expected[0]}`', self.plan)
@@ -63,9 +63,8 @@ class ImportantPlanningContractTests(unittest.TestCase):
                 for seat in chain:
                     self.assertTrue((self.ship / 'agents' / (seat + '.md')).is_file(), seat)
         self.assertEqual(rows['planner--fable52'][:2], ('`claude-fable-5-2`', 'xhigh'))
-        self.assertEqual(rows['planner--opus'], ('`claude-opus-5-5`', 'xhigh',
-                                                 'Normal: `planner--sol`; important and P0: none'))
-        self.assertEqual(rows['planner--sol'][2], 'Normal: none; important and P0: `planner--opus`')
+        self.assertEqual(rows['planner--opus'], ('`claude-opus-5-5`', 'xhigh', '`planner--sol`'))
+        self.assertEqual(rows['planner--sol'][2], 'none')
         self.assertIn('Select the plan class before each planning attempt. '
                       'Within one attempt, stop at the first available seat or at the end of the chain, '
                       'and never revisit a seat. A rework attempt starts again at the first seat of its class.', roster)
@@ -74,12 +73,13 @@ class ImportantPlanningContractTests(unittest.TestCase):
         self.assertIn('Start important and P0 plans with `ship:planner--fable52`, '
                       'then follow the important planner chain in the [roster](roster.md).', self.plan)
         self.assertIn('Dispatch `ship:planner--fable52` first for important planning.', self.gate)
-        self.assertIn('If Fable is unavailable, use `ship:planner--sol` next.', self.gate)
+        self.assertIn('If Fable is unavailable, use `ship:planner--opus` next.', self.gate)
         self.assertIn('Follow the important planner chain in the [roster](roster.md).', self.gate)
         self.assertIn('Start normal plans with `ship:planner--opus`.', self.plan)
         self.assertIn('Follow the normal planner chain in the [roster](roster.md).', self.plan)
         goal = (self.ship / 'skills/ship/references/goal.md').read_text()
         self.assertIn('Start normal plans with ship:planner--opus.', goal)
+        self.assertIn('Use ship:writer--opus for code', goal)
         self.assertIn('Start important and P0 plans with ship:planner--fable52.', goal)
         fable = checks.frontmatter((self.ship / 'agents/planner--fable52.md').read_text())
         self.assertTrue(fable['description'].startswith('First planner for important and P0 plans,'))
@@ -177,21 +177,24 @@ class ModelRoutingTests(unittest.TestCase):
                 self.assertFalse((ship / 'agents' / (seat + '.md')).exists())
         skill_dir = ship / 'skills/ship'
         roster = (skill_dir / 'references/roster.md').read_text()
-        for seat, fallback in (('writer--sol', '`writer--opus`'), ('writer--opus', 'none'),
-                               ('writer--fable52', '`writer--sol`, then `writer--opus`')):
+        for seat, fallback in (('writer--opus', '`writer--sol`'), ('writer--sol', 'none'),
+                               ('writer--fable52', '`writer--opus`, then `writer--sol`')):
             with self.subTest(seat=seat):
                 row, = (line for line in roster.splitlines() if line.startswith(f'| `ship:{seat}` |'))
                 self.assertEqual(row.split('|')[-2].strip(), fallback)
                 if seat == 'writer--fable52':
                     self.assertIn('only when the brief or the owner names Fable 5.2', row)
-        for name in ('planner--opus', 'writer--opus'):
+        for name in ('planner--opus', 'writer--opus', 'triage--opus'):
             opus = checks.frontmatter((ship / 'agents' / (name + '.md')).read_text())
             self.assertEqual((opus['model'], opus['effort']), ('claude-opus-5-5', 'xhigh'))
-        writer, base = ((ship / 'agents' / (name + '.md')).read_text() for name in ('writer--opus', 'writer--sol'))
+        self.assertIn('A Sol seat that sends no message and starts no tool call for 10 minutes, '
+                      'with no tool call still running, is unavailable: '
+                      'stop it and dispatch the next entry in its chain.', roster)
+        writer, base = ((ship / 'agents' / (name + '.md')).read_text() for name in ('writer--sol', 'writer--opus'))
         fields, base_fields = checks.frontmatter(writer), checks.frontmatter(base)
-        self.assertEqual(fields['name'], 'writer--opus')
-        self.assertIn('ship:writer--sol', fields['description'])
-        self.assertEqual(checks.inspect_text(writer, ship / 'agents/writer--opus.md'), [])
+        self.assertEqual(fields['name'], 'writer--sol')
+        self.assertIn('ship:writer--opus', fields['description'])
+        self.assertEqual(checks.inspect_text(writer, ship / 'agents/writer--sol.md'), [])
         own = {'name', 'description', 'model', 'effort'}
         self.assertEqual({k: v for k, v in fields.items() if k not in own},
                          {k: v for k, v in base_fields.items() if k not in own})
@@ -233,9 +236,11 @@ class ModelRoutingTests(unittest.TestCase):
             ('verifier--opus', 'Billing and authorization', 'verifier--astra'),
         ):
             self.assertIn(f'| `ship:{seat}` | `claude-opus-5-5` | xhigh | {use} | `{fallback}` |', roster)
-        self.assertIn('| `ship:reviewer--opus` | `claude-opus-5-5` | xhigh | High panel, deep review, simplify; '
-                      'slice review, fix read, closing pass | `reviewer--sol` (slice review, fix read, closing pass); '
-                      '`reviewer--sonnet` (other routes) |', roster)
+        self.assertIn('| `ship:reviewer--opus` | `claude-opus-5-5` | xhigh | Slice review, fix read, closing pass, '
+                      'selection, light and high panels, babysit breaker; deep review, simplify | '
+                      '`reviewer--sol`, then `reviewer--sonnet`; deep review and simplify: `reviewer--sonnet` |', roster)
+        self.assertIn('| `ship:triage--opus` | `claude-opus-5-5` | xhigh | Babysit triage | '
+                      '`triage--sol`, then `reviewer--sonnet` |', roster)
         for fallback, primary in (('reviewer--astra', 'reviewer--opus-panel'),
                                   ('verifier--astra', 'verifier--opus')):
             fields = checks.frontmatter((agents / (fallback + '.md')).read_text())
@@ -264,10 +269,10 @@ class ModelRoutingTests(unittest.TestCase):
         panel_dir = ROOT / 'plugins/ship/skills/panel'
         panels = (panel_dir / 'references/panels.md').read_text()
         for tier, seats in (
-            ('light', ('reviewer--luna', 'reviewer--astra', 'reviewer--sol')),
+            ('light', ('reviewer--luna', 'reviewer--astra', 'reviewer--opus')),
             ('design', ('reviewer--astra', 'reviewer--opus-panel', 'reviewer--luna')),
-            ('high', ('reviewer--sol', 'reviewer--astra', 'reviewer--opus')),
-            ('final', ('reviewer--sol', 'reviewer--opus-panel', 'reviewer--luna')),
+            ('high', ('reviewer--opus', 'reviewer--astra', 'reviewer--luna')),
+            ('final', ('reviewer--astra', 'reviewer--opus-panel', 'reviewer--luna')),
         ):
             label = f'`{tier}`' + (' (default)' if tier == 'high' else '')
             routes = ', '.join(f'`{seat}`' for seat in seats)

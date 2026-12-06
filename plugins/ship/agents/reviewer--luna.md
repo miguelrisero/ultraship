@@ -1,6 +1,6 @@
 ---
 name: reviewer--luna
-description: Panel seat for the light panel.
+description: Panel seat for every panel.
 model: gpt-6-luna
 effort: medium
 tools: Read, Grep, Glob, LSP, WebFetch, WebSearch

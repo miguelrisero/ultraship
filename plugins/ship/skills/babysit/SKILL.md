@@ -65,8 +65,8 @@ Require green CI and all merge gates on the pushed head before `/merge`.
    Save each thread read to `<run-scratch>/threads/<thread-id>.json`, and list that path under Readable files too.
    Save a [Better Review fallback](#better-review) comment to `<run-scratch>/fallback/<comment-id>.md`, and list that path under Readable files too. Each of its findings is one item for triage and the fix round.
    Collect [Prelint decisions](#prelint-decisions) separately as advisory evidence.
-4. **Triage.** Give the failures, threads and fallback findings to `ship:triage--sol`. It returns `real`, `false-positive`, `duplicate`, `already-fixed`, or blocked scope for each item, with evidence. Label the Prelint evidence and outcomes as separate advisory items in the brief.
-5. **Fix.** Collect every failing check, every unresolved thread and every fallback finding before the fix. Send all `real` items from those sources to `ship:writer--sol` as one batch. Apply the [roster](../ship/references/roster.md) when the writer is unavailable. Rerun the affected tests, unless the brief bans local test execution; then CI reruns them. Push once for the round. Never push a partial batch.
+4. **Triage.** Give the failures, threads and fallback findings to `ship:triage--opus`. It returns `real`, `false-positive`, `duplicate`, `already-fixed`, or blocked scope for each item, with evidence. Label the Prelint evidence and outcomes as separate advisory items in the brief.
+5. **Fix.** Collect every failing check, every unresolved thread and every fallback finding before the fix. Send all `real` items from those sources to `ship:writer--opus` as one batch. Apply the [roster](../ship/references/roster.md) when the writer is unavailable. Rerun the affected tests, unless the brief bans local test execution; then CI reruns them. Push once for the round. Never push a partial batch.
 6. **Answer every thread.** Reply with the fix commit or the refuting evidence, then resolve the thread.
    Take each thread ID only from `threads.sh` output for this PR; never build or guess one.
    Save the reply as a UTF-8 file under `.scratch/` in the physical current directory or under `../.scratch/`.
@@ -132,7 +132,7 @@ Never use a path grep to find migration conflicts.
 ## Breaker
 
 - Target 6 pushes or fewer per PR.
-- When the same failure signature repeats twice, dispatch `ship:reviewer--sol` on the failures, the threads, and the fix history. Follow its root-cause plan in the next round.
+- When the same failure signature repeats twice, dispatch `ship:reviewer--opus` on the failures, the threads, and the fix history. Follow its root-cause plan in the next round.
 - At round 5, stop for a chief review. Send the chief, or the user when no chief runs, the open failures and threads, each with its link, the fix history, and the next action. Resume only with the chief's plan.
 
 ## Done

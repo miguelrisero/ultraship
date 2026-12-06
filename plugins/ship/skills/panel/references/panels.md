@@ -4,12 +4,12 @@
 
 | Tier | Seats (`ship:` prefix) | Use |
 |---|---|---|
-| `light` | `reviewer--luna`, `reviewer--astra`, `reviewer--sol` | Cheap checks |
+| `light` | `reviewer--luna`, `reviewer--astra`, `reviewer--opus` | Cheap checks |
 | `design` | `reviewer--astra`, `reviewer--opus-panel`, `reviewer--luna` | Design and architecture |
-| `high` (default) | `reviewer--sol`, `reviewer--astra`, `reviewer--opus` | Plan refutation and branch review |
-| `final` | `reviewer--sol`, `reviewer--opus-panel`, `reviewer--luna` | Final review before push |
+| `high` (default) | `reviewer--opus`, `reviewer--astra`, `reviewer--luna` | Plan refutation and branch review |
+| `final` | `reviewer--astra`, `reviewer--opus-panel`, `reviewer--luna` | Final review before push |
 
-`reviewer--opus-panel` uses `claude-opus-5-5` at xhigh effort and is a required seat in `design` and `final`. When it is unavailable, `reviewer--astra` takes the seat; in `design`, where Astra already sits, the panel counts one Astra seat and is incomplete.
+`reviewer--opus-panel` uses `claude-opus-5-5` at xhigh effort and is a required seat in `design` and `final`. When it is unavailable, `reviewer--astra` takes the seat; in `design` and `final`, where Astra already sits, the panel counts one Astra seat and is incomplete.
 
 Model families for vote counting: OpenAI (`sol`, `astra`, `luna`), Anthropic (`opus`, `opus-panel`, `sonnet`, `fable52`).
 

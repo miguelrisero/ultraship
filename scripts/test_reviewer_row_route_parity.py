@@ -18,6 +18,7 @@ class AgentBodyTests(unittest.TestCase):
     def test_agent_families_use_their_shared_reference(self):
         for reference, agents in (
             ('writer', ('writer--sol', 'writer--opus', 'writer--fable52')),
+            ('triage', ('triage--sol', 'triage--opus')),
             ('reviewer', ('reviewer--sol', 'reviewer--opus', 'reviewer--astra')),
             ('panel-reviewer', ('reviewer--luna', 'reviewer--sonnet', 'reviewer--fable52', 'reviewer--opus-panel')),
         ):
