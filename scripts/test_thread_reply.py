@@ -1930,7 +1930,7 @@ class HookTests(unittest.TestCase):
         with self.subTest(form='relative body file'):
             result = self.decision('gh pr comment 7 --body-file .scratch/reconciliation.md', 'ship:driver')
             self.assert_guarded(result)
-            self.assertIn('`--body-file <absolute path>`', self.guard_text(result))
+            self.assertIn('one lone command with a literal absolute `--body-file` path', self.guard_text(result))
 
     def test_pr_body_file_edit_keeps_compound_thread_writes_refused(self):
         edit = 'gh pr edit 7 --body-file .scratch/resolveReviewThread.md'
