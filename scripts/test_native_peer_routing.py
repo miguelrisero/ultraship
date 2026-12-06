@@ -159,7 +159,6 @@ class BriefSafetyTests(unittest.TestCase):
     def test_each_template_requires_read_scope_and_safety_sentences(self):
         for name, heading in (
             ('plugins/chief/skills/run/references/dispatch.md', '## Brief template'),
-            ('plugins/ship/skills/panel/SKILL.md', '## Dispatch'),
             ('plugins/ship/skills/ship/references/owner-decisions.md', '## Helper standing request'),
         ):
             body = (ROOT / name).read_text().split(heading + '\n', 1)[1]
@@ -220,5 +219,6 @@ class BriefSafetyTests(unittest.TestCase):
     def test_panel_build_step_includes_required_field_and_safety_sentences(self):
         panel = (ROOT / 'plugins/ship/skills/panel/SKILL.md').read_text()
         step = next(line for line in panel.splitlines() if line.startswith('4. Build one self-contained brief:'))
-        self.assertIn('the required `Readable files` field and safety sentences above', step)
+        self.assertIn('the required `Readable files` field and safety sentences', step)
+        self.assertIn('[helper standing request](../ship/references/owner-decisions.md#helper-standing-request) verbatim', panel)
         self.assertIn('absolute paths', step)

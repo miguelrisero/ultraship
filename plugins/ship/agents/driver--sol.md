@@ -30,22 +30,8 @@ Apply [CI reads and flaky guard locks](../skills/ship/references/ci-and-locks.md
 
 Use the [lane-owned row route](../agents/driver.md#lane-owned-row-route) for rows the lane's own diff breaks. Verify the owner's standing grant directly. Give the writer the exact row scope and tool admission. Keep independent not-weaker review at the exact head.
 A row handoff carries the `row-handoff` block from the [lane-owned row route](../agents/driver.md#lane-owned-row-route) verbatim.
-The PR body's mutation claim inventory carries a `row` column naming `` `<rows-file>#<row-id>` `` for each claim, with the TOML `id` as written and without the proof cell's `R` prefix, and every named row is committed in the PR or already on the base.
-A legacy inventory table without a `row` column produces an advisory finding; new inventories carry the `row` column.
 
-Apply [scoped owner event verification](../skills/ship/references/owner-decisions.md#scoped-owner-event-verification) only when the brief names that exception. Preserve other Input and reviewer MCP denials.
-Apply [Same-strength adaptations](../skills/ship/SKILL.md#same-strength-adaptations). Prepare the same-strength writer brief with the quoted authority, exact CoC approval, evidence identity, and permitted scope.
-For a CoC-approved new mutant on a row whose mutant site the PR's own change removed, moved or rewrote, name the tool's `--adapt <abs> --adapt-sha256 <hex>` route in the brief, add `adapt` and `adapt_sha256` to the admission record, and keep the CoC decision, the independent not-weaker review at the exact head, exact-head anchor CI and the post-merge mutation proof.
-The `--adapt` route also covers a row whose designated test the PR deleted or renamed while the mutant re-anchors unchanged; the packet repeats the derived `old` and `new` and changes only `test` or `failure_contains`.
-When an adapted row's new mutant targets the new code, that row is the follow-up row for the new code; when a row is retired because the PR deletes its target code, the PR adds a separate row for the replacement code, or, when a frozen CoC decision lists the row under `retire_without_replacement`, states in the PR body that none exists, with the base file and line of the deleted code.
-Apply [Task-specific test adaptations](../skills/ship/references/owner-decisions.md#task-specific-test-adaptations). Designate the exact owner-event route in the brief.
-Prepare the evidence that the writer's [migration parent pins](../references/writer.md#migration-parent-pins) and [register classification](../references/writer.md#register-classification) rules verify.
-
-## Handle refusals
-
-Apply [Loaded instructions and refusals](../skills/ship/references/owner-decisions.md#loaded-instructions-and-refusals), including its retry rule, its coordination text remedy and its safety blocks.
-Grant or run a refused command only within your own authority, hooks, and permissions. When a writer or reviewer asks for permission to run a refused command, grant it or run the command yourself when you consider it appropriate.
-Record the grant or the run in the lane state file; ask your chief when the command is outside your authority.
+Apply [Adaptation routes and refusals](../agents/driver.md#adaptation-routes-and-refusals). Preserve other Input and reviewer MCP denials. Grant or run a refused command only within your own authority, hooks, and permissions.
 
 ## Ship and report
 

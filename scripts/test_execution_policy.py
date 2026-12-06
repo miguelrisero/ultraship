@@ -978,8 +978,7 @@ class ReviewerSearchTests(unittest.TestCase):
             ROOT / 'plugins/ship/references' / name for name in ('reviewer.md', 'panel-reviewer.md')
         ]
         self.assertTrue(agents)
-        for path in agents + [ROOT / 'plugins/ship/skills/panel/SKILL.md',
-                              ROOT / 'plugins/ship/skills/ship/references/pipeline.md']:
+        for path in agents + [ROOT / 'plugins/ship/skills/ship/references/pipeline.md']:
             with self.subTest(path=str(path)):
                 text = path.read_text()
                 self.assertIn(rule, text)
@@ -1069,10 +1068,10 @@ class ReviewerSearchTests(unittest.TestCase):
         self.assertIn('Writers never push', decision['permissionDecisionReason'])
 
     def test_dispatch_contract_covers_replacements_and_failed_searches(self):
-        self.assertIn('[reviewer search rules](../ship/references/pipeline.md#reviewer-search-rules)',
-                      read('plugins/ship/skills/review/SKILL.md'))
-        for path in ('plugins/ship/skills/panel/SKILL.md',
-                     'plugins/ship/skills/ship/references/pipeline.md'):
+        for skill in ('review', 'panel'):
+            self.assertIn('[reviewer search rules](../ship/references/pipeline.md#reviewer-search-rules)',
+                          read(f'plugins/ship/skills/{skill}/SKILL.md'))
+        for path in ('plugins/ship/skills/ship/references/pipeline.md',):
             text = read(path)
             with self.subTest(path=path):
                 for requirement in (

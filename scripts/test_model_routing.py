@@ -107,8 +107,9 @@ class ImportantPlanningContractTests(unittest.TestCase):
         for seat in ('planner--sol', 'planner--opus'):
             with self.subTest(seat=seat):
                 planner = (self.ship / 'agents' / (seat + '.md')).read_text()
-                self.assertIn('#important-planning', planner)
+                self.assertIn('${CLAUDE_PLUGIN_ROOT}/references/planner.md in full', planner)
                 self.assertNotIn('Agent', checks.frontmatter(planner)['tools'])
+        self.assertIn('#important-planning', (self.ship / 'references/planner.md').read_text())
         for seat in ('reviewer--astra', 'reviewer--opus'):
             with self.subTest(seat=seat):
                 reviewer = (self.ship / 'agents' / (seat + '.md')).read_text()
@@ -339,7 +340,9 @@ class ModelRoutingTests(unittest.TestCase):
                     body = text.split('\n---\n', 1)[1]
                     self.assertEqual(body, base_text.split('\n---\n', 1)[1])
                     route = '[important planning](../skills/ship/references/pipeline.md#important-planning) route'
-                    self.assertIn(f"If the coordinator's brief names the {route}, return a draft for that route.", body)
+                    self.assertIn('${CLAUDE_PLUGIN_ROOT}/references/planner.md in full', body)
+                    self.assertIn(f"If the coordinator's brief names the {route}, return a draft for that route.",
+                                  (ROOT / 'plugins/ship/references/planner.md').read_text())
                     self.assertEqual(fields['tools'], checks.frontmatter(base_text)['tools'])
                     self.assertNotIn('Agent', fields['tools'].split(', '))
                 if seat == 'writer--fable52':
