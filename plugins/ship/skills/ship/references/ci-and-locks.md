@@ -8,7 +8,7 @@ One-shot completion-gate reads in `skills/ship/SKILL.md` are exempt from this po
 Read one failed log once per failure with `gh run view <run-id> --log-failed`. Read a merge queue from its own `/mq/queue` endpoint where the repository has one.
 Every GitHub wait runs `gh-wait`, short for `bash "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/gh-wait"`, with Bash `run_in_background: true`. Start the wait once, end the turn, and let its exit notification wake you.
 
-- `gh-wait checks <PR> <start-seconds> <remaining-seconds>`: required CI. It runs `watch-checks.sh` with the same arguments, which reads every 300 seconds and waits only for required contexts, and keeps its exit code. On the explicit unprotected-branch route, append both named-check options.
+- `gh-wait checks <PR> <start-seconds> <remaining-seconds>`: required CI. It runs `watch-checks.sh` with the same arguments, which reads every 300 seconds and waits only for required contexts, and keeps its exit code.
 - `gh-wait check <PR> <context-name> [--after <trigger time>]`: one named check on the PR's current head. Its first read comes one interval after the start, or at the end of the whole timeout when that is shorter. An absent or pending check keeps the wait open. With `--after`, a check that started before that time counts as absent. Every final result except success, including `neutral`, `skipping` and `cancel`, exits 1.
 - `gh-wait run --workflow <file> --commit <head> -R <repo>`: the latest run of a workflow at a head, including a run that has not started yet. `gh-wait run <run-id> -R <repo>` waits for a known run.
 - `gh-wait merged <PR>`: the merge after `/merge`.
