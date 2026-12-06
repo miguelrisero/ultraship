@@ -12,14 +12,22 @@ WATCH = ROOT / 'plugins/ship/skills/ship/scripts/watch-checks.sh'
 class WatchChecksTests(unittest.TestCase):
     def watch(self, classic='build', rules='', rows='pass\tbuild\thttps://example.com/run', ignore='',
               view='example/repo\tmain', events='', runs='', skipped='', timeout='0', events_fail_once='', state='',
-              all_rows=None):
+              all_rows=None, later_rows=None, active='', checks_fail='', start='0'):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
             gh = directory / 'gh'
             gh.write_text('''#!/bin/sh
 case "$1 $2" in
   'pr view') case "$*" in *mergeable*) printf '%s\\n' "$STATE" ;; *) printf '%s\\n' "$VIEW" ;; esac ;;
-  'pr checks') case "$*" in *--required*) printf '%s\\n' "$ROWS" ;; *) printf '%s\\n' "$ALL_ROWS" ;; esac ;;
+  'pr checks') case "$*" in
+      *--required*) printf '%s\\n' "$ROWS" ;;
+      *) [ -z "$CHECKS_FAIL" ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
+         # LATER_ROWS: the rows of every poll after the first.
+         rows="$ALL_ROWS"; [ -z "$LATER_ROWS" ] || [ ! -e "$CALLS.polled" ] || rows="$LATER_ROWS"; : > "$CALLS.polled"
+         [ -n "$rows" ] || { echo "no checks reported on the 'feature' branch" >&2; exit 1; }
+         printf '%s\\n' "$rows" ;;
+    esac ;;
+  'api repos/example/repo/actions/runs?head_sha='*) [ "$ACTIVE" != FAIL ] || exit 1; printf '%s' "$ACTIVE" ;;
   'api repos/example/repo/branches/main/protection/required_status_checks')
     [ "$CLASSIC" != ERROR ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
     [ "$CLASSIC" != NOTPROTECTED ] || { echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1; }
@@ -49,12 +57,13 @@ esac
             sleep.chmod(0o755)
             env = {**os.environ, 'PATH': f'{directory}{os.pathsep}{os.environ["PATH"]}',
                    'CLASSIC': classic, 'RULES': rules, 'ROWS': rows, 'WATCH_CHECKS_IGNORE': ignore,
-                   'ALL_ROWS': rows if all_rows is None else all_rows,
+                   'ALL_ROWS': rows if all_rows is None else all_rows, 'LATER_ROWS': later_rows or '',
+                   'ACTIVE': active, 'CHECKS_FAIL': checks_fail,
                    'VIEW': view, 'EVENTS': events, 'RUNS': runs, 'SKIPPED': skipped,
                    'EVENTS_FAIL_ONCE': events_fail_once,
                    'STATE': state,
                    'CALLS': str(directory / 'calls')}
-            result = subprocess.run(['bash', str(WATCH), '7349', '0', timeout],
+            result = subprocess.run(['bash', str(WATCH), '7349', start, timeout],
                                     env=env, capture_output=True, text=True, timeout=10)
             calls = directory / 'calls'
             result.run_reads = calls.read_text().splitlines() if calls.exists() else []
@@ -82,19 +91,35 @@ esac
 
     def test_a_base_that_requires_no_check_requires_every_reported_check(self):
         for classic in ('', 'NOTPROTECTED'):
-            for all_rows, ignore, code in (
-                    ('pass\tbuild\turl\nskipping\tlint\turl', '', 0),
-                    ('pass\tbuild\turl\nfail\tlint\turl', '', 1),
-                    ('pass\tbuild\turl\npending\tlint\turl', '', 3),
-                    ('pass\tbuild\turl\npending\tMerge Queue Gate\turl', 'Merge Queue Gate', 0),
-                    ('', '', 4),
-                    ('pending\tMerge Queue Gate\turl', 'Merge Queue Gate', 4)):
-                with self.subTest(classic=classic, all_rows=all_rows, ignore=ignore):
+            for all_rows, ignore, code, extra in (
+                    ('pass\tbuild\turl\nskipping\tlint\turl', '', 0, {}),
+                    ('pass\tbuild\turl\nfail\tlint\turl', '', 1, {}),
+                    ('pass\tbuild\turl\npending\tlint\turl', '', 3, {}),
+                    ('pass\tbuild\turl\npending\tMerge Queue Gate\turl', 'Merge Queue Gate', 0, {}),
+                    ('', '', 4, {}),
+                    ('pending\tMerge Queue Gate\turl', 'Merge Queue Gate', 4, {}),
+                    # An unfinished workflow run, a failed checks read, or a failed runs read stays pending.
+                    ('pass\tbuild\turl', '', 3, {'active': 'pending\tCI run\t\n'}),
+                    ('', '', 3, {'checks_fail': '1'}),
+                    ('pass\tbuild\turl', '', 3, {'active': 'FAIL'}),
+                    # Checks that first report on a later poll are required, and the start bound waits for them.
+                    ('', '', 0, {'later_rows': 'pass\tbuild\turl', 'start': '600', 'timeout': '600'}),
+                    ('pass\tbuild\turl', '', 1, {'later_rows': 'pass\tbuild\turl\nfail\tlint\turl',
+                                                   'start': '600', 'timeout': '600', 'active': 'pending\tCI run\t\n'})):
+                with self.subTest(classic=classic, all_rows=all_rows, ignore=ignore, extra=extra):
                     # The required-only read of an unprotected base reports nothing.
-                    result = self.watch(classic=classic, rows='', all_rows=all_rows, ignore=ignore)
+                    result = self.watch(classic=classic, rows='', all_rows=all_rows, ignore=ignore, **extra)
                     self.assertEqual(result.returncode, code, result.stdout + result.stderr)
                     if code == 4:
-                        self.assertIn('the base requires no check and the head reports none', result.stdout)
+                        self.assertIn('WATCH_CHECKS_IGNORE removed every required context' if ignore
+                                      else 'the base requires no check and the head reports none', result.stdout)
+        # A draft-era run that skipped a job holds its checks on a ready PR, as on a protected base.
+        result = self.watch(classic='', rows='', view='example/repo\tmain\tHEAD\tfalse\t7349',
+                            all_rows='pass\tci-gate\thttps://github.com/example/repo/actions/runs/111/job/5',
+                            events='2026-11-30T10:00:00Z', runs='111 HEAD 2026-11-30T09:00:00Z 2026-11-30T09:00:00Z',
+                            skipped='111 integration')
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn('run 111 started while the PR was a draft and skipped a job', result.stdout)
 
     def test_either_api_can_supply_contexts(self):
         for classic, rules in (('build', ''), ('', 'build'), ('NOTPROTECTED', 'build')):

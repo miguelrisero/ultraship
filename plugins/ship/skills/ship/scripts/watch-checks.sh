@@ -53,7 +53,7 @@ every=
 required_flag=--required
 if [ -z "$required" ]; then
   # Both reads succeeded with no contexts: the base requires nothing, so every reported check must pass.
-  # shortcut: a check that first reports after a green snapshot is missed; a protected base avoids it.
+  # shortcut: an outside status that first posts after every workflow run finished is missed; a protected base avoids it.
   every=1
   required_flag=
 fi
@@ -94,8 +94,21 @@ while :; do # bound: the start and remaining deadlines exit the loop
       --jq '.[] | select(.event == "ready_for_review") | .created_at' 2>/dev/null | tail -n 1)" || ready=ERROR
   fi
   : >"$skips"
-  rows="$(gh pr checks "$pr" ${required_flag:+"$required_flag"} --json bucket,name,link --jq '.[] | [.bucket, .name, .link] | @tsv' 2>/dev/null || true)"
-  [ -z "$every" ] || required="$(cut -f2 <<<"$rows" | unignored | sort -u)"
+  status=0
+  rows="$(gh pr checks "$pr" ${required_flag:+"$required_flag"} --json bucket,name,link --jq '.[] | [.bucket, .name, .link] | @tsv' 2>"$err")" || status=$?
+  active=
+  if [ -n "$every" ]; then
+    # A failed read stays pending; gh's "no checks reported" error means the head has no check yet.
+    if [ "$status" -ne 0 ] && [ -z "$rows" ] && ! grep -q 'no checks reported' "$err"; then
+      rows=$'pending\tchecks read\t'
+    fi
+    shown="$(cut -f2 <<<"$rows" | sed '/^$/d')"
+    required="$(unignored <<<"$shown" | sort -u)"
+    # A workflow run that has not finished can still add checks.
+    active="$(gh api "repos/$repo/actions/runs?head_sha=$head&per_page=100" \
+      --jq '.workflow_runs[] | select(.status != "completed") | "pending\t\(.name) run\t"' 2>/dev/null)" ||
+      active=$'pending\tworkflow runs read\t'
+  fi
   # Each run is read at most once per poll.
   rows="$(declare -A verdict=()
   while IFS=$'\t' read -r bucket name link; do
@@ -110,7 +123,12 @@ while :; do # bound: the start and remaining deadlines exit the loop
       printf '%s\t%s\t%s\n' "$bucket" "$name" "$link"
     fi
   done <<<"$rows")"
+  rows="$(printf '%s\n%s\n' "$rows" "$active" | sed '/^$/d')"
   if [ -z "$rows" ]; then
+    if [ "$waited" -ge "$start_timeout" ] && [ -n "$every" ] && [ -n "$shown" ]; then
+      echo "cannot determine required contexts for $repo base $base: WATCH_CHECKS_IGNORE removed every required context"
+      exit 4
+    fi
     if [ "$waited" -ge "$start_timeout" ] && [ -n "$every" ]; then
       echo "cannot determine required contexts for $repo base $base: the base requires no check and the head reports none"
       exit 4
