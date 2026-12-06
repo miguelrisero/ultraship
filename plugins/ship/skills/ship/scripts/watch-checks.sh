@@ -101,8 +101,8 @@ while :; do # bound: the start and remaining deadlines exit the loop
     # Read runs before checks: a run that is complete here has all its check runs for the read below.
     active="$(gh api "repos/$repo/actions/runs?head_sha=$head&per_page=100" \
       --jq '.workflow_runs[] | select(.status != "completed" or .conclusion == "startup_failure")
-        | "\(.id)\t\(.name) run\t\(if .status == "completed" then "fail" else "pending" end)"' 2>/dev/null)" ||
-      active=$'0\tworkflow runs read\tpending'
+        | "\(.id)\t\(.name) run\t\(if .status == "completed" then "fail" else "pending" end)\t\(.html_url)"' 2>/dev/null)" ||
+      active=$'0\tworkflow runs read\tpending\t'
   fi
   rows="$(gh pr checks "$pr" ${required_flag:+"$required_flag"} --json bucket,name,link --jq '.[] | [.bucket, .name, .link] | @tsv' 2>"$err")" || status=$?
   if [ -n "$every" ]; then
@@ -114,11 +114,11 @@ while :; do # bound: the start and remaining deadlines exit the loop
     required="$(unignored <<<"$shown" | sort -u)"
     # An unfinished run can still add checks; a run whose reported checks are all ignored holds nothing.
     # A run that failed at startup has no job and no linked check, so its row stays.
-    active="$(while IFS=$'\t' read -r id name bucket; do
+    active="$(while IFS=$'\t' read -r id name bucket link; do
       [ -n "$id" ] || continue
       linked="$(awk -F'\t' -v run="/actions/runs/$id/" 'index($3 "/", run) {print $2}' <<<"$rows")"
       if [ -z "$linked" ] || [ -n "$(unignored <<<"$linked")" ]; then
-        printf '%s\t%s\t\n' "$bucket" "$name"
+        printf '%s\t%s\t%s\n' "$bucket" "$name" "$link"
       fi
     done <<<"$active")"
   fi

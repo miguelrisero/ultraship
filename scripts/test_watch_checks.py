@@ -115,7 +115,7 @@ esac
                     # A cancelled run, such as a concurrency cancel, adds no row.
                     ('pass\tbuild\turl', '', 0, {'active': '{"workflow_runs": [{"id": 6, "name": "CI", "status": "completed", "conclusion": "cancelled"}]}'}),
                     # A run that failed at startup reports no check, so the runs read fails the wait.
-                    ('pass\tbuild\turl', '', 1, {'active': '{"workflow_runs": [{"id": 7, "name": "Deploy", "status": "completed", "conclusion": "startup_failure"}, {"id": 6, "name": "CI", "status": "completed", "conclusion": "cancelled"}]}'}),
+                    ('pass\tbuild\turl', '', 1, {'active': '{"workflow_runs": [{"id": 7, "name": "Deploy", "status": "completed", "conclusion": "startup_failure", "html_url": "https://github.com/example/repo/actions/runs/7"}, {"id": 6, "name": "CI", "status": "completed", "conclusion": "cancelled"}]}'}),
                     # Checks that first report on a later poll are required, and the start bound waits for them.
                     ('', '', 0, {'later_rows': 'pass\tbuild\turl', 'start': '600', 'timeout': '600'}),
                     ('pass\tbuild\turl', '', 1, {'later_rows': 'pass\tbuild\turl\nfail\tlint\turl',
@@ -126,6 +126,8 @@ esac
                     self.assertEqual(result.returncode, code, result.stdout + result.stderr)
                     # A run complete at the runs read has all its check runs for the checks read after it.
                     self.assertEqual(result.order[:2], ['runs', 'checks'])
+                    if 'startup_failure' in extra.get('active', ''):
+                        self.assertIn('fail\tDeploy run\thttps://github.com/example/repo/actions/runs/7', result.stdout)
                     if code == 4:
                         self.assertIn('WATCH_CHECKS_IGNORE removed every required context' if ignore
                                       else 'the base requires no check and the head reports none', result.stdout)
