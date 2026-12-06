@@ -756,6 +756,15 @@ class WriterHeredocTests(unittest.TestCase):
             "cat > .scratch/x.py <<'EOF'\nprint(1)\nEOF\npython3 -I .scratch/x.py && echo $'done'\n",
             "python3 - 2>&1 <<'EOF'\nprint(1)\nEOF\necho $'x'\n",
             "tee x.py <<'EOF' >/dev/null\nprint(1)\nEOF\npython3 x.py\n",
+            "cat > x.py <<'EOF'\nprint(1)\nEOF\npython3 -m x\n",
+            "cat > tests/test_new.py <<'EOF'\ndef test_x():\n    pass\nEOF\npython3 -m pytest -q tests\n",
+            "flock /tmp/l -c 'python3 - <<EOF\nprint(1)\nEOF\n'",
+            "script -qc 'python3 - <<EOF\nprint(1)\nEOF\n' /dev/null",
+            "env -S 'python3 -' <<'EOF'\nprint(1)\nEOF\n",
+            "source /dev/stdin <<'EOF'\npython3 - <<'PY'\nprint(1)\nPY\nEOF\n",
+            "cat <<'EOF' | (cd x && python3 -)\nprint(1)\nEOF\n",
+            "(cat <<'EOF'\nprint(1)\nEOF\n) | python3",
+            "{ bash; } <<'EOF'\npython3 -\nprint(1)\nEOF\n",
         ):
             assert_refused(command)
         for command in (
@@ -772,6 +781,9 @@ class WriterHeredocTests(unittest.TestCase):
             "(cd sdk/python && python3 -m pytest -q) && git commit -F - <<'EOF'\nfix(x): y\nEOF\n",
             "bash <<'EOF'\necho hi\nEOF\npython3 -m pytest -q\n",
             "for f in a b; do python3 -m pytest -q $f; done && git commit -F - <<'EOF'\nfix(x): y\nEOF\n",
+            "if python3 -m pytest -q; then git commit -F - <<'EOF'\nfix(x): y\nEOF\nfi",
+            "(cd sdk && python3 -m pytest -q && git commit -F - <<'EOF'\nfix(x): y\nEOF\n)",
+            "cat > data.json <<'EOF'\n{}\nEOF\npython3 -m json.tool data.json",
         ):
             with self.subTest(command=command):
                 self.assertFalse(self.denied(command), self.reason)
