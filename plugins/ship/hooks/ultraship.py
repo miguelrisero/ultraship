@@ -142,51 +142,85 @@ def read_only_shell(command):
 PYTHON_NAME = re.compile(r'.*python[\d.]*t?')
 
 
-def runs_python(words):
-    """Whether a simple command starts Python, or gives a stdin script to Python or `uv run`."""
-    names = [index for index, word in enumerate(words) if PYTHON_NAME.fullmatch(os.path.basename(word))]
-    if os.path.basename(words[0]) == 'uv' and words[1:2] == ['run']:
-        return '-' in words or bool(names)
-    return bool(names) and (names[0] == 0 or '-' in words[names[0]:])
+# Words that open or close a compound command; a list inside one stays in the enclosing pipeline.
+SHELL_GROUP_OPEN = {'(', '{', 'if', 'case', 'for', 'select', 'while', 'until'}
+SHELL_GROUP_CLOSE = {')', '}', 'fi', 'esac', 'done'}
 
 
-def python_heredoc(command, depth=0):
-    """Whether a command holds an unquoted heredoc or here-string operator and a command that starts Python.
+def shell_pipelines(tokens):
+    """Group shell words into pipelines: `;`, `&`, `&&`, `||` and a line end that no `|` continues close one
+    outside a compound command."""
+    positions, depth, pipelines, current = shell_command_positions(tokens), 0, [], []
+    for index, token in enumerate(tokens):
+        raw, start, end = token[0], token[2], token[3]
+        if raw in {'(', ')'} or start in positions and raw in SHELL_GROUP_OPEN | SHELL_GROUP_CLOSE:
+            depth = max(0, depth + (1 if raw in SHELL_GROUP_OPEN else -1))
+        before = tokens[index - 1][0] if index and tokens[index - 1][3] == start else ''
+        after = tokens[index + 1][0] if index + 1 < len(tokens) and tokens[index + 1][2] == end else ''
+        if not depth and (raw == ';' or raw == '\n' and not (current and current[-1][0] == '|')
+                          or raw == '|' and '|' in {before, after}
+                          or raw == '&' and before not in {'<', '>', '|'} and after != '>'):
+            if current:
+                pipelines.append(current)
+            current = []
+        elif raw != '\n':
+            current.append(token)
+    return pipelines + [current] if current else pipelines
 
-    The body of a heredoc that a shell reads is checked again as shell text."""
-    if '<<' not in command:
-        return False
+
+def rough_pipelines(text):
+    """Yield (text, words) for each pipeline of shell text that the lexer cannot read; the words lose quotes."""
+    text, start, depth = re.sub(r'\|[ \t]*\n', '| ', text), 0, 0
+    for match in [*re.finditer(r'[()]|&&|\|\||(?<![<>|&])&(?![>&])|[;\n]', text), None]:
+        if match and match[0] in {'(', ')'}:
+            depth = max(0, depth + (1 if match[0] == '(' else -1))
+        elif not (match and depth):
+            part = text[start:match.start() if match else len(text)]
+            yield part, re.split(r'[\s|()<>`]+', re.sub(r'''['"\\]''', '', part))
+            start = match.end() if match else len(text)
+
+
+def python_heredoc(command, depth=0, stdin=False):
+    """Whether a Python command reads a heredoc or here-string, or names a file that an earlier heredoc wrote.
+
+    The operator and the Python name share one pipeline; `stdin` marks shell text that reads a heredoc. A shell
+    `-c` or `eval` operand and a heredoc body that a shell reads are checked again as shell text."""
     if depth > 3:
         raise ValueError('nested shell text')
+    if '<<' not in command and not stdin:
+        return False
     kept, bodies, _ = heredoc_parts(command)
     kept = kept.replace('\\\n', '')
-    if '<<' not in literal_quotes_removed(kept):
-        return False
     try:
-        tokens = shell_raw_words(kept)
+        pipelines = [(kept[pipeline[0][2]:pipeline[-1][3]],
+                      [value for raw, value, _, _ in shell_without_redirections(pipeline)
+                       if raw not in {';', '&', '|', '(', ')', '`', '\n'}])
+                     for pipeline in shell_pipelines(shell_raw_words(kept))]
     except ValueError:
-        # Shell text that the lexer cannot read counts any Python word.
-        return any(PYTHON_NAME.fullmatch(os.path.basename(word))
-                   for word in re.split(r'[\s;&|()<>`]+', re.sub(r'''['"\\]''', '', kept)))
-    separators = {';', '&', '|', '(', ')', '`', '\n'}
-    words, positions, shell = list(shell_without_redirections(tokens)), shell_command_positions(tokens), False
-    for index, word in enumerate(words):
-        if word[2] not in positions:
-            continue
-        args = []
-        for raw, value, _, _ in words[index:]:
-            if raw in separators:
-                break
-            args.append(value)
-        while args and os.path.basename(args[0]) in WRAPPERS:
-            program, args = os.path.basename(args[0]), args[1:]
-            while args and (args[0].startswith('-') or SHELL_ASSIGNMENT.match(args[0])
-                            or program == 'timeout' and re.fullmatch(r'[\d.]+[smhd]?', args[0])):
-                args = args[2:] if args[0] in WRAPPERS[program] else args[1:]
-        if args and runs_python(args):
+        pipelines = list(rough_pipelines(kept))
+    written = set()
+    for text, words in pipelines:
+        masked = literal_quotes_removed(text)
+        # Bodies follow the order of their operators.
+        count = len(re.findall(r'(?<!<)<<(?!<)', masked))
+        read, bodies, operator = bodies[:count], bodies[count:], stdin or '<<' in masked
+        names = {os.path.basename(word) for word in words}
+        operands = [words[index + 1] for index, word in enumerate(words[:-1])
+                    if re.fullmatch(r'-[A-Za-z]*c[A-Za-z]*', word) and names & SHELL_INTERPRETERS]
+        operands += [' '.join(words[index + 1:]) for index, word in enumerate(words) if word == 'eval']
+        if (any(python_heredoc(operand, depth + 1, operator) for operand in operands)
+                or names & SHELL_INTERPRETERS and any(python_heredoc(body, depth + 1, True) for _, _, body in read)):
             return True
-        shell = shell or bool(args) and os.path.basename(args[0]) in SHELL_INTERPRETERS
-    return shell and any(python_heredoc(body, depth + 1) for _, _, body in bodies)
+        if any(PYTHON_NAME.fullmatch(name) for name in names) or {'uv', 'run', '-'} <= names:
+            if operator or written & names:
+                return True
+        elif operator:
+            try:
+                written |= {os.path.basename(value) for _, value in writer_write_targets(text)}
+            except ValueError:
+                # A heredoc inside a quoted substitution (`-m "$(cat <<'EOF'`) splits the word; it writes no file.
+                pass
+    return False
 
 
 def literal_ps_awk_filter(command):

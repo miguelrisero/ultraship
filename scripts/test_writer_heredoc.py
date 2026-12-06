@@ -740,6 +740,22 @@ class WriterHeredocTests(unittest.TestCase):
             "pyth\\\non3 - <<'EOF'\nprint(1)\nEOF\n",
             "stdbuf -o0 python3 - <<'EOF'\nprint(1)\nEOF\n",
             "timeout 60 python3 <<'EOF'\nprint(1)\nEOF\n",
+            "poetry run python <<'EOF'\nprint(1)\nEOF\n",
+            "stdbuf -o0 python3 <<'EOF'\nprint(1)\nEOF\n",
+            "conda run -n env python <<'EOF'\nprint(1)\nEOF\n",
+            "uv --directory backend run - <<'EOF'\nprint(1)\nEOF\n",
+            "bash -c 'python3 - <<EOF\nopen(\"x.sh\", \"w\").write(\"git pu\" + \"sh origin HEAD\")\nEOF\nsh x.sh\n'",
+            "bash -c \"python3 - <<'PY'\nprint(1)\nPY\n\"",
+            "bash -c 'python3 -' <<'EOF'\nprint(1)\nEOF\n",
+            "eval \"python3 - <<'PY'\nprint(1)\nPY\n\"",
+            "(cd x && python3 -) <<'EOF'\nprint(1)\nEOF\n",
+            "{ cd x; python3 -; } <<'EOF'\nprint(1)\nEOF\n",
+            "while read -r line; do python3 -; done <<'EOF'\nprint(1)\nEOF\n",
+            "cat <<'EOF' |\npython3 - <<'PY'\nprint(1)\nPY\nEOF\nsh\n",
+            "bash <<'EOF'\npython3 -\nprint(1)\nEOF\n",
+            "cat > .scratch/x.py <<'EOF'\nprint(1)\nEOF\npython3 -I .scratch/x.py && echo $'done'\n",
+            "python3 - 2>&1 <<'EOF'\nprint(1)\nEOF\necho $'x'\n",
+            "tee x.py <<'EOF' >/dev/null\nprint(1)\nEOF\npython3 x.py\n",
         ):
             assert_refused(command)
         for command in (
@@ -748,6 +764,14 @@ class WriterHeredocTests(unittest.TestCase):
             "git status --short && rg -n '^(<<<<<<<|=======|>>>>>>>)' a.py && python3 -m pytest -q",
             "git commit -F - <<< 'chore(python): raise the floor'",
             "cd /w/lane/sdk/python && cat > README.md <<'EOF'\ntext\nEOF\n",
+            "cd /w/lane/sdk/python && cat > README.md <<'EOF'\ntext\nEOF\necho $'done'\n",
+            "python3 -m pytest -q && git commit -F - <<'EOF'\nfix(x): y\nEOF\n",
+            "python3 -m pytest -q && git commit -m \"$(cat <<'EOF'\nfix(x): y\nEOF\n)\"",
+            "cat > tests/fixtures/input.txt <<'EOF'\ndata\nEOF\npython3 -m pytest -q",
+            "cat > docs/x.md <<'EOF'\npython3 - <<'PY'\nEOF\nbash lint.sh",
+            "(cd sdk/python && python3 -m pytest -q) && git commit -F - <<'EOF'\nfix(x): y\nEOF\n",
+            "bash <<'EOF'\necho hi\nEOF\npython3 -m pytest -q\n",
+            "for f in a b; do python3 -m pytest -q $f; done && git commit -F - <<'EOF'\nfix(x): y\nEOF\n",
         ):
             with self.subTest(command=command):
                 self.assertFalse(self.denied(command), self.reason)
