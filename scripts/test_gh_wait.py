@@ -266,7 +266,7 @@ class GhWaitTests(unittest.TestCase):
         scripts.mkdir()
         script = Path(shutil.copy2(GH_WAIT, scripts / 'gh-wait'))
         (scripts / 'watch-checks.sh').write_text(FAKE_WATCH)
-        args = ['12', '0', '0', '--named-checks', '/abs/policy.json']
+        args = ['12', '0', '0']
         for code in (0, 1, 2, 3, 4, 5):
             with self.subTest(code=code):
                 result, calls = self.wait(['checks', *args], script=script,

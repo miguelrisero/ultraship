@@ -29,6 +29,8 @@ class ApprovedTestAdaptationsTests(unittest.TestCase):
             'plugins/ship/skills/ship/SKILL.md',
         ):
             text = (ROOT / name).read_text()
+            if name.endswith('/driver.md'):
+                text = section(text, '### Adaptation routes and refusals')
             if name.endswith('driver--sol.md'):
                 self.assertIn('](../agents/driver.md#adaptation-routes-and-refusals)', text)
                 continue
@@ -140,7 +142,10 @@ class ScopedDecisionRouteTests(unittest.TestCase):
         for path in (self.skill, *(self.ship / name for name in self.lanes)):
             with self.subTest(path=path):
                 expected = 'owner-decisions.md#scoped-owner-event-verification'
-                self.assertIn('](../agents/driver.md#adaptation-routes-and-refusals)' if path.name == 'driver--sol.md' else expected, path.read_text())
+                text = path.read_text()
+                if path.name == 'driver.md':
+                    text = section(text, '### Adaptation routes and refusals')
+                self.assertIn('](../agents/driver.md#adaptation-routes-and-refusals)' if path.name == 'driver--sol.md' else expected, text)
         for name in ('reviewer.md', 'panel-reviewer.md'):
             with self.subTest(reviewer=name):
                 text = (self.ship / 'references' / name).read_text()

@@ -92,7 +92,7 @@ class ImportantPlanningContractTests(unittest.TestCase):
         goal = (self.ship / 'skills/ship/references/goal.md').read_text()
         self.assertIn('Apply the Ship important planning gate to important plans.', goal)
         skill = (self.ship / 'skills/ship/SKILL.md').read_text()
-        completion = skill.split('## Completion gate\n', 1)[1].split('### Explicit checks', 1)[0]
+        completion = skill.split('## Completion gate\n', 1)[1].split('\n## ', 1)[0]
         self.assertIn('Require both [important planning](references/pipeline.md#important-planning) '
                       'results only for important plans, including in light mode.', completion)
 
