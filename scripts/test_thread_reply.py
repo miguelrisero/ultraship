@@ -222,6 +222,8 @@ REFUSE = (
     "bash -c 'gh api \"repos/o/r/issues/$N/comments\" \"$@\"' _ -fbody=x",
     "watch gh api repos/o/r/issues/1/comments -H 'Accept: x -fbody=y'",
     'ssh host gh api repos/o/r/issues/1/comments --jq "\'. -fbody=x\'"',
+    "gh api repos/o/r/issues/1/comments '>' -fbody=x",
+    'gh api repos/o/r/issues/1/comments --jq ""{.,-fbody=x}',
 )
 
 ADMIT = (

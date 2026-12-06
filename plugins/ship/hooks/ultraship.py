@@ -2563,8 +2563,8 @@ API_READ_VALUES = {'-q', '--jq', '-t', '--template', '--cache', '-p', '--preview
 API_FIELDS = {'-f', '-F', '--field', '--raw-field'}
 # One part of a raw shell word: single-quoted, double-quoted (group 1), an escape, or unquoted text (group 2).
 WORD_PARTS = re.compile(r"""'[^']*'|"((?:\\.|[^"\\])*)"|\\.|([^'"\\]+)""", re.S)
-# A double-quoted `"$@"`, `"${A[@]}"` or zsh `"${(f)X}"` expands to several words.
-MANY_WORDS = re.compile(r'@|\$\{?[(=~^]')
+# Inside double quotes only `$NAME`, `${NAME}`, `$(…)` and backticks give one word with no hidden arithmetic.
+QUOTED_EXPANSION_RISK = re.compile(r'\$(?:\{(?![A-Za-z_]\w*\})|[@*=~^]|\w+\[|\(\()')
 
 
 def word_expansions(raw):
@@ -2578,12 +2578,14 @@ def api_read_call(words):
     kept, index = [], 0
     while index < len(words):
         word, raw = words[index]
-        if re.match(r'[0-9]*(?:&>|[<>])', word):  # a redirect and its target never become arguments
+        if re.match(r'[0-9]*(?:&>|[<>])', raw):  # an unquoted redirect and its target never become arguments
             index += 2 if re.fullmatch(r'[0-9]*(?:&>>?|[<>]+[&|]?)', word) else 1
             continue
         unquoted, doubled = word_expansions(raw)
         # The shell splits and globs an unquoted expansion into arguments the text does not show.
-        if re.search(r'[$`]', unquoted) or raw[:1] in '{*?[' or '$' in doubled and MANY_WORDS.search(doubled):
+        # A brace or glob keeps the word's first character only after a plain unquoted first character.
+        if (re.search(r'[$`]', unquoted) or QUOTED_EXPANSION_RISK.search(doubled)
+                or re.search(r'[{*?[]', unquoted) and not re.match(r'''[^'"\\$`{*?[]''', raw)):
             return False
         kept.append((word, raw))
         index += 1
