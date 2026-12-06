@@ -33,6 +33,7 @@ Scope: each existing row that the PR's failing anchor CI names, when the recorde
    The writer commits the restoration alone, then runs the tool on each restored row with `--base <merge base>` and `--restoration <that commit>`.
    Every rerun on the restore route keeps `--restoration`.
 4. Add: the writer adds rows for the PR's own new code, each with a claim, a designated test, a subject and a mutant.
+   An Add or Retire handoff names the PR URL, row file, row IDs, full base and head SHAs and, for Retire, the `retire-rows.py` record file. The writer edits the row file by hand and commits it alone; steps 5 and 6 check the edit.
 5. CI: the anchor guard requires each anchor count to equal the row's expected count. Use the existing authorized draft for CI.
 6. Review: one independent reviewer confirms that every changed, retired, restored or added row is not weaker, under the [lane-owned row review](../references/reviewer.md#lane-owned-row-review).
    The reviewer differs from the PR author and the writer, and reads rows only under its [reviewer admission record](../skills/ship/references/owner-decisions.md#reviewer-admission-record-for-protected-row-reads).
@@ -42,7 +43,7 @@ Scope: each existing row that the PR's failing anchor CI names, when the recorde
 
 Manual preparation grants zero protected read or execution authority.
 
-Compose each row handoff using the block below verbatim. Give the PR URL, row ID, route, and canonical absolute worktree. Use a canonical row file inside that worktree. Give the full 40-digit lowercase hexadecimal base and head SHAs.
+For the re-anchor and restore steps, including `--pairs` and `--adapt`, compose the row handoff using the block below verbatim. Give the PR URL, row ID, route, and canonical absolute worktree. Use a canonical row file inside that worktree. Give the full 40-digit lowercase hexadecimal base and head SHAs.
 Give the exact initial and rerun commands using the [row re-anchor tool admission record](../skills/ship/references/owner-decisions.md#row-re-anchor-tool-admission-record). State the Ship version in the command path. Require the writer to load that version. Require the writer to stop and report its loaded version on a mismatch.
 
 Verify the CoC approval and evidence provenance through the existing trusted route. Match each applicable frozen decision and packet by absolute path and SHA-256. Verify any cited receipt's trusted path, SHA-256, PR, row file, row ID, full head, command, and approver.
@@ -63,7 +64,7 @@ Anchor CI runs at the exact head on the existing draft. The repository's mutatio
 ```
 
 Send these rows to the CoC: a new or changed mutant on an existing row, a changed designated test, a retirement without a replacement, and a row that the PR's own diff does not break.
-The writer locates a named row by its row ID and reads only that row's lines. It never parses or searches a whole row file.
+The writer locates a named row by its row ID, or the last row for Add, and reads only that row's lines. It never parses or searches a whole row file.
 Keep row TOML text and pair bytes out of messages, briefs and PR bodies. Name each edit by path, row ID and field.
 The PR body's mutation claim inventory carries a `row` column naming `` `<rows-file>#<row-id>` `` for each claim, with the TOML `id` as written and without the proof cell's `R` prefix, and every named row is committed in the PR or already on the base.
 For a legacy inventory table without a `row` column, apply the [completion gate](../skills/ship/SKILL.md#completion-gate).
