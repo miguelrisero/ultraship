@@ -102,7 +102,7 @@ Mutation proof runs after merge; the required real-browser UI check runs before 
 
 ## Boundaries
 
-A protected mutation row change follows the [lane-owned row route](../../agents/driver.md#lane-owned-row-route): an identical mutant edit and an independent not-weaker review at the exact head.
+A protected mutation row change follows the [lane-owned row route](../../agents/driver.md#lane-owned-row-route): a re-anchor keeps an identical mutant, and every change gets an independent not-weaker review at the exact head.
 
 ### Same-strength adaptations
 
@@ -111,7 +111,7 @@ When the PR's own change removes, moves or rewrites a row's mutant site, the too
 The `--adapt` route also covers a row whose designated test the PR deleted or renamed while the mutant re-anchors unchanged; the packet repeats the derived `old` and `new` and changes only `test` or `failure_contains`.
 That route keeps the CoC decision, the independent not-weaker review at the exact head, exact-head anchor CI and the post-merge mutation proof.
 When an adapted row's new mutant targets the new code, that row is the follow-up row for the new code; when a row is retired because the PR deletes its target code, the PR adds a separate row for the replacement code, or, when a frozen CoC decision lists the row under `retire_without_replacement`, states in the PR body that none exists, with the base file and line of the deleted code.
-Apply the requirements below to manual edits.
+Apply the requirements below to manual edits outside the lane-owned row route.
 The same-strength route requires exact written CoC approval citing an already applicable verified owner-authority route.
 Existing independent council/Chief same-guarantee routes and owner-event grants remain unchanged and independently usable.
 Owner provenance follows the applicable loaded route; a CoC message alone supplies zero owner consent.
