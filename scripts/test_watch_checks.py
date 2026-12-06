@@ -21,13 +21,15 @@ case "$1 $2" in
   'pr view') case "$*" in *mergeable*) printf '%s\\n' "$STATE" ;; *) printf '%s\\n' "$VIEW" ;; esac ;;
   'pr checks') case "$*" in
       *--required*) printf '%s\\n' "$ROWS" ;;
-      *) [ -z "$CHECKS_FAIL" ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
+      *) echo checks >> "$CALLS.order"
+         [ -z "$CHECKS_FAIL" ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
          # LATER_ROWS: the rows of every poll after the first.
          rows="$ALL_ROWS"; [ -z "$LATER_ROWS" ] || [ ! -e "$CALLS.polled" ] || rows="$LATER_ROWS"; : > "$CALLS.polled"
          [ -n "$rows" ] || { echo "no checks reported on the 'feature' branch" >&2; exit 1; }
          printf '%s\\n' "$rows" ;;
     esac ;;
-  'api repos/example/repo/actions/runs?head_sha='*) [ "$ACTIVE" != FAIL ] || exit 1; printf '%s' "$ACTIVE" ;;
+  'api repos/example/repo/actions/runs?head_sha='*) echo runs >> "$CALLS.order"
+    [ "$ACTIVE" != FAIL ] || exit 1; printf '%s' "$ACTIVE" ;;
   'api repos/example/repo/branches/main/protection/required_status_checks')
     [ "$CLASSIC" != ERROR ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
     [ "$CLASSIC" != NOTPROTECTED ] || { echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1; }
@@ -67,6 +69,8 @@ esac
                                     env=env, capture_output=True, text=True, timeout=10)
             calls = directory / 'calls'
             result.run_reads = calls.read_text().splitlines() if calls.exists() else []
+            order = directory / 'calls.order'
+            result.order = order.read_text().split() if order.exists() else []
             return result
 
     def test_missing_required_aggregate_stays_pending(self):
@@ -99,17 +103,25 @@ esac
                     ('', '', 4, {}),
                     ('pending\tMerge Queue Gate\turl', 'Merge Queue Gate', 4, {}),
                     # An unfinished workflow run, a failed checks read, or a failed runs read stays pending.
-                    ('pass\tbuild\turl', '', 3, {'active': 'pending\tCI run\t\n'}),
+                    ('pass\tbuild\turl', '', 3, {'active': '5\tCI run\n'}),
+                    # A run whose reported checks are all ignored, such as a queue gate, holds nothing.
+                    ('pass\tbuild\turl\npending\tMerge Queue Gate\thttps://github.com/example/repo/actions/runs/9/job/1',
+                     'Merge Queue Gate', 0, {'active': '9\tQueue run\n'}),
+                    ('pass\tbuild\thttps://github.com/example/repo/actions/runs/9/job/2\n'
+                     'pending\tMerge Queue Gate\thttps://github.com/example/repo/actions/runs/9/job/1',
+                     'Merge Queue Gate', 3, {'active': '9\tQueue run\n', 'view': 'example/repo\tmain\tHEAD\ttrue\t7349'}),
                     ('', '', 3, {'checks_fail': '1'}),
                     ('pass\tbuild\turl', '', 3, {'active': 'FAIL'}),
                     # Checks that first report on a later poll are required, and the start bound waits for them.
                     ('', '', 0, {'later_rows': 'pass\tbuild\turl', 'start': '600', 'timeout': '600'}),
                     ('pass\tbuild\turl', '', 1, {'later_rows': 'pass\tbuild\turl\nfail\tlint\turl',
-                                                   'start': '600', 'timeout': '600', 'active': 'pending\tCI run\t\n'})):
+                                                   'start': '600', 'timeout': '600', 'active': '5\tCI run\n'})):
                 with self.subTest(classic=classic, all_rows=all_rows, ignore=ignore, extra=extra):
                     # The required-only read of an unprotected base reports nothing.
                     result = self.watch(classic=classic, rows='', all_rows=all_rows, ignore=ignore, **extra)
                     self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                    # A run complete at the runs read has all its check runs for the checks read after it.
+                    self.assertEqual(result.order[:2], ['runs', 'checks'])
                     if code == 4:
                         self.assertIn('WATCH_CHECKS_IGNORE removed every required context' if ignore
                                       else 'the base requires no check and the head reports none', result.stdout)

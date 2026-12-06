@@ -24,7 +24,8 @@ if [ -z "$repo" ] || [ -z "$base" ]; then
   echo "cannot determine required contexts: PR base is missing"
   exit 4
 fi
-# Read both protection sources once. Each poll reads the merge state and the checks once each.
+# Read both protection sources once. Each poll reads the merge state and the checks once each,
+# and on a base that requires no check, the head's workflow runs once.
 # On a ready PR it reads the ready event list once until it succeeds. Each poll reads each green Actions run once,
 # and the jobs of a run created before that event once.
 err="$(mktemp)"
@@ -95,8 +96,14 @@ while :; do # bound: the start and remaining deadlines exit the loop
   fi
   : >"$skips"
   status=0
-  rows="$(gh pr checks "$pr" ${required_flag:+"$required_flag"} --json bucket,name,link --jq '.[] | [.bucket, .name, .link] | @tsv' 2>"$err")" || status=$?
   active=
+  if [ -n "$every" ]; then
+    # Read runs before checks: a run that is complete here has all its check runs for the read below.
+    active="$(gh api "repos/$repo/actions/runs?head_sha=$head&per_page=100" \
+      --jq '.workflow_runs[] | select(.status != "completed") | "\(.id)\t\(.name) run"' 2>/dev/null)" ||
+      active=$'0\tworkflow runs read'
+  fi
+  rows="$(gh pr checks "$pr" ${required_flag:+"$required_flag"} --json bucket,name,link --jq '.[] | [.bucket, .name, .link] | @tsv' 2>"$err")" || status=$?
   if [ -n "$every" ]; then
     # A failed read stays pending; gh's "no checks reported" error means the head has no check yet.
     if [ "$status" -ne 0 ] && [ -z "$rows" ] && ! grep -q 'no checks reported' "$err"; then
@@ -104,10 +111,12 @@ while :; do # bound: the start and remaining deadlines exit the loop
     fi
     shown="$(cut -f2 <<<"$rows" | sed '/^$/d')"
     required="$(unignored <<<"$shown" | sort -u)"
-    # A workflow run that has not finished can still add checks.
-    active="$(gh api "repos/$repo/actions/runs?head_sha=$head&per_page=100" \
-      --jq '.workflow_runs[] | select(.status != "completed") | "pending\t\(.name) run\t"' 2>/dev/null)" ||
-      active=$'pending\tworkflow runs read\t'
+    # An unfinished run can still add checks; a run whose reported checks are all ignored holds nothing.
+    active="$(while IFS=$'\t' read -r id name; do
+      [ -n "$id" ] || continue
+      linked="$(awk -F'\t' -v run="/actions/runs/$id/" 'index($3 "/", run) {print $2}' <<<"$rows")"
+      if [ -z "$linked" ] || [ -n "$(unignored <<<"$linked")" ]; then printf 'pending\t%s\t\n' "$name"; fi
+    done <<<"$active")"
   fi
   # Each run is read at most once per poll.
   rows="$(declare -A verdict=()

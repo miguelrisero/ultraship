@@ -2,13 +2,13 @@
 
 ## GitHub quota
 
-CI snapshots use GraphQL `gh pr checks` or `gh pr view`. The required-context checker reads classic required status checks and branch rules once at startup to determine the required contexts.
+CI snapshots use GraphQL `gh pr checks` or `gh pr view`. On a base branch that requires no check, `watch-checks.sh` also reads the head's workflow runs once per poll through REST `actions/runs?head_sha`. The required-context checker reads classic required status checks and branch rules once at startup to determine the required contexts.
 Limit each polling reader to at most once every 5 minutes per PR, including reader handoffs. Run one CI reader at a time during babysit, including Better Review reads and `watch-checks.sh`.
 One-shot completion-gate reads in `skills/ship/SKILL.md` are exempt from this polling cadence. Never use `gh run watch`, a check-runs loop, job polling, or repeated status comments.
 Read one failed log once per failure with `gh run view <run-id> --log-failed`. Read a merge queue from its own `/mq/queue` endpoint where the repository has one.
 Every GitHub wait runs `gh-wait`, short for `bash "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/gh-wait"`, with Bash `run_in_background: true`. Start the wait once, end the turn, and let its exit notification wake you.
 
-- `gh-wait checks <PR> <start-seconds> <remaining-seconds>`: required CI. It runs `watch-checks.sh` with the same arguments, which reads every 300 seconds and waits only for required contexts, or for every reported check when the base branch requires none, and keeps its exit code.
+- `gh-wait checks <PR> <start-seconds> <remaining-seconds>`: required CI. It runs `watch-checks.sh` with the same arguments, which reads every 300 seconds and waits only for required contexts, or for every reported check when the base branch requires none, where an unfinished workflow run also keeps the wait pending, and keeps its exit code.
 - `gh-wait check <PR> <context-name> [--after <trigger time>]`: one named check on the PR's current head. Its first read comes one interval after the start, or at the end of the whole timeout when that is shorter. An absent or pending check keeps the wait open. With `--after`, a check that started before that time counts as absent. Every final result except success, including `neutral`, `skipping` and `cancel`, exits 1.
 - `gh-wait run --workflow <file> --commit <head> -R <repo>`: the latest run of a workflow at a head, including a run that has not started yet. `gh-wait run <run-id> -R <repo>` waits for a known run.
 - `gh-wait merged <PR>`: the merge after `/merge`.
