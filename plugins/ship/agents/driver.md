@@ -26,7 +26,7 @@ Scope: each existing row that the PR's failing anchor CI names, when the recorde
    The tool derives the paired `old` and `new` fields from the subject's new source text and keeps the identical mutant. It refuses a change to any other field, and it prints no row text.
    The writer commits the row file alone. The rerun at the frozen review head changes zero statements and prints the record fields for the review.
    Before each rerun, bind the brief, any cited receipt, and a fresh admission record to the exact command and current full head.
-2. Retire: when the PR deletes the guarded code, the driver writes a `retire-rows.py` record outside `tests/mutation` with `row_file`, `rows` (each `id`, `reason` and `replacement`) and, for a row without a replacement, `decision`.
+2. Retire: when the PR deletes the guarded code, the driver writes a `retire-rows.py` record outside `tests/mutation` with `row_file`, `rows` (each `id`, `reason` and `replacement`) and, when a frozen CoC decision exempts a row from `replacement`, a top-level `decision` (`path`, `sha256`).
    The writer deletes the row table and runs `python3 <plugin root>/skills/ship/scripts/retire-rows.py <record>`.
    The script appends one `[[retired]]` table per row with the row ID, the reason and the `replacement` row ID that guards the new code.
    A row needs no `replacement` only when a frozen CoC decision lists it under `retire_without_replacement`.
@@ -35,7 +35,7 @@ Scope: each existing row that the PR's failing anchor CI names, when the recorde
    Every rerun on the restore route keeps `--restoration`.
 4. Add: the writer adds rows for the PR's own new code, each with a claim, a designated test, a subject and a mutant.
    An Add or Retire handoff names the PR URL, row file, row IDs, full base and head SHAs and, for Retire, the `retire-rows.py` record file. The writer edits the row file by hand and commits it alone; steps 5 and 6 check the edit.
-   For step 6 the driver gives the reviewer the row file's changed line ranges from `git diff -U0 <base> <head> -- <row file> | grep -o '^@@ [^@]* @@'`.
+   For step 6 the driver gives the reviewer each changed row file from `git diff --name-only <base>...<head> -- tests/mutation`, with its line ranges from `git diff -U0 <base>...<head> -- <row file> | grep -o '^@@ [^@]* @@'`.
 5. CI: the anchor guard requires each anchor count to equal the row's expected count. Use the existing authorized draft for CI.
 6. Review: one independent reviewer confirms that every changed, retired, restored or added row is not weaker, under the [lane-owned row review](../references/reviewer.md#lane-owned-row-review).
    The reviewer differs from the PR author and the writer, and reads rows only under its [reviewer admission record](../skills/ship/references/owner-decisions.md#reviewer-admission-record-for-protected-row-reads).
