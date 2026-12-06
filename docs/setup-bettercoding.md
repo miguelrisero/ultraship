@@ -1,16 +1,17 @@
 # Run chief and ship in BetterCoding
 
-[BetterCoding](https://github.com/miguelrisero/bettercoding) runs coding agent sessions in isolated workspaces.
+BetterCoding runs coding agent sessions in isolated workspaces.
+It ships as [Patricia Coding](https://github.com/bettergroupinc/patricia-coding), a private repository.
 Each workspace has its own directory, Git worktrees, branches, agent sessions, and terminal.
 
 ## Install
 
-Refer to the [BetterCoding README](https://github.com/miguelrisero/bettercoding#readme) for prerequisites.
-To run it from source:
+Refer to the [Patricia Coding prerequisites](https://github.com/bettergroupinc/patricia-coding/blob/main/app/bettercoding/README.md#prerequisites).
+To run it from source, your GitHub account needs access to `bettergroupinc/patricia-coding`:
 
 ```bash
-git clone https://github.com/miguelrisero/bettercoding
-cd bettercoding
+git clone https://github.com/bettergroupinc/patricia-coding.git
+cd patricia-coding/app/bettercoding
 pnpm i
 pnpm run dev
 ```
@@ -26,7 +27,7 @@ BetterCoding creates these items in each workspace directory:
 The hygiene rules tell agents to keep every file inside the workspace and to put scratch work in `.scratch/`.
 
 Set `BC_WORKTREE_BASE` to select the parent directory of the workspaces.
-On Linux, the default is `/var/tmp/bettercoding`.
+On Linux, the default is `/var/tmp/bettercoding`, and `/var/tmp/bettercoding-dev` for a debug build such as `pnpm run dev`.
 
 ## Rules for chief and ship
 
