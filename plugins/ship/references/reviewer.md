@@ -46,6 +46,7 @@ For each restored row, also confirm `restoration_base_equal=true` and `restorati
 For each retired row, confirm that the PR deletes the guarded code.
 Confirm that its `[[retired]]` table names a `replacement` row that guards the new code at least as tightly, or that a frozen CoC decision retires it without one.
 For each added row, confirm its claim, designated test, subject and mutant, and that the test detects the claimed violation.
+For Add and Retire, confirm that every changed line range in the brief lies inside a named row or `[[retired]]` table.
 Require a passing anchor guard run at the frozen head. Read no file under `.git`.
 Return a blocking finding for an unapproved changed claim, mutant or test, or a weaker row. The CoC decides those rows.
 Report only paths, row IDs, fields and content-free findings. Quote no row text.

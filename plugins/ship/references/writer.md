@@ -92,7 +92,7 @@ A checkpoint grants zero test execution authority; apply the execution admission
 
 Use the [lane-owned row route](../agents/driver.md#lane-owned-row-route) for a row the lane's own diff breaks. Verify the owner's standing grant directly. Follow the [writer handoff](../skills/ship/references/owner-decisions.md#row-re-anchor-tool-admission-record). Match the exact admitted command and full head to the brief. If the brief cites a frozen scope receipt, verify its trusted path, digest, PR, row file, row ID, full head, command, and approver.
 
-The tool derives the replacement bytes. Keep replacement bytes out of the brief and receipt. Use only the admitted command for a tool-only edit. On Add or Retire, follow the driver's step 4 handoff, which needs no admission record. Keep the mutant edit identical and obtain independent not-weaker review at the exact head. Preserve session restrictions and tool denials.
+The tool derives the replacement bytes. Keep replacement bytes out of the brief and receipt. Use only the admitted command for a tool-only edit, and keep the mutant edit identical. Obtain independent not-weaker review at the exact head. On Add or Retire, follow the driver's step 4 handoff, which needs no admission record. Preserve session restrictions and tool denials.
 
 ### Same-strength adaptations
 
