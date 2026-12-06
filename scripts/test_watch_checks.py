@@ -29,7 +29,7 @@ case "$1 $2" in
          printf '%s\\n' "$rows" ;;
     esac ;;
   'api repos/example/repo/actions/runs?head_sha='*) echo runs >> "$CALLS.order"
-    [ "$ACTIVE" != FAIL ] || exit 1; printf '%s' "$ACTIVE" ;;
+    [ "$ACTIVE" != FAIL ] || exit 1; for arg; do jq_filter="$arg"; done; printf '%s' "$ACTIVE" | jq -r "$jq_filter" ;;
   'api repos/example/repo/branches/main/protection/required_status_checks')
     [ "$CLASSIC" != ERROR ] || { echo 'gh: Server Error (HTTP 502)' >&2; exit 1; }
     [ "$CLASSIC" != NOTPROTECTED ] || { echo 'gh: Branch not protected (HTTP 404)' >&2; exit 1; }
@@ -60,7 +60,7 @@ esac
             env = {**os.environ, 'PATH': f'{directory}{os.pathsep}{os.environ["PATH"]}',
                    'CLASSIC': classic, 'RULES': rules, 'ROWS': rows, 'WATCH_CHECKS_IGNORE': ignore,
                    'ALL_ROWS': rows if all_rows is None else all_rows, 'LATER_ROWS': later_rows or '',
-                   'ACTIVE': active, 'CHECKS_FAIL': checks_fail,
+                   'ACTIVE': active or '{"workflow_runs": []}', 'CHECKS_FAIL': checks_fail,
                    'VIEW': view, 'EVENTS': events, 'RUNS': runs, 'SKIPPED': skipped,
                    'EVENTS_FAIL_ONCE': events_fail_once,
                    'STATE': state,
@@ -103,19 +103,23 @@ esac
                     ('', '', 4, {}),
                     ('pending\tMerge Queue Gate\turl', 'Merge Queue Gate', 4, {}),
                     # An unfinished workflow run, a failed checks read, or a failed runs read stays pending.
-                    ('pass\tbuild\turl', '', 3, {'active': '5\tCI run\n'}),
+                    ('pass\tbuild\turl', '', 3, {'active': '{"workflow_runs": [{"id": 5, "name": "CI", "status": "in_progress", "conclusion": null}, {"id": 4, "name": "Lint", "status": "completed", "conclusion": "success"}]}'}),
                     # A run whose reported checks are all ignored, such as a queue gate, holds nothing.
                     ('pass\tbuild\turl\npending\tMerge Queue Gate\thttps://github.com/example/repo/actions/runs/9/job/1',
-                     'Merge Queue Gate', 0, {'active': '9\tQueue run\n'}),
+                     'Merge Queue Gate', 0, {'active': '{"workflow_runs": [{"id": 9, "name": "Queue", "status": "queued", "conclusion": null}]}'}),
                     ('pass\tbuild\thttps://github.com/example/repo/actions/runs/9/job/2\n'
                      'pending\tMerge Queue Gate\thttps://github.com/example/repo/actions/runs/9/job/1',
-                     'Merge Queue Gate', 3, {'active': '9\tQueue run\n', 'view': 'example/repo\tmain\tHEAD\ttrue\t7349'}),
+                     'Merge Queue Gate', 3, {'active': '{"workflow_runs": [{"id": 9, "name": "Queue", "status": "queued", "conclusion": null}]}', 'view': 'example/repo\tmain\tHEAD\ttrue\t7349'}),
                     ('', '', 3, {'checks_fail': '1'}),
                     ('pass\tbuild\turl', '', 3, {'active': 'FAIL'}),
+                    # A cancelled run, such as a concurrency cancel, adds no row.
+                    ('pass\tbuild\turl', '', 0, {'active': '{"workflow_runs": [{"id": 6, "name": "CI", "status": "completed", "conclusion": "cancelled"}]}'}),
+                    # A run that failed at startup reports no check, so the runs read fails the wait.
+                    ('pass\tbuild\turl', '', 1, {'active': '{"workflow_runs": [{"id": 7, "name": "Deploy", "status": "completed", "conclusion": "startup_failure"}, {"id": 6, "name": "CI", "status": "completed", "conclusion": "cancelled"}]}'}),
                     # Checks that first report on a later poll are required, and the start bound waits for them.
                     ('', '', 0, {'later_rows': 'pass\tbuild\turl', 'start': '600', 'timeout': '600'}),
                     ('pass\tbuild\turl', '', 1, {'later_rows': 'pass\tbuild\turl\nfail\tlint\turl',
-                                                   'start': '600', 'timeout': '600', 'active': '5\tCI run\n'})):
+                                                   'start': '600', 'timeout': '600', 'active': '{"workflow_runs": [{"id": 5, "name": "CI", "status": "in_progress", "conclusion": null}, {"id": 4, "name": "Lint", "status": "completed", "conclusion": "success"}]}'})):
                 with self.subTest(classic=classic, all_rows=all_rows, ignore=ignore, extra=extra):
                     # The required-only read of an unprotected base reports nothing.
                     result = self.watch(classic=classic, rows='', all_rows=all_rows, ignore=ignore, **extra)
