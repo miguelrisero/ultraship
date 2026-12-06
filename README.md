@@ -49,7 +49,7 @@ Use `/ship:ship <task>` alone for one task. Full mode adds a plan, a high panel,
 | Chief | session model (`claude-opus-5-5`) | — | — |
 | Driver | `claude-opus-5-5` | xhigh | `gpt-6.2-sol` (xhigh), at low Claude quota only |
 
-Reviewer and researcher Sonnet fallbacks run `claude-sonnet-5-5` at effort high. Opus never runs at effort max. Sol runs `gpt-6.2-sol` at explicit effort xhigh. A Sol seat with no output for 10 minutes is unavailable. The full roster, with panels, is in [`plugins/ship/skills/ship/references/roster.md`](plugins/ship/skills/ship/references/roster.md).
+Reviewer and researcher Sonnet fallbacks run `claude-sonnet-5-5` at effort high. Opus never runs at effort max. Sol runs `gpt-6.2-sol` at explicit effort xhigh. A Sol seat that is silent for 10 minutes, with no tool call running, is unavailable. The full roster, with panels, is in [`plugins/ship/skills/ship/references/roster.md`](plugins/ship/skills/ship/references/roster.md).
 
 ## Panels
 

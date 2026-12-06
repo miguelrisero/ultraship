@@ -1,6 +1,6 @@
 # Agent roster
 
-Dispatch the scoped name. Leave the Agent `model` field unset. On an unavailable agent, dispatch the next entry in the chain and record it on the run board. A Sol seat with no output for 10 minutes is unavailable: stop it and dispatch the next entry in its chain. If all admitted writer or planner seats are unavailable, retain the task as pending and report the missing seat. A panel with a missing seat and no fallback is incomplete.
+Dispatch the scoped name. Leave the Agent `model` field unset. On an unavailable agent, dispatch the next entry in the chain and record it on the run board. A Sol seat that sends no message and starts no tool call for 10 minutes, with no tool call still running, is unavailable: stop it and dispatch the next entry in its chain. If all admitted writer or planner seats are unavailable, retain the task as pending and report the missing seat. A panel with a missing seat and no fallback is incomplete.
 
 Select the plan class before each planning attempt. Within one attempt, stop at the first available seat or at the end of the chain, and never revisit a seat. A rework attempt starts again at the first seat of its class.
 When every planner in the class's chain is unavailable, run the optional [Neon seat](neon-seat.md) as the last planner fallback before you retain the task as pending.
@@ -31,7 +31,7 @@ When every planner in the class's chain is unavailable, run the optional [Neon s
 
 `claude-sonnet-5-5` at effort high is the last entry in the reviewer and researcher chains that list it. Opus agents never run at effort max. Sol agents run `gpt-6.2-sol` at explicit effort xhigh.
 
-Under a runway alarm (Claude under 2 hours), the Opus research, slice review, fix read and closing pass seats take their fallback chain and the ledger records the substitution. Panels keep their seats. Work never stops for quota.
+Under a runway alarm (Claude under 2 hours), the Opus research, triage, slice review, selection, fix read, closing pass and breaker seats take their fallback chain and the ledger records the substitution. Panels keep their seats. Work never stops for quota.
 
 ## Tools
 

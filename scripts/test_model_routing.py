@@ -79,6 +79,7 @@ class ImportantPlanningContractTests(unittest.TestCase):
         self.assertIn('Follow the normal planner chain in the [roster](roster.md).', self.plan)
         goal = (self.ship / 'skills/ship/references/goal.md').read_text()
         self.assertIn('Start normal plans with ship:planner--opus.', goal)
+        self.assertIn('Use ship:writer--opus for code', goal)
         self.assertIn('Start important and P0 plans with ship:planner--fable52.', goal)
         fable = checks.frontmatter((self.ship / 'agents/planner--fable52.md').read_text())
         self.assertTrue(fable['description'].startswith('First planner for important and P0 plans,'))
@@ -186,7 +187,8 @@ class ModelRoutingTests(unittest.TestCase):
         for name in ('planner--opus', 'writer--opus', 'triage--opus'):
             opus = checks.frontmatter((ship / 'agents' / (name + '.md')).read_text())
             self.assertEqual((opus['model'], opus['effort']), ('claude-opus-5-5', 'xhigh'))
-        self.assertIn('A Sol seat with no output for 10 minutes is unavailable: '
+        self.assertIn('A Sol seat that sends no message and starts no tool call for 10 minutes, '
+                      'with no tool call still running, is unavailable: '
                       'stop it and dispatch the next entry in its chain.', roster)
         writer, base = ((ship / 'agents' / (name + '.md')).read_text() for name in ('writer--sol', 'writer--opus'))
         fields, base_fields = checks.frontmatter(writer), checks.frontmatter(base)
