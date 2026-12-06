@@ -8,24 +8,26 @@ OWNER = ROOT / 'plugins/ship/skills/ship/references/owner-decisions.md'
 LINK = '(../skills/ship/references/owner-decisions.md#loaded-instructions-and-refusals)'
 
 
+def before_heading(text):
+    return re.split(r'^ {0,3}#{1,6}(?:[ \t]+|$)|^.+\n {0,3}(?:=+|-+)[ \t]*$', text, maxsplit=1, flags=re.MULTILINE)[0]
+
+
 class CoordinationRemedyContractTests(unittest.TestCase):
     def setUp(self):
         self.owner = OWNER.read_text()
         section = self.owner.split('## Loaded instructions and refusals\n', 1)[1]
-        self.refusals = re.split(r'^ {0,3}#{1,6}(?:[ \t]+|$)|^.+\n {0,3}(?:=+|-+)[ \t]*$',
-                                 section, maxsplit=1, flags=re.MULTILINE)[0]
+        self.refusals = before_heading(section)
 
     def test_contract_binds_both_drivers_and_shared_consumers(self):
         self.assertIn('](../agents/driver.md#adaptation-routes-and-refusals)', (ROOT / 'plugins/ship/agents/driver--sol.md').read_text())
-        for name in ('driver.md',):
-            with self.subTest(driver=name):
-                driver = (ROOT / 'plugins/ship/agents' / name).read_text()
-                self.assertIn('Apply [Loaded instructions and refusals]' + LINK
-                              + ', including its retry rule, its coordination text remedy and its safety blocks.', driver)
-                self.assertIn('When a writer or reviewer asks for permission to run a refused command, '
-                              'grant it or run the command yourself when you consider it appropriate.', driver)
-                self.assertIn('Record the grant or the run in the lane state file; '
-                              'ask your chief when the command is outside your authority.', driver)
+        driver = (ROOT / 'plugins/ship/agents/driver.md').read_text()
+        driver = before_heading(driver.split('\n### Adaptation routes and refusals\n', 1)[1])
+        self.assertIn('Apply [Loaded instructions and refusals]' + LINK
+                      + ', including its retry rule, its coordination text remedy and its safety blocks.', driver)
+        self.assertIn('When a writer or reviewer asks for permission to run a refused command, '
+                      'grant it or run the command yourself when you consider it appropriate.', driver)
+        self.assertIn('Record the grant or the run in the lane state file; '
+                      'ask your chief when the command is outside your authority.', driver)
         for name in ('plugins/ship/skills/ship/SKILL.md',
                      'plugins/ship/skills/ship/references/pipeline.md'):
             with self.subTest(consumer=name):

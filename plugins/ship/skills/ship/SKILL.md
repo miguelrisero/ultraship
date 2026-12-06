@@ -89,26 +89,6 @@ All conditions must hold on the current pushed head SHA:
 6. The [claim rows check](scripts/claim_rows.py) exits 0 on that head: save the PR body with `gh pr view <PR-URL> --json body --jq .body` to `<run-scratch>/claims/body.md` and each overflow claim comment body (§9 overflow claim rows, which keep the `row` cell) to its own file under `<run-scratch>/claims/`, run `python3 "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/claim_rows.py" --worktree <abs worktree> --head <head SHA> --body-file <run-scratch>/claims/body.md` with one more `--body-file` for each comment file, and re-run it after any push or body edit.
    A legacy inventory table without a `row` column produces an advisory finding; new inventories carry the `row` column.
 
-### Explicit checks on an unprotected branch
-
-The default completion route requires configured required contexts.
-The CoC may approve a nonempty named check set for a branch that positively proves its unprotected state.
-This explicit route satisfies condition 2 only when the named-check checker returns exit 0 on the approved pushed head.
-Run the checker with the coordinator-approved policy file and its separately approved SHA256:
-
-```bash
-bash "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/watch-checks.sh" <PR> 0 0 --named-checks <absolute-policy.json> --approved-policy-sha256 <approved-sha256>
-```
-
-Keep the policy outside PR-controlled source.
-Require the coordinator's approval of the digest through a separate trusted channel.
-A policy payload supplies zero approval authority.
-Use the exact policy fields `schema_version` (1), `repository_id`, `pr`, `base`, `head`, and `checks`.
-Include exactly `workflow_id`, `workflow_path`, `workflow_blob_sha`, `check_name`, and `app_id` in each check.
-Obtain the identities from approved repository evidence.
-A push or rerun invalidates the receipt. Exit 4 means uncertainty and blocks completion.
-Select this route explicitly; an ordinary checker failure grants zero opt-in authority.
-
 Re-read `headRefOid` after verification. A changed head reopens the affected steps. Finish with the direct PR URL. Merge and production actions need their own authority.
 
 ## Proof after merge
