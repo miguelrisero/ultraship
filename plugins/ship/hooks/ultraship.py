@@ -2964,8 +2964,9 @@ def pr_comment_body_removed(command):
 
 WATCH_CHECKS = Path(__file__).resolve().parents[1] / 'skills/ship/scripts/watch-checks.sh'
 MERGE_LINE = re.compile(r'(?im)^[\s\ufeff]*/merge(?:\s|$)')
-MERGE_REPLY = (' Post an ordinary reply in a lone command with `--body-file <absolute path>`:'
-               ' a pipe, `;`, `&&` or `$(...)` in the command makes the hook treat the body as `/merge`.')
+MERGE_REPLY = (' Post an ordinary reply as one lone command with a literal absolute `--body-file` path.'
+               ' The hook treats the body as `/merge` after `|`, `;`, `&`, `&&`, `||`, a newline, an input redirect,'
+               ' `$(...)` or a backtick in the command, or `$` or a glob in the path.')
 MERGE_WAIT = ' Wait until the PR is ready and its required checks are green, then post `/merge` again.' + MERGE_REPLY
 MERGE_UNPARSED = ('the hook could not parse the PR number and repository of a `/merge` comment. '
                   'Name the PR by URL, or add `--repo`, and post the comment again.' + MERGE_REPLY)

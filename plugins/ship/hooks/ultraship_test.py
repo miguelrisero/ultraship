@@ -413,10 +413,12 @@ class MergeCommentGateTests(unittest.TestCase):
         merge.write_text('/merge fix(x): y\n')
         self.assertEqual(self.pre(f'gh pr comment {url} --body-file {review}'), {})
         self.assertEqual(self.calls, [])
-        lone = 'in a lone command with `--body-file <absolute path>`: a pipe, `;`, `&&` or `$(...)`'
+        lone = 'one lone command with a literal absolute `--body-file` path. The hook treats the body as `/merge`'
         for command, reason in (
                 (f'gh pr comment {url} --body-file {merge}', 'o/r#7 is a draft'),
                 (f'gh pr comment {url} --body-file {review} 2>&1 | tail -1', 'o/r#7 is a draft'),
+                (f'gh pr comment {url} --body-file review.md', 'o/r#7 is a draft'),
+                (f'gh pr comment {url} --body-file "$HOME/review.md"', 'o/r#7 is a draft'),
                 (f'cd {self.home}; gh pr comment 7 --body-file review.md', 'could not parse the PR number')):
             with self.subTest(command=command):
                 self.assertIn(lone, self.assert_refused(command, reason, wait=reason != 'could not parse the PR number'))
