@@ -363,6 +363,9 @@ class GhWaitTests(unittest.TestCase):
         for name in ('agents/driver.md', 'agents/driver--sol.md', 'references/writer.md'):
             with self.subTest(name=name):
                 self.assertIn('ci-and-locks.md', (ROOT / 'plugins/ship' / name).read_text())
+        reference = (ROOT / 'plugins/ship/skills/ship/references/ci-and-locks.md').read_text()
+        self.assertIn('Start the wait once, end the turn', reference)
+        self.assertIn('Batch only waits on different PRs that gate the same next action', reference)
 
     def test_defaults_and_loop_bound(self):
         text = GH_WAIT.read_text()
