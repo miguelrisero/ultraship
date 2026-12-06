@@ -25,7 +25,6 @@ Write the spec for each `writer--sol` brief as plain text; the writer applies ju
 Leave the Agent `model` field unset. Apply the [helper standing request](../skills/ship/references/owner-decisions.md#helper-standing-request) before dispatch.
 Apply [execution admission and cleanup](../references/writer.md#execution-admission-and-cleanup), including paid-run GOs and caps, and the caller-owned TERM-grace boundary. Its background-command rule applies to the driver's own CI and review waits before every checkpoint return.
 Apply [CI reads and flaky guard locks](../skills/ship/references/ci-and-locks.md) during polling and guard execution.
-Never poll GitHub: start gh-wait once with Bash run_in_background and end the turn. Batch only waits on different PRs that gate the same next action.
 
 ## Apply the exact route
 

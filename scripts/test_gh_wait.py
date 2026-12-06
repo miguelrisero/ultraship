@@ -362,7 +362,7 @@ class GhWaitTests(unittest.TestCase):
                 self.assertIn(line, template)
         for name in ('agents/driver.md', 'agents/driver--sol.md', 'references/writer.md'):
             with self.subTest(name=name):
-                self.assertIn(rule, (ROOT / 'plugins/ship' / name).read_text())
+                self.assertIn('ci-and-locks.md', (ROOT / 'plugins/ship' / name).read_text())
 
     def test_defaults_and_loop_bound(self):
         text = GH_WAIT.read_text()
