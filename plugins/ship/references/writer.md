@@ -71,8 +71,7 @@ Never return while a background command you started still runs; the harness keep
 Your return is your final report to the agent that started you.
 Before you return, wait for each such command in the foreground with a bound, such as `timeout <seconds> tail --pid=<pid> -f /dev/null`, or stop its process group under the boundary above.
 A driver may end a turn while a bounded wait from [CI reads and flaky guard locks](../skills/ship/references/ci-and-locks.md) runs, to receive its exit notification.
-A writer never waits on GitHub and never returns while its own background command runs. A driver that waits on GitHub applies the next rule.
-Never poll GitHub: start gh-wait once with Bash run_in_background and end the turn. Batch only waits on different PRs that gate the same next action.
+A writer never waits on GitHub.
 Any agent sends blockers for a running wait as messages and returns only after the wait ends.
 Give every wait loop a bound: `timeout <seconds>` on the whole loop, or a deadline or counter that exits the loop.
 Mark a shell loop that exits on its own deadline or counter with a `# bound: <reason>` comment on its loop line.
