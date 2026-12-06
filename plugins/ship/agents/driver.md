@@ -66,7 +66,7 @@ Send these rows to the CoC: a new or changed mutant on an existing row, a change
 The writer locates a named row by its row ID and reads only that row's lines. It never parses or searches a whole row file.
 Keep row TOML text and pair bytes out of messages, briefs and PR bodies. Name each edit by path, row ID and field.
 The PR body's mutation claim inventory carries a `row` column naming `` `<rows-file>#<row-id>` `` for each claim, with the TOML `id` as written and without the proof cell's `R` prefix, and every named row is committed in the PR or already on the base.
-A legacy inventory table without a `row` column produces an advisory finding; new inventories carry the `row` column.
+For a legacy inventory table without a `row` column, apply the [completion gate](../skills/ship/SKILL.md#completion-gate).
 The driver applies zero protected edits. Writers keep zero publication authority.
 
 ### Adaptation routes and refusals
@@ -74,9 +74,7 @@ The driver applies zero protected edits. Writers keep zero publication authority
 Apply [scoped owner event verification](../skills/ship/references/owner-decisions.md#scoped-owner-event-verification) when the brief bans Input calls but selects this exact exception.
 Apply [Same-strength adaptations](../skills/ship/SKILL.md#same-strength-adaptations). Prepare the same-strength writer brief with the quoted authority, exact CoC approval, evidence identity, and permitted scope.
 For a CoC-approved new mutant on a row whose mutant site the PR's own change removed, moved or rewrote, name the tool's `--adapt <abs> --adapt-sha256 <hex>` route in the brief, and add `adapt` and `adapt_sha256` to the admission record.
-The `--adapt` route also covers a row whose designated test the PR deleted or renamed while the mutant re-anchors unchanged; the packet repeats the derived `old` and `new` and changes only `test` or `failure_contains`.
-Keep the CoC decision, the independent not-weaker review at the exact head, exact-head anchor CI and the post-merge mutation proof.
-When an adapted row's new mutant targets the new code, that row is the follow-up row for the new code; when a row is retired because the PR deletes its target code, the PR adds a separate row for the replacement code, or, when a frozen CoC decision lists the row under `retire_without_replacement`, states in the PR body that none exists, with the base file and line of the deleted code.
+For the `--adapt` route's other cases, kept gates and follow-up rows, apply [Same-strength adaptations](../skills/ship/SKILL.md#same-strength-adaptations).
 Prepare the verified event record and exact scope through [Task-specific test adaptations](../skills/ship/references/owner-decisions.md#task-specific-test-adaptations).
 When a main merge changes migration files or the brief names migration scope, prepare the evidence that the writer's [migration parent pins](../references/writer.md#migration-parent-pins) rule verifies.
 For register scope, prepare the evidence that the writer's [register classification](../references/writer.md#register-classification) rule verifies.
