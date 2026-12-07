@@ -42,5 +42,30 @@ class StallWatchTests(unittest.TestCase):
         self.assertIn('cannot read', result.stderr)
 
 
+class HelperCloseTests(unittest.TestCase):
+    def test_every_driver_doc_and_brief_carries_the_helper_close_rule(self):
+        plugins = WATCH.parents[4]
+        section = (plugins / 'ship/skills/ship/references/ci-and-locks.md').read_text().split(
+            '\n## Helper close\n', 1)[1].split('\n## ', 1)[0]
+        for rule in ('TaskStop refuses a completed helper', 'before its final report', 'no follow-up',
+                     'read ListAgents', 'reuse until its last task', 'each sweep or timer wake', '30 minutes'):
+            with self.subTest(rule=rule):
+                self.assertIn(rule, section)
+        line = 'End every background job you started before your final report, then end your turn.\n'
+        safety = (plugins / 'ship/skills/ship/references/owner-decisions.md').read_text().split(
+            '## Helper standing request\n', 1)[1].split('```text\n', 1)[1].split('\n```', 1)[0]
+        template = (plugins / 'chief/skills/run/references/dispatch.md').read_text().split(
+            '## Brief template\n', 1)[1].split('```text\n', 1)[1].split('\n```', 1)[0]
+        for name, text in (('safety block', safety + '\n'), ('brief template', template + '\n')):
+            with self.subTest(brief=name):
+                self.assertIn(line, text)
+        for name, link in (('ship/agents/driver.md', '](../skills/ship/references/ci-and-locks.md#helper-close)'),
+                           ('ship/agents/driver--sol.md', '](../skills/ship/references/ci-and-locks.md#helper-close)'),
+                           ('ship/skills/ship/SKILL.md', '](references/ci-and-locks.md#helper-close)'),
+                           ('chief/skills/run/SKILL.md', '`skills/ship/references/ci-and-locks.md` Helper close section')):
+            with self.subTest(driver=name):
+                self.assertIn(link, (plugins / name).read_text())
+
+
 if __name__ == '__main__':
     unittest.main()

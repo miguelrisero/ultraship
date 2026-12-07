@@ -30,6 +30,7 @@ After a hook refusal, retry in another form when the refusal reason is fixed or 
 Never print a key value; never post outside bettergroupinc and miguelrisero.
 Never chain a glob listing into a write command.
 Never poll GitHub: start gh-wait once with Bash run_in_background and end the turn. Batch only waits on different PRs that gate the same next action.
+End every background job you started before your final report, then end your turn.
 ```
 A reviewer reports a refused call as blocked scope and continues other permitted scope.
 [Loaded instructions and refusals](#loaded-instructions-and-refusals) sets the retry rule and the ask-your-superior rule.

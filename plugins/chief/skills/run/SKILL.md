@@ -75,6 +75,7 @@ Apply the [verifier dispatch check](references/landing.md#verifier-dispatch-chec
 Leave the Agent `model` field unset. Fallback chains are in the ship plugin's `skills/ship/references/roster.md`. Record every substitution on the board.
 
 Nesting: chief → driver → writers and reviewers. Keep ship, panel, and review inline inside the driver.
+Close every driver and helper you start under the installed ship plugin's `skills/ship/references/ci-and-locks.md` Helper close section.
 
 ## Entry points
 

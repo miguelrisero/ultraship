@@ -34,6 +34,15 @@ After each background helper dispatch or SendMessage continuation, start `bash "
 - Exit 2: the watch cannot read the file. Correct the path and start a new watch. Keep the helper running. After a second exit 2 on the same path, record "watch unavailable" on the run board and start no new watch for that helper.
 - A second stall of the same helper after a resume: stop the helper, then start a fresh helper with the checkpoint or send a blocker to your chief.
 
+## Helper close
+
+ListAgents shows a helper as running while its turn or a background job it started still runs. TaskStop refuses a completed helper.
+
+- A helper ends every background job it started, such as a wait, a watch or a Monitor, before its final report, then ends its turn.
+- When a helper's final report arrives and you have no follow-up for it, stop its stall watch. In the same turn, read ListAgents and stop the helper with TaskStop if it still shows running.
+- Keep a helper that you will reuse until its last task ends, then close it the same way.
+- At each sweep or timer wake, read ListAgents. Stop with TaskStop each of your own helpers that shows running, has no pending task, and has no transcript write for 30 minutes (`stat -c %Y <Agent output_file>`).
+
 ## Flaky guard lock
 
 Run `python3 "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/lock-idle.py" <lock-file>` in the guard's PID namespace.
