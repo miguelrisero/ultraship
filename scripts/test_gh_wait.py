@@ -125,6 +125,11 @@ class GhWaitTests(unittest.TestCase):
         self.assertEqual(calls[0], 'pr_state snapshot 7')
         self.assertRegex(calls[1], r'^pr_state snapshot 7 --cache-since [0-9]+$')
         self.assertLessEqual(abs(int(calls[1].split()[-1]) - time.time()), 30)
+        # A failed first read leaves the next read live too.
+        result, calls = self.wait(['merged', '7'], {'snapshot': [TEMPORARY_READ, OPEN, OPEN, MERGED]})
+        self.assert_exit(result, 0, 'merged 7')
+        self.assertEqual(calls[:2], ['pr_state snapshot 7', 'pr_state snapshot 7'])
+        self.assertTrue(all(' --cache-since ' in call for call in calls[2:]), calls)
         result, _ = self.wait(['merged', '7'], {'snapshot': ['0|{"state":"CLOSED","checks":[]}']})
         self.assert_exit(result, 1, 'merged 7')
         result, calls = self.wait(['merged', '7'], {'snapshot': [OPEN]}, timeout='2')
@@ -155,6 +160,8 @@ class GhWaitTests(unittest.TestCase):
                             (1, 'HTTP 404: Not Found (https://api.github.com/repos/acme/geofence-connection-pool)'),
                             (1, 'could not find any workflows named timeout-check.yml'),
                             (1, "GraphQL: Could not resolve to a Repository with the name 'acme/eof-tools'."),
+                            (1, "GraphQL: Could not resolve to a Repository with the name 'acme/EOF'."),
+                            (1, 'HTTP 404: Not Found (https://api.github.com/repos/acme/EOF)'),
                             (1, 'no pull requests found for branch "fix-timeout"'),
                             (4, 'To get started with GitHub CLI, please run:  gh auth login'),
                             # pr_state.py exit 4 is hard even when a repository name reads like a temporary error.

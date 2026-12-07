@@ -27,9 +27,10 @@ After the reason, stderr has one line for each server answer that the reader ref
 The BetterCoding server cache is opt-in. `--cache-since <t>` makes the reader ask the server first. The server's PR monitor runs the query below once per open PR per cycle.
 A wait passes its own start time as `<t>`, so only its later reads can use the cache:
 
-- `gh-wait check` and `gh-wait merged`: the first read is live, and every later read passes the wait's start time.
-- `watch-checks.sh`, also through `gh-wait checks`: the first poll is live, and every later poll passes the script's start time. A single snapshot (`<PR> 0 0`) is always live.
-- `threads.sh`, `required` and the hook's `/merge` gate: always live.
+- `gh-wait check` and `gh-wait merged`: reads are live until one succeeds, and every later read passes the wait's start time.
+- `watch-checks.sh`, also through `gh-wait checks`: polls are live until one read succeeds, and every later poll passes the script's start time. A single snapshot (`<PR> 0 0`) is always live.
+- `threads.sh` and the hook's `/merge` gate: always live.
+- `required` never uses the server cache.
 
 `PR_STATE_SOURCE=github` skips the server cache and the required-context cache. The hook's `/merge` gate always sets it.
 `PR_STATE_CMD` names a fake reader for the tests of `watch-checks.sh`, `gh-wait` and `threads.sh`; the hook removes it.
@@ -38,16 +39,16 @@ The reader uses the server answer only when all of these are true:
 
 - A socket listens for `127.0.0.1:<port>`, and every such socket in `/proc/net/tcp` and `/proc/net/tcp6` belongs to the user.
 - The server answers 200 with JSON `{source, polled_at, head_sha, pull_request, rate_limit}`. `pull_request` is the raw `pullRequest` object of the query.
-- `polled_at` is RFC 3339 UTC, such as `2026-12-07T05:00:00Z` or `2026-12-07T05:00:00.123+00:00`.
+- `polled_at` is a real RFC 3339 UTC time, such as `2026-12-07T05:00:00Z` or `2026-12-07T05:00:00.123+00:00`.
 - `polled_at` is at or after `<t>`, at most 180 seconds old, and at most 5 seconds in the future.
-- Every field the snapshot needs is present, and no list has a next page.
+- Every field the snapshot needs is present, including the workflow name of every workflow run, and no list has a next page.
 - The PR URL and number match the request.
 
 Every other answer, including connection refused, 404, a body that is not JSON and a redirect, sends the read to GitHub.
 
 The server port is the first match of:
 
-1. `BC_BACKEND_URL`, which must be `http://127.0.0.1:<port>`.
+1. `BC_BACKEND_URL`, which must be `http://127.0.0.1:<port>` or `http://localhost:<port>`. The reader connects to `127.0.0.1:<port>` for both.
 2. The port in `${TMPDIR:-/tmp}/bettercoding/bettercoding.port`: JSON `{"main_port": N}` or a bare number.
 
 The access header is one line, `Authorization: Bearer <token>`, in `${BC_DATA_DIR:-$HOME/.local/share/bettercoding}/access-token.header`.

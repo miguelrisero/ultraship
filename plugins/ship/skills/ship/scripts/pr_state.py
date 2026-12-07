@@ -112,7 +112,9 @@ HARD, TEMPORARY = 4, 75
 # Fixed gh and GitHub phrases only: an error text also carries repository and branch names.
 TEMPORARY_TEXT = re.compile(r'HTTP 5[0-9]{2}|HTTP 429|rate limit|RATE_LIMITED|i/o timeout|connection (refused|reset)'
                             r'|internet connection|TLS handshake|unexpected EOF|something went wrong'
-                            r'|context deadline exceeded|Client\.Timeout|broken pipe|(?-i:\bEOF\b)', re.I)
+                            r'|context deadline exceeded|Client\.Timeout|broken pipe'
+                            # A bare EOF is the whole error message, as in `Post "<url>": EOF`, never a name.
+                            r'|(?-i:(?m:(?:^|: )EOF$))', re.I)
 # RFC 3339 UTC, such as 2026-12-07T05:00:00Z or 2026-12-07T05:00:00.123+00:00.
 POLLED_AT = re.compile(r'([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\.[0-9]{1,9})?(?:Z|\+00:00)')
 # `gh pr checks` buckets; every other state is pending.
@@ -161,10 +163,12 @@ def pr_reference(reference):
 
 
 def run_fields(run):
-    """The workflow run fields of a check run or a check suite; every field is None without a run."""
-    run = run or {}
-    return {'runId': run.get('databaseId'), 'runCreatedAt': run.get('createdAt'), 'runEvent': run.get('event'),
-            'workflow': (run.get('workflow') or {}).get('name')}
+    """The workflow run fields of a check run or a check suite; every field is None without a run.
+    A run without its workflow name raises KeyError, because checks would merge across workflows."""
+    if not run:
+        return {'runId': None, 'runCreatedAt': None, 'runEvent': None, 'workflow': None}
+    return {'runId': run['databaseId'], 'runCreatedAt': run['createdAt'], 'runEvent': run['event'],
+            'workflow': run['workflow']['name']}
 
 
 def check_rows(nodes):
@@ -286,8 +290,10 @@ def server_port():
             port = parts.port
         except ValueError:
             port = None
-        if parts.scheme != 'http' or parts.hostname != '127.0.0.1' or not port or parts.path.strip('/'):
-            raise Refused('BC_BACKEND_URL is not http://127.0.0.1:<port>')
+        # The reader connects to 127.0.0.1 for both names, so the listener check guards the connection.
+        if (parts.scheme != 'http' or parts.hostname not in ('127.0.0.1', 'localhost') or not port
+                or parts.path.strip('/')):
+            raise Refused('BC_BACKEND_URL is not http://127.0.0.1:<port> or http://localhost:<port>')
         return port
     text = private_text(Path(os.environ.get('TMPDIR') or '/tmp', 'bettercoding'), 'bettercoding.port')
     try:
@@ -344,7 +350,10 @@ def polled_time(value):
     match = POLLED_AT.fullmatch(value) if isinstance(value, str) else None
     if not match:
         raise Refused('polled_at is not an RFC 3339 UTC time')
-    moment = datetime.strptime(match[1], '%Y-%m-%dT%H:%M:%S').replace(tzinfo=timezone.utc)
+    try:
+        moment = datetime.strptime(match[1], '%Y-%m-%dT%H:%M:%S').replace(tzinfo=timezone.utc)
+    except ValueError:
+        raise Refused(f'polled_at {value} is not a real time') from None
     return moment.timestamp() + float(match[2] or 0)
 
 

@@ -191,10 +191,11 @@ class WatchChecksTests(unittest.TestCase):
         result = self.watch([outage, snapshot([check('pending', 'build')]), hard, snapshot([check('pass', 'build')])],
                             [outage, required('build')], start='900', timeout='900')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # Polls stay live until a read succeeds; only polls after the good read can use the server cache.
         snapshots = [call for call in result.calls if call.startswith('snapshot 7349')]
-        self.assertEqual(snapshots[0], 'snapshot 7349')
+        self.assertEqual(snapshots[:2], ['snapshot 7349', 'snapshot 7349'])
         self.assertEqual(len(snapshots), 4)
-        self.assertTrue(all(' --cache-since ' in call for call in snapshots[1:]), snapshots)
+        self.assertTrue(all(' --cache-since ' in call for call in snapshots[2:]), snapshots)
 
     def test_a_base_that_requires_no_check_requires_every_reported_check(self):
         unfinished = check('pending', 'Merge Queue Gate', run=9)

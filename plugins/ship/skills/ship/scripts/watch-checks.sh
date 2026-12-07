@@ -4,8 +4,8 @@
 # 4 when the base branch's required contexts cannot be determined, 5 when the PR branch conflicts,
 # so CI cannot start. A base branch that requires no check makes every check reported on the head required;
 # exit 4 when the head then reports none within the start timeout.
-# Each poll reads one pr_state.py snapshot (references/pr-state.md). The first poll reads live GitHub; a later poll
-# can use the BetterCoding server cache polled after this script started. A temporary read error (pr_state.py exit 75)
+# Each poll reads one pr_state.py snapshot (references/pr-state.md). Polls read live GitHub until one read succeeds;
+# a later poll can use the BetterCoding server cache polled after this script started. A temporary read error (exit 75)
 # retries at the next poll and never counts as "no checks started"; a hard error before the first good read exits 4.
 # After a good read, the output starts with `head <SHA>`, the head that the result judges.
 # Usage: watch-checks.sh <PR URL or number> [start-timeout-seconds] [timeout-seconds]
@@ -70,8 +70,6 @@ while :; do # bound: the start and remaining deadlines exit the loop
   : >"$skips"
   status=0
   snapshot="$("${reader[@]}" snapshot "$pr" ${cache[@]+"${cache[@]}"} 2>"$err")" || status=$?
-  # Later polls can use a server answer polled after this script started.
-  cache=(--cache-since "$started")
   [ "$status" -ne 0 ] || parsed="$(table <<<"$snapshot" 2>"$err")" || status=4
   if [ "$status" -ne 0 ]; then
     if [ "$status" -ne 75 ] && [ -z "$good" ]; then
@@ -81,6 +79,8 @@ while :; do # bound: the start and remaining deadlines exit the loop
     note="PR state read failed: $(reason)"
   else
     good=1
+    # After a good live read, later polls can use a server answer polled after this script started.
+    cache=(--cache-since "$started")
     IFS=$'\x1f' read -r repo base head draft mergeable merge_state ready startup unfinished \
       <<<"$(head -n 1 <<<"$parsed")"
     checks="$(tail -n +2 <<<"$parsed")"

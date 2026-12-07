@@ -1768,7 +1768,8 @@ class WriterRowMergeTests(unittest.TestCase):
 
 
 class PrStateReadTests(unittest.TestCase):
-    """The shared PR reader and the waits built on it pass every Bash guard; a writer still never waits."""
+    """The shared PR reader and the waits built on it pass every Bash guard. For a writer, the GitHub read-only rule
+    refuses `gh-wait` only in the variable-path form; the literal-path form passes."""
 
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()

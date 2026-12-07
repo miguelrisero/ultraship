@@ -300,12 +300,17 @@ class PrStateTests(unittest.TestCase):
                 ('no zone', recent[:-1], 0, 'github'),
                 ('space separator', recent.replace('T', ' '), 0, 'github'),
                 ('epoch number', now - 10, 0, 'github'),
-                ('missing', None, 0, 'github')):
+                ('missing', None, 0, 'github'),
+                # The pattern accepts these, but no calendar has them.
+                ('leap second', '2026-12-07T23:59:60Z', 0, 'github'),
+                ('February 30', '2026-02-30T00:00:00Z', 0, 'github')):
             with self.subTest(name=name):
                 server.answer(polled_at=polled_at)
                 self.queue('graphql', RECORDED)
                 self.assertEqual(self.snapshot(since=since)['source'], expected)
                 self.assertEqual('server cache refused' in self.stderr, expected == 'github', self.stderr)
+                if name in ('leap second', 'February 30'):
+                    self.assertIn(f'polled_at {polled_at} is not a real time', self.stderr)
 
     def test_unusable_server_answers_fall_back_to_github_with_one_reason_line(self):
         server = self.server()
@@ -319,7 +324,14 @@ class PrStateTests(unittest.TestCase):
         other['number'] = 1
         moved = recorded_pr()
         commit_of(moved)['oid'] = 'f00d'
+        # An answer from a query without `workflow { name }` would merge same-named jobs of two workflows.
+        old_check = recorded_pr()
+        del contexts(old_check)['nodes'][0]['checkSuite']['workflowRun']['workflow']
+        old_suite = recorded_pr()
+        del commit_of(old_suite)['checkSuites']['nodes'][0]['workflowRun']['workflow']
         for name, setup, reason in (
+                ('check run without a workflow name', lambda: server.answer(old_check), "KeyError 'workflow'"),
+                ('suite without a workflow name', lambda: server.answer(old_suite), "KeyError 'workflow'"),
                 ('stale', lambda: server.answer(age=181), 'older than 180 s'),
                 ('not found', lambda: setattr(server, 'status', 404), 'no usable answer: HTTPError'),
                 ('server error', lambda: setattr(server, 'status', 502), 'no usable answer: HTTPError'),
@@ -362,17 +374,29 @@ class PrStateTests(unittest.TestCase):
         self.assertEqual(self.snapshot(since=0)['source'], 'github')
         self.assertEqual(server.requests, [])
 
-    def test_server_url_must_name_127_0_0_1(self):
+    def test_server_url_must_name_127_0_0_1_or_localhost(self):
         server = self.server()
         server.answer()
-        for url in (f'http://localhost:{server.port}/', f'https://127.0.0.1:{server.port}',
+        # localhost names the port only: the reader connects to 127.0.0.1, which the listener check covers.
+        os.environ['BC_BACKEND_URL'] = f'http://localhost:{server.port}/'
+        self.assertEqual(self.snapshot(since=0)['source'], 'bettercoding')
+        self.assertTrue(server.requests[0][1].get('Authorization') == TOKEN, 'the access header did not arrive')
+        other = os.getuid() + 1
+        tables = {'tcp': TABLE_HEADER + socket_line('0100007F', server.port, uid=other), 'tcp6': TABLE_HEADER}
+        server.requests.clear()
+        with patch.object(pr_state, 'socket_tables', return_value=tables):
+            self.queue('graphql', RECORDED)
+            self.assertEqual(self.snapshot(since=0)['source'], 'github')
+        self.assertEqual(server.requests, [])
+        for url in (f'https://127.0.0.1:{server.port}', f'http://example.com:{server.port}',
                     f'http://127.0.0.1:{server.port}/api', 'http://127.0.0.1'):
             with self.subTest(url=url):
                 os.environ['BC_BACKEND_URL'] = url
                 self.queue('graphql', RECORDED)
                 self.assertEqual(self.snapshot(since=0)['source'], 'github')
                 self.assertEqual(server.requests, [])
-                self.assertIn('BC_BACKEND_URL is not http://127.0.0.1:<port>', self.stderr)
+                self.assertIn('BC_BACKEND_URL is not http://127.0.0.1:<port> or http://localhost:<port>',
+                              self.stderr)
 
     def test_server_port_comes_from_bc_backend_url_or_the_port_file(self):
         server = self.server()
@@ -533,6 +557,8 @@ class PrStateTests(unittest.TestCase):
                    'errors': [{'type': 'NOT_FOUND', 'message': 'Could not resolve to a Repository'}]}
         named = {'data': None, 'errors': [{'type': 'NOT_FOUND', 'message':
                                            "Could not resolve to a Repository with the name 'acme/eof-tools'."}]}
+        upper = {'data': None, 'errors': [{'type': 'NOT_FOUND', 'message':
+                                           "Could not resolve to a Repository with the name 'acme/EOF'."}]}
         for answer, code in (
                 ((1, '', 'gh: Server Error (HTTP 502)'), 75), ((1, '', 'HTTP 429: Too Many Requests'), 75),
                 ((1, '', 'HTTP 403: API rate limit exceeded for user'), 75), ((1, json.dumps(rate_limited), ''), 75),
@@ -544,7 +570,9 @@ class PrStateTests(unittest.TestCase):
                 (subprocess.TimeoutExpired(['gh'], 45), 75),
                 ((1, '', 'HTTP 401: Bad credentials (https://api.github.com/graphql)'), 4),
                 ((4, '', 'To get started with GitHub CLI, please run:  gh auth login'), 4),
-                ((1, json.dumps(missing), ''), 4), ((1, json.dumps(named), ''), 4),
+                ((1, json.dumps(missing), ''), 4), ((1, json.dumps(named), ''), 4), ((1, json.dumps(upper), ''), 4),
+                ((1, '', "HTTP 404: Not Found (https://api.github.com/repos/acme/EOF)"), 4),
+                ((1, '', 'read: unexpected EOF\n'), 75),
                 ((0, '{"data": {"repository": {"pullRequest": null}}}', ''), 4),
                 (FileNotFoundError(2, 'No such file or directory'), 4)):
             with self.subTest(answer=answer):

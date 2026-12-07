@@ -81,7 +81,8 @@ esac
         text = reference.read_text()
         for phrase in (
             'GraphQL', '`pr_state.py`', '](pr-state.md)', 'BetterCoding server cache',
-            'The first read of each wait is live GitHub', 'polled it after the wait started and at most 180 seconds ago',
+            'Each wait reads live GitHub until one read succeeds',
+            'polled it after the wait started and at most 180 seconds ago',
             'always read live GitHub',
             'one-hour cache', 'PR_STATE_SOURCE=github', 'Waits read every 300 seconds',
             'gh run watch', 'check-runs loop', 'job polling',
