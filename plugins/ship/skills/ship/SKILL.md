@@ -59,6 +59,7 @@ Apply [scoped owner event verification](references/owner-decisions.md#scoped-own
 - Send broad research to `ship:researcher--opus`. Run the optional [Neon seat](references/neon-seat.md) in parallel with each `ship:researcher--luna` dispatch.
 - Freeze one subject SHA per review step. Give every seat the same brief and keep sibling verdicts out of it.
 - Send the full reviewer brief in the first message. Never ask for a readiness word first.
+- Run a [helper stall watch](references/ci-and-locks.md#helper-stall-watch) for each running background helper.
 
 ## Execution admission
 

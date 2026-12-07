@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+# stall-watch <helper output_file>: wait until a helper's transcript has no write for 15 minutes.
+# Exit 0: stalled. Exit 3: STALL_WATCH_TIMEOUT seconds (default 3600) passed with writes. Exit 2: the file is unreadable.
+# The Agent output_file is a symlink whose own time stays at launch, so the watch reads the transcript it points to.
+set -euo pipefail
+. "$(dirname -- "${BASH_SOURCE[0]}")/installed-copy.sh"
+file=${1:?usage: stall-watch <output_file>}
+end=$(( $(date +%s) + ${STALL_WATCH_TIMEOUT:-3600} ))
+while :; do  # bound: exit 3 at end
+  written=$(stat -L -c %Y -- "$file" 2>/dev/null) || { echo "stall-watch: cannot read $file" >&2; exit 2; }
+  now=$(date +%s)
+  if (( now - written >= 900 )); then
+    echo "stall-watch: no write to $file since $(date -u -d "@$written" +%FT%TZ)"
+    exit 0
+  fi
+  (( now < end )) || exit 3
+  sleep 60
+done
