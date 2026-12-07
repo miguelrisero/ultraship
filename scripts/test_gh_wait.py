@@ -1,5 +1,6 @@
-"""gh-wait waits on GitHub in one background call; fake `gh`, `sleep` and `timeout` commands stand in."""
+"""gh-wait waits on GitHub in one background call; fake `gh`, pr_state.py, `sleep` and `timeout` commands stand in."""
 import importlib.util
+import json
 import os
 from pathlib import Path
 import shutil
@@ -44,6 +45,22 @@ error=${error#|}
 [ "$code" = 0 ] || echo "${error:-HTTP 502: fake outage}" >&2
 exit "$code"
 '''
+# The fake pr_state.py takes the next queued `<exit code>|<JSON>[|<error>]` line from the `snapshot` queue,
+# prints the JSON as is, and prints the error, by default a temporary outage, on a nonzero code.
+FAKE_READER = r'''#!/bin/sh
+printf 'pr_state %s\n' "$*" >> "$GH_FAKE/calls"
+queue="$GH_FAKE/snapshot"
+line=$(head -n 1 "$queue")
+[ "$(wc -l < "$queue")" -le 1 ] || sed -i 1d "$queue"
+code=${line%%|*}
+rest=${line#*|}
+body=${rest%%|*}
+error=${rest#"$body"}
+error=${error#|}
+[ -z "$body" ] || printf '%s\n' "$body"
+[ "$code" = 0 ] || echo "${error:-pr_state.py: HTTP 502: fake outage}" >&2
+exit "$code"
+'''
 # The fake sleep records its argument and returns at once; the fake timeout records its cap and runs the command.
 FAKE_SLEEP = '#!/bin/sh\nprintf \'%s\\n\' "$1" >> "$GH_FAKE/sleeps"\n'
 FAKE_TIMEOUT = '#!/bin/sh\nprintf \'%s\\n\' "$1" >> "$GH_FAKE/caps"\nshift\nexec "$@"\n'
@@ -54,16 +71,21 @@ printf '%s\\n' "$WATCH_CHECKS_IGNORE" > "$GH_FAKE/watch-env"
 echo 'watch-checks output'
 exit "$FAKE_EXIT"
 '''
-OPEN, MERGED = '0|{"state":"OPEN"}', '0|{"state":"MERGED"}'
+OPEN, MERGED = '0|{"state":"OPEN","checks":[]}', '0|{"state":"MERGED","checks":[]}'
 RUN = '0|{"databaseId":5,"status":"%s","conclusion":"%s"}'
 LIST = '0|[{"databaseId":9,"status":"%s","conclusion":"%s"}]'
 STATUS = '0|[{"state":"%s"}]'
 FAILED = '1|'
+TEMPORARY_READ = '75|'
 
 
-def checks(state, bucket, started='2026-12-05T10:05:00Z', code=0):
-    review = f'{{"name":"better-review/review","state":"{state}","bucket":"{bucket}","startedAt":"{started}"}}'
-    return f'{code}|[{{"name":"ci","state":"SUCCESS","bucket":"pass","startedAt":"{started}"}},{review}]'
+def checks(state, bucket, started='2026-12-05T10:05:00Z'):
+    """A snapshot whose review check shows `state` the way `gh pr checks` does: the conclusion, or the status."""
+    status, conclusion = (state, None) if bucket == 'pending' else ('COMPLETED', state)
+    review = {'name': 'better-review/review', 'status': status, 'conclusion': conclusion, 'bucket': bucket,
+              'startedAt': started}
+    ci = {'name': 'ci', 'status': 'COMPLETED', 'conclusion': 'SUCCESS', 'bucket': 'pass', 'startedAt': started}
+    return '0|' + json.dumps({'state': 'OPEN', 'checks': [ci, review]})
 
 
 class GhWaitTests(unittest.TestCase):
@@ -71,7 +93,8 @@ class GhWaitTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.fake = Path(tmp.name)
-        for name, text in (('gh', FAKE_GH), ('sleep', FAKE_SLEEP), ('timeout', FAKE_TIMEOUT)):
+        for name, text in (('gh', FAKE_GH), ('pr_state', FAKE_READER), ('sleep', FAKE_SLEEP),
+                           ('timeout', FAKE_TIMEOUT)):
             (self.fake / name).write_text(text)
             (self.fake / name).chmod(0o755)
 
@@ -81,7 +104,8 @@ class GhWaitTests(unittest.TestCase):
         for name in ('calls', 'sleeps', 'caps'):
             (self.fake / name).write_text('')
         env = {**os.environ, 'PATH': f'{self.fake}{os.pathsep}{os.environ["PATH"]}', 'GH_FAKE': str(self.fake),
-               'GH_WAIT_INTERVAL': '0', 'GH_WAIT_TIMEOUT': timeout, **env}
+               'PR_STATE_CMD': str(self.fake / 'pr_state'), 'GH_WAIT_INTERVAL': '0', 'GH_WAIT_TIMEOUT': timeout,
+               **env}
         env = {key: value for key, value in env.items() if value is not None}
         result = subprocess.run([str(script), *args], env=env, capture_output=True, text=True, timeout=30)
         return result, (self.fake / 'calls').read_text().splitlines()
@@ -94,26 +118,34 @@ class GhWaitTests(unittest.TestCase):
         self.assertEqual(result.stdout.splitlines()[-1], f'gh-wait {final} exit {code}')
 
     def test_merged(self):
-        result, calls = self.wait(['merged', '7'], {'pr': [OPEN, MERGED]})
+        result, calls = self.wait(['merged', '7'], {'snapshot': [OPEN, MERGED]})
         self.assert_exit(result, 0, 'merged 7')
         self.assertEqual(result.stdout.splitlines(), ['PR 7: OPEN', 'PR 7: MERGED', 'gh-wait merged 7 exit 0'])
-        self.assertEqual(calls[0], 'pr view 7 --json state --jq .state')
-        result, _ = self.wait(['merged', '7'], {'pr': ['0|{"state":"CLOSED"}']})
+        # The first read is live; a later read can use a server answer polled after the wait started.
+        self.assertEqual(calls[0], 'pr_state snapshot 7')
+        self.assertRegex(calls[1], r'^pr_state snapshot 7 --cache-since [0-9]+$')
+        self.assertLessEqual(abs(int(calls[1].split()[-1]) - time.time()), 30)
+        # A failed first read leaves the next read live too.
+        result, calls = self.wait(['merged', '7'], {'snapshot': [TEMPORARY_READ, OPEN, OPEN, MERGED]})
+        self.assert_exit(result, 0, 'merged 7')
+        self.assertEqual(calls[:2], ['pr_state snapshot 7', 'pr_state snapshot 7'])
+        self.assertTrue(all(' --cache-since ' in call for call in calls[2:]), calls)
+        result, _ = self.wait(['merged', '7'], {'snapshot': ['0|{"state":"CLOSED","checks":[]}']})
         self.assert_exit(result, 1, 'merged 7')
-        result, calls = self.wait(['merged', '7'], {'pr': [OPEN]}, timeout='2')
+        result, calls = self.wait(['merged', '7'], {'snapshot': [OPEN]}, timeout='2')
         self.assert_exit(result, 124, 'merged 7')
         # Unchanged samples stay silent: one state line, the timeout line and the final line.
         self.assertEqual(result.stdout.splitlines(),
                          ['PR 7: OPEN', 'PR 7: timed out after 2s', 'gh-wait merged 7 exit 124'])
         self.assertGreater(len(calls), 1)
-        result, _ = self.wait(['merged', '7'], {'pr': [OPEN, FAILED, MERGED]})
+        result, _ = self.wait(['merged', '7'], {'snapshot': [OPEN, TEMPORARY_READ, MERGED]})
         self.assert_exit(result, 0, 'merged 7')
-        self.assertIn('PR 7: read failed: HTTP 502: fake outage', result.stdout)
+        self.assertIn('PR 7: read failed: pr_state.py: HTTP 502: fake outage', result.stdout)
 
     def test_first_read_errors(self):
         modes = (
-            (['merged', '7'], 'pr', MERGED),
-            (['check', '7', 'better-review/review'], 'pr', checks('SUCCESS', 'pass')),
+            (['merged', '7'], 'snapshot', MERGED),
+            (['check', '7', 'better-review/review'], 'snapshot', checks('SUCCESS', 'pass')),
             (['run', '5'], 'run', RUN % ('completed', 'success')),
             (['run', '--workflow', 'ci.yml', '--commit', 'abc123'], 'run', LIST % ('completed', 'success')),
             (['deploy', 'o/r', 'abc123', 'Preview'], 'deploy', '0|[{"id":3}]'),
@@ -127,8 +159,13 @@ class GhWaitTests(unittest.TestCase):
                             (1, "GraphQL: Could not resolve to a Repository with the name 'acme/mtls-gateway'."),
                             (1, 'HTTP 404: Not Found (https://api.github.com/repos/acme/geofence-connection-pool)'),
                             (1, 'could not find any workflows named timeout-check.yml'),
+                            (1, "GraphQL: Could not resolve to a Repository with the name 'acme/eof-tools'."),
+                            (1, "GraphQL: Could not resolve to a Repository with the name 'acme/EOF'."),
+                            (1, 'HTTP 404: Not Found (https://api.github.com/repos/acme/EOF)'),
                             (1, 'no pull requests found for branch "fix-timeout"'),
                             (4, 'To get started with GitHub CLI, please run:  gh auth login'),
+                            # pr_state.py exit 4 is hard even when a repository name reads like a temporary error.
+                            (4, "pr_state.py: GraphQL: Could not resolve to a Repository with the name 'acme/rate limit'."),
                             (127, "timeout: failed to run command 'gh': No such file or directory")):
             for args, key, success in modes:
                 with self.subTest(error=error, args=args):
@@ -142,7 +179,12 @@ class GhWaitTests(unittest.TestCase):
                             (1, 'HTTP 429: Too Many Requests'), (1, 'HTTP 403: API rate limit exceeded for user'),
                             (1, 'GraphQL: RATE_LIMITED'), (1, 'dial tcp: lookup api.github.com: i/o timeout'),
                             (1, 'read tcp: connection reset by peer'), (1, 'net/http: TLS handshake timeout'),
-                            (1, 'unexpected EOF'), (124, 'stopped at the cap')):
+                            (1, 'unexpected EOF'), (124, 'stopped at the cap'),
+                            (75, 'pr_state.py: the GitHub read timed out after 45 seconds'),
+                            (1, 'Post "https://api.github.com/graphql": context deadline exceeded'),
+                            (1, 'net/http: request canceled (Client.Timeout exceeded while awaiting headers)'),
+                            (1, 'write tcp 10.0.0.2:443: write: broken pipe'),
+                            (1, 'Get "https://api.github.com/repos/o/r/actions/runs/5": EOF')):
             for args, key, success in modes:
                 with self.subTest(error=error, args=args):
                     result, calls = self.wait(args, {key: [f'{code}||{error}', success],
@@ -152,56 +194,57 @@ class GhWaitTests(unittest.TestCase):
                     self.assertNotIn('first read failed', result.stdout)
 
     def test_failed_reads_never_count_as_success(self):
-        result, calls = self.wait(['merged', '7'], {'pr': [OPEN, FAILED]}, timeout='2')
+        result, calls = self.wait(['merged', '7'], {'snapshot': [OPEN, TEMPORARY_READ]}, timeout='2')
         self.assert_exit(result, 124, 'merged 7')
         self.assertGreater(len(calls), 2)
-        result, calls = self.wait(['merged', '7'], {'pr': [FAILED]}, timeout='2')
+        result, calls = self.wait(['merged', '7'], {'snapshot': [TEMPORARY_READ]}, timeout='2')
         self.assert_exit(result, 124, 'merged 7')
         self.assertGreater(len(calls), 2)
 
     def test_check(self):
         args = ['check', '7', 'better-review/review']
         label = 'check better-review/review on PR 7'
-        absent = '0|[{"name":"ci","state":"SUCCESS","bucket":"pass","startedAt":"2026-12-05T10:00:00Z"}]'
-        result, calls = self.wait(args, {'pr': [absent, checks('IN_PROGRESS', 'pending'), checks('SUCCESS', 'pass')]})
+        absent = '0|' + json.dumps({'state': 'OPEN', 'checks': [
+            {'name': 'ci', 'status': 'COMPLETED', 'conclusion': 'SUCCESS', 'bucket': 'pass',
+             'startedAt': '2026-12-05T10:00:00Z'}]})
+        result, calls = self.wait(args, {'snapshot': [absent, checks('IN_PROGRESS', 'pending'),
+                                                      checks('SUCCESS', 'pass')]})
         self.assert_exit(result, 0, 'check 7 better-review/review')
         self.assertEqual(result.stdout.splitlines(), [
             f'{label}: not reported yet', f'{label}: pending IN_PROGRESS', f'{label}: pass SUCCESS',
             'gh-wait check 7 better-review/review exit 0'])
-        self.assertTrue(calls[0].startswith('pr checks 7 --json name,state,bucket,startedAt'))
+        self.assertEqual(calls[0], 'pr_state snapshot 7')
         # Babysit treats neutral as no coverage, so every final result except success fails the wait.
         for state, bucket in (('NEUTRAL', 'skipping'), ('SKIPPED', 'skipping'), ('FAILURE', 'fail'),
                               ('CANCELLED', 'cancel')):
             with self.subTest(state=state):
-                result, _ = self.wait(args, {'pr': [checks(state, bucket)]})
+                result, _ = self.wait(args, {'snapshot': [checks(state, bucket)]})
                 self.assert_exit(result, 1, 'check 7 better-review/review')
                 self.assertIn(f'{label}: {bucket} {state}', result.stdout)
-        result, _ = self.wait(args, {'pr': [checks('QUEUED', 'pending')]}, timeout='1')
+        result, _ = self.wait(args, {'snapshot': [checks('QUEUED', 'pending')]}, timeout='1')
         self.assert_exit(result, 124, 'check 7 better-review/review')
-        result, _ = self.wait(args, {'pr': [checks('IN_PROGRESS', 'pending'), FAILED, checks('SUCCESS', 'pass')]})
+        result, _ = self.wait(args, {'snapshot': [checks('IN_PROGRESS', 'pending'), TEMPORARY_READ,
+                                                  checks('SUCCESS', 'pass')]})
         self.assert_exit(result, 0, 'check 7 better-review/review')
         self.assertIn('read failed', result.stdout)
-        # gh fails with "no checks reported" before any check exists; that is an absent check.
-        result, _ = self.wait(args, {'pr': ["1||no checks reported on the 'feat' branch", checks('SUCCESS', 'pass')]})
+        # A head with no check yet is an absent check.
+        result, _ = self.wait(args, {'snapshot': [OPEN, checks('SUCCESS', 'pass')]})
         self.assert_exit(result, 0, 'check 7 better-review/review')
         self.assertEqual(result.stdout.splitlines()[:-1], [f'{label}: not reported yet', f'{label}: pass SUCCESS'])
-        # gh can exit nonzero while checks are pending or failing; the printed rows still count.
-        result, _ = self.wait(args, {'pr': [checks('IN_PROGRESS', 'pending', code=8), checks('SUCCESS', 'pass', code=8)]})
-        self.assert_exit(result, 0, 'check 7 better-review/review')
-        self.assertNotIn('read failed', result.stdout)
 
     def test_check_after_a_trigger_ignores_older_runs(self):
         old = checks('SUCCESS', 'pass', started='2026-12-05T09:00:00Z')
-        queued = checks('QUEUED', 'pending', started='0001-01-01T00:00:00Z')
+        queued = checks('QUEUED', 'pending', started=None)
         args = ['check', '7', 'better-review/review', '--after', '2026-12-05T10:00:00Z']
-        result, _ = self.wait(args, {'pr': [old, queued, checks('IN_PROGRESS', 'pending'), checks('SUCCESS', 'pass')]})
+        result, _ = self.wait(args, {'snapshot': [old, queued, checks('IN_PROGRESS', 'pending'),
+                                                  checks('SUCCESS', 'pass')]})
         self.assert_exit(result, 0, ' '.join(args))
         label = 'check better-review/review on PR 7'
         self.assertEqual(result.stdout.splitlines()[:-1], [
             f'{label}: not reported yet', f'{label}: pending IN_PROGRESS', f'{label}: pass SUCCESS'])
-        result, _ = self.wait(args, {'pr': [old]}, timeout='1')
+        result, _ = self.wait(args, {'snapshot': [old]}, timeout='1')
         self.assert_exit(result, 124, ' '.join(args))
-        result, _ = self.wait(args[:3], {'pr': [old]})
+        result, _ = self.wait(args[:3], {'snapshot': [old]})
         self.assert_exit(result, 0, 'check 7 better-review/review')
 
     def test_run_by_id(self):
@@ -314,13 +357,13 @@ class GhWaitTests(unittest.TestCase):
 
     def test_cadence_and_read_cap(self):
         defaults = {'GH_WAIT_INTERVAL': None, 'GH_WAIT_TIMEOUT': None}
-        result, _ = self.wait(['merged', '7'], {'pr': [OPEN, OPEN, MERGED]}, **defaults)
+        result, _ = self.wait(['merged', '7'], {'snapshot': [OPEN, OPEN, MERGED]}, **defaults)
         self.assert_exit(result, 0, 'merged 7')
         # Other modes read at once and pause one 300-second interval between reads.
         self.assertEqual(self.lines('sleeps'), ['300', '300'])
         self.assertEqual(self.lines('caps'), ['60', '60', '60'])
         result, _ = self.wait(['check', '7', 'better-review/review'],
-                              {'pr': [checks('IN_PROGRESS', 'pending'), checks('SUCCESS', 'pass')]}, **defaults)
+                              {'snapshot': [checks('IN_PROGRESS', 'pending'), checks('SUCCESS', 'pass')]}, **defaults)
         self.assert_exit(result, 0, 'check 7 better-review/review')
         # The check mode waits one interval before its first read.
         self.assertEqual(self.lines('sleeps'), ['300', '300'])
@@ -347,7 +390,7 @@ class GhWaitTests(unittest.TestCase):
                 self.assertEqual(calls, [])
 
     def test_mktemp_failure_exits_70_with_the_final_line(self):
-        result, calls = self.wait(['merged', '7'], {'pr': [MERGED]}, TMPDIR=str(self.fake / 'missing'))
+        result, calls = self.wait(['merged', '7'], {'snapshot': [MERGED]}, TMPDIR=str(self.fake / 'missing'))
         self.assert_exit(result, 70, 'merged 7')
         self.assertEqual(calls, [])
 

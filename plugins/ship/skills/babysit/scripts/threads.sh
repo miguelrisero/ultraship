@@ -1,16 +1,21 @@
 #!/usr/bin/env bash
-# List unresolved review threads on a PR as TSV: thread-id, author, path:line, first line of the first comment.
-# Usage: threads.sh <PR number> [author-login]
+# List unresolved review threads on a PR as TSV: thread-id, author, path:line, and a fourth column that stays empty,
+# because the pr_state.py snapshot (../../ship/references/pr-state.md) holds no comment text.
+# Read a thread's comments with thread_reply.py read.
+# Usage: threads.sh <PR URL or number> [author-login]
+# PR_STATE_CMD is a test hook only; it names a fake pr_state.py.
 set -euo pipefail
 
-pr="${1:?usage: threads.sh <PR number> [author-login]}"
+pr="${1:?usage: threads.sh <PR URL or number> [author-login]}"
 author="${2:-}"
-repo="$(gh repo view --json nameWithOwner -q .nameWithOwner)"
-query='query($owner:String!,$name:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$pr){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor}nodes{id isResolved path line comments(first:1){nodes{author{login}body}}}}}}}'
-
-gh api graphql --paginate -F owner="${repo%/*}" -F name="${repo#*/}" -F pr="$pr" -f query="$query" \
-  --jq '.data.repository.pullRequest.reviewThreads.nodes[]
-        | select(.isResolved | not)
-        | [.id, (.comments.nodes[0].author.login // "ghost"), "\(.path):\(.line // 0)",
-           ((.comments.nodes[0].body // "") | split("\n")[0])] | @tsv' \
-  | { if [ -n "$author" ]; then awk -F'\t' -v a="$author" '$2 == a || $2 == a"[bot]"'; else cat; fi; }
+reader=(python3 "$(dirname -- "${BASH_SOURCE[0]}")/../../ship/scripts/pr_state.py")
+[ -z "${PR_STATE_CMD:-}" ] || reader=("$PR_STATE_CMD")
+snapshot="$("${reader[@]}" snapshot "$pr")"
+python3 -I -c '
+import json, sys
+author = sys.argv[1]
+for thread in json.load(sys.stdin)["threads"]:
+    login = thread["author"] or "ghost"
+    if not thread["isResolved"] and author in ("", login, login.removesuffix("[bot]")):
+        print("\t".join([thread["id"], login, "%s:%s" % (thread["path"], thread["line"] or 0), ""]))
+' "$author" <<<"$snapshot"

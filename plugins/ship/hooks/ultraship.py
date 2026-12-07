@@ -2486,6 +2486,7 @@ def pr_comment_body_removed(command):
 
 
 WATCH_CHECKS = Path(__file__).resolve().parents[1] / 'skills/ship/scripts/watch-checks.sh'
+PR_STATE = Path(__file__).resolve().parents[1] / 'skills/ship/scripts/pr_state.py'
 MERGE_LINE = re.compile(r'(?im)^[\s\ufeff]*/merge(?:\s|$)')
 MERGE_REPLY = (' Post an ordinary reply as one lone command with a literal absolute `--body-file` path.'
                ' The hook treats the body as `/merge` after `|`, `;`, `&`, `&&`, `||`, a newline, an input redirect,'
@@ -2608,20 +2609,23 @@ def merge_comment_denial(command):
             number = pr
         else:
             return MERGE_UNPARSED
+        url = f'https://github.com/{repo}/pull/{number}'
+        # A merge decision reads live GitHub: no server cache, no cached required contexts and no test reader.
+        env = {key: value for key, value in os.environ.items() if key != 'PR_STATE_CMD'}
+        env.update(PR_STATE_SOURCE='github', WATCH_CHECKS_IGNORE='Merge Queue Gate')
         try:
-            view = subprocess.run(['gh', 'pr', 'view', number, '--repo', repo, '--json', 'isDraft,headRefOid'],
-                                  capture_output=True, text=True, timeout=20)
+            view = subprocess.run([sys.executable, str(PR_STATE), 'snapshot', url],
+                                  capture_output=True, text=True, timeout=20, env=env)
             if view.returncode:
-                return f'the draft check could not run: `gh pr view` exited {view.returncode}.' + MERGE_WAIT
+                return f'the draft check could not run: `pr_state.py snapshot` exited {view.returncode}.' + MERGE_WAIT
             state = json.loads(view.stdout)
             draft, head = state['isDraft'], state['headRefOid']
             if draft is True:
                 return f'{repo}#{number} is a draft.' + MERGE_WAIT
             if draft is not False or not head:
-                return 'the draft check could not run: `gh pr view` returned no draft state or head.' + MERGE_WAIT
-            checks = subprocess.run(['bash', str(WATCH_CHECKS), f'https://github.com/{repo}/pull/{number}', '0', '0'],
-                                    capture_output=True, text=True, timeout=30,
-                                    env={**os.environ, 'WATCH_CHECKS_IGNORE': 'Merge Queue Gate'})
+                return 'the draft check could not run: `pr_state.py snapshot` returned no draft state or head.' + MERGE_WAIT
+            checks = subprocess.run(['bash', str(WATCH_CHECKS), url, '0', '0'],
+                                    capture_output=True, text=True, timeout=30, env=env)
         except (OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError) as error:
             return f'the draft and CI check could not run: {type(error).__name__}.' + MERGE_WAIT
         if checks.returncode in (1, 2, 3):
@@ -2641,6 +2645,9 @@ def merge_comment_denial(command):
             lines = checks.stdout.strip().splitlines()
             detail = ': ' + lines[-1] if lines else ''
             return f'the CI check could not run: watch-checks.sh exited {checks.returncode}{detail}.' + MERGE_WAIT
+        # watch-checks.sh reads again; green checks count only for the head that the draft check read.
+        if f'head {head}' not in checks.stdout.splitlines():
+            return f'the head moved from {head} during the CI check.' + MERGE_WAIT
     return None
 
 

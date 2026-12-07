@@ -4,8 +4,13 @@
 # 4 when the base branch's required contexts cannot be determined, 5 when the PR branch conflicts,
 # so CI cannot start. A base branch that requires no check makes every check reported on the head required;
 # exit 4 when the head then reports none within the start timeout.
+# Each poll reads one pr_state.py snapshot (references/pr-state.md). Polls read live GitHub until one read succeeds;
+# a later poll can use the BetterCoding server cache polled after this script started. A temporary read error (exit 75)
+# retries at the next poll and never counts as "no checks started"; a hard error before the first good read exits 4.
+# After a good read, the output starts with `head <SHA>`, the head that the result judges.
 # Usage: watch-checks.sh <PR URL or number> [start-timeout-seconds] [timeout-seconds]
 # WATCH_CHECKS_IGNORE: exact context names, one per line; empty by default.
+# PR_STATE_CMD: a test hook only; it names a fake pr_state.py.
 # Example: WATCH_CHECKS_IGNORE="Merge Queue Gate" watch-checks.sh 123
 set -euo pipefail
 . "$(dirname -- "${BASH_SOURCE[0]}")/installed-copy.sh"
@@ -15,165 +20,195 @@ start_timeout="${2:-600}"
 timeout="${3:-5400}"
 interval=300
 waited=0
+started="$(date +%s)"
+reader=(python3 "$(dirname -- "${BASH_SOURCE[0]}")/pr_state.py")
+[ -z "${PR_STATE_CMD:-}" ] || reader=("$PR_STATE_CMD")
 
-if ! target="$(gh pr view "$pr" --json url,baseRefName,headRefOid,isDraft,number --jq '[(.url | split("/")[3:5] | join("/")), (.baseRefName | @uri), .headRefOid, (.isDraft | tostring), (.number | tostring)] | @tsv')" || [ -z "$target" ]; then
-  echo "cannot determine required contexts: PR base lookup failed"
-  exit 4
-fi
-IFS=$'\t' read -r repo base head draft number <<<"$target"
-if [ -z "$repo" ] || [ -z "$base" ]; then
-  echo "cannot determine required contexts: PR base is missing"
-  exit 4
-fi
-# Read both protection sources once. Each poll reads the merge state and the checks once each,
-# and on a base that requires no check, the head's workflow runs once.
-# On a ready PR it reads the ready event list once until it succeeds. Each poll reads each green Actions run once,
-# and the jobs of a run created before that event once.
 err="$(mktemp)"
 skips="$(mktemp)"
 trap 'rm -f "$err" "$skips"' EXIT
-# Only a 404 for absent classic protection means an empty classic set; every other error is unknown.
-if ! classic="$(gh api "repos/$repo/branches/$base/protection/required_status_checks" --jq '.contexts[]' 2>"$err")"; then
-  if grep -q 'HTTP 404' "$err" && grep -qE 'Branch not protected|Required status checks not enabled' "$err"; then
-    classic=
-  else
-    echo "cannot determine required contexts: classic protection read failed: $(head -n 1 "$err")"
-    exit 4
-  fi
-fi
-if ! rules="$(gh api "repos/$repo/rules/branches/$base" --paginate --jq '.[] | select(.type == "required_status_checks") | .parameters.required_status_checks[].context' 2>"$err")"; then
-  echo "cannot determine required contexts: branch rules read failed: $(head -n 1 "$err")"
-  exit 4
-fi
+reason() {
+  local line
+  line="$(head -n 1 "$err")"
+  printf '%s' "${line#pr_state.py: }"
+}
+judged() {
+  [ -z "${head:-}" ] || echo "head $head"
+}
 unignored() {
   while IFS= read -r name; do
     if [ -n "$name" ] && ! grep -Fxq -- "$name" <<<"${WATCH_CHECKS_IGNORE:-}"; then printf '%s\n' "$name"; fi
   done
 }
-required="$(printf '%s\n' "$classic" "$rules" | sed '/^$/d' | sort -u)"
-every=
-required_flag=--required
-if [ -z "$required" ]; then
-  # Both reads succeeded with no contexts: the base requires nothing, so every reported check must pass.
-  # shortcut: an outside status that first posts after every workflow run finished is missed; a protected base avoids it.
-  every=1
-  required_flag=
-fi
-required="$(unignored <<<"$required")"
-if [ -z "$every" ] && [ -z "$required" ]; then
-  echo "cannot determine required contexts for $repo base $base: WATCH_CHECKS_IGNORE removed every required context"
-  exit 4
-fi
-
-# Ship pushes only to a draft PR, and some workflows start no run on ready_for_review. So on a ready PR, a green
-# row from an Actions run on the head counts when the run was created at or after the latest ready_for_review
-# event, or skipped no job. A re-run keeps created_at and replays the draft payload; run_started_at moves.
-# No event means the PR was never a draft. A failed lookup keeps the row pending and is retried each poll.
-ready=
-[ "$draft" = true ] || ready=ERROR
-run_counts() {
-  local run sha created skipped
-  [ "$ready" != ERROR ] || return 1
-  run="$(gh api "repos/$repo/actions/runs/$1" --jq '[.head_sha, .created_at] | @tsv' 2>/dev/null </dev/null)" || return 1
-  IFS=$'\t' read -r sha created <<<"$run"
-  [ -n "$head" ] && [ "$sha" = "$head" ] && [ -n "$created" ] || return 1
-  if [ -z "$ready" ] || [[ ! "$created" < "$ready" ]]; then
-    return 0
-  fi
-  skipped="$(gh api "repos/$repo/actions/runs/$1/jobs?filter=latest" --paginate \
-    --jq '.jobs[] | select(.conclusion == "skipped") | .name' 2>/dev/null </dev/null)" || return 1
-  [ -z "$skipped" ] || { printf '%s\n' "$1" >>"$skips"; return 1; }
+# Print the snapshot on stdin as one PR line (fields joined by \x1f, so an empty field keeps its place),
+# then one tab-separated line per check: bucket, name, link, isRequired, runId, runCreatedAt, conclusion.
+# The PR line ends with two space-separated lists of run IDs: the check suites that failed at startup
+# ("?" for no run), and the unfinished check suites of a workflow run.
+table() {
+  python3 -I -c '
+import json, sys
+s = json.load(sys.stdin)
+startup = " ".join(str(u["runId"] or "?") for u in s["suites"] if u["conclusion"] == "STARTUP_FAILURE")
+unfinished = " ".join(str(u["runId"]) for u in s["suites"] if u["runId"] and u["status"] != "COMPLETED")
+print("\x1f".join(["/".join(s["url"].split("/")[3:5]), s["baseRefName"], s["headRefOid"], str(s["isDraft"]).lower(),
+                   s["mergeable"] or "", s["mergeStateStatus"] or "", s["readyAt"] or "", startup, unfinished]))
+for c in s["checks"]:
+    print("\t".join("" if c[k] is None else str(c[k])
+                    for k in ("bucket", "name", "link", "isRequired", "runId", "runCreatedAt", "conclusion")))
+'
 }
 
+good=
+known=
+every=
+listed=
+head=
+cache=()
 while :; do # bound: the start and remaining deadlines exit the loop
-  state="$(gh pr view "$pr" --json mergeable,mergeStateStatus --jq '.mergeable + " " + .mergeStateStatus' 2>/dev/null || true)"
-  if grep -qE 'CONFLICTING|DIRTY' <<<"$state"; then
-    echo "branch conflicts with $(printf '%b' "${base//%/\\x}"); CI will not start"
-    exit 5
-  fi
-  if [ "$ready" = ERROR ]; then
-    ready="$(gh api "repos/$repo/issues/$number/events" --paginate \
-      --jq '.[] | select(.event == "ready_for_review") | .created_at' 2>/dev/null | tail -n 1)" || ready=ERROR
-  fi
+  rows=
+  note=
   : >"$skips"
   status=0
-  active=
-  if [ -n "$every" ]; then
-    # Read runs before checks: a run that is complete here has all its check runs for the read below.
-    active="$(gh api "repos/$repo/actions/runs?head_sha=$head&per_page=100" \
-      --jq '.workflow_runs[] | select(.status != "completed" or .conclusion == "startup_failure")
-        | "\(.id)\t\(.name) run\t\(if .status == "completed" then "fail" else "pending" end)\t\(.html_url)"' 2>/dev/null)" ||
-      active=$'0\tworkflow runs read\tpending\t'
-  fi
-  rows="$(gh pr checks "$pr" ${required_flag:+"$required_flag"} --json bucket,name,link --jq '.[] | [.bucket, .name, .link] | @tsv' 2>"$err")" || status=$?
-  if [ -n "$every" ]; then
-    # A failed read stays pending; gh's "no checks reported" error means the head has no check yet.
-    if [ "$status" -ne 0 ] && [ -z "$rows" ] && ! grep -q 'no checks reported' "$err"; then
-      rows=$'pending\tchecks read\t'
-    fi
-    shown="$(cut -f2 <<<"$rows" | sed '/^$/d')"
-    required="$(unignored <<<"$shown" | sort -u)"
-    # An unfinished run can still add checks; a run whose reported checks are all ignored holds nothing.
-    # A run that failed at startup has no job and no linked check, so its row stays.
-    active="$(while IFS=$'\t' read -r id name bucket link; do
-      [ -n "$id" ] || continue
-      linked="$(awk -F'\t' -v run="/actions/runs/$id/" 'index($3 "/", run) {print $2}' <<<"$rows")"
-      if [ -z "$linked" ] || [ -n "$(unignored <<<"$linked")" ]; then
-        printf '%s\t%s\t%s\n' "$bucket" "$name" "$link"
-      fi
-    done <<<"$active")"
-  fi
-  # Each run is read at most once per poll.
-  rows="$(declare -A verdict=()
-  while IFS=$'\t' read -r bucket name link; do
-    if [ -n "$name" ] && grep -Fxq -- "$name" <<<"$required"; then
-      if [ "$draft" != true ] && [[ "$bucket" =~ ^(pass|skipping)$ && "$link" =~ /actions/runs/([0-9]+) ]]; then
-        run="${BASH_REMATCH[1]}"
-        if [ -z "${verdict[$run]:-}" ]; then
-          if run_counts "$run"; then verdict[$run]=pass; else verdict[$run]=pending; fi
-        fi
-        [ "${verdict[$run]}" = pass ] || bucket=pending
-      fi
-      printf '%s\t%s\t%s\n' "$bucket" "$name" "$link"
-    fi
-  done <<<"$rows")"
-  rows="$(printf '%s\n%s\n' "$rows" "$active" | sed '/^$/d')"
-  if [ -z "$rows" ]; then
-    if [ "$waited" -ge "$start_timeout" ] && [ -n "$every" ] && [ -n "$shown" ]; then
-      echo "cannot determine required contexts for $repo base $base: WATCH_CHECKS_IGNORE removed every required context"
+  snapshot="$("${reader[@]}" snapshot "$pr" ${cache[@]+"${cache[@]}"} 2>"$err")" || status=$?
+  [ "$status" -ne 0 ] || parsed="$(table <<<"$snapshot" 2>"$err")" || status=4
+  if [ "$status" -ne 0 ]; then
+    if [ "$status" -ne 75 ] && [ -z "$good" ]; then
+      echo "cannot determine required contexts: PR read failed: $(reason)"
       exit 4
     fi
-    if [ "$waited" -ge "$start_timeout" ] && [ -n "$every" ]; then
-      echo "cannot determine required contexts for $repo base $base: the base requires no check and the head reports none"
-      exit 4
-    fi
-    if [ "$waited" -ge "$start_timeout" ]; then
-      echo "no required checks started after ${waited}s"
-      exit 2
-    fi
+    note="PR state read failed: $(reason)"
   else
-    reported="$(cut -f2 <<<"$rows")"
-    while IFS= read -r name; do
-      if ! grep -Fxq -- "$name" <<<"$reported"; then
-        rows+=$'\n'"pending"$'\t'"$name"$'\t'
-      fi
-    done <<<"$required"
-    buckets="$(cut -f1 <<<"$rows")"
-    if grep -qxE 'fail|cancel' <<<"$buckets"; then
-      printf '%s\n' "$rows"
-      exit 1
+    good=1
+    # After a good live read, later polls can use a server answer polled after this script started.
+    cache=(--cache-since "$started")
+    IFS=$'\x1f' read -r repo base head draft mergeable merge_state ready startup unfinished \
+      <<<"$(head -n 1 <<<"$parsed")"
+    checks="$(tail -n +2 <<<"$parsed")"
+    if [ "$mergeable" = CONFLICTING ] || [ "$merge_state" = DIRTY ]; then
+      judged
+      echo "branch conflicts with $base; CI will not start"
+      exit 5
     fi
-    # gh puts skipped and neutral conclusions in `skipping`; GitHub accepts both for a required check.
-    if ! grep -qvxE 'pass|skipping' <<<"$buckets"; then
-      printf '%s\n' "$rows"
-      exit 0
+    # The required list comes from classic protection and branch rules, read once per run through a one-hour cache.
+    if [ -z "$known" ]; then
+      status=0
+      listed="$("${reader[@]}" required "$repo" "$base" 2>"$err")" || status=$?
+      if [ "$status" -eq 0 ]; then
+        known=1
+        # Both reads succeeded with no contexts: the base requires nothing, so every reported check must pass.
+        [ -n "$listed" ] || every=1
+        if [ -z "$every" ] && [ -z "$(unignored <<<"$listed")" ]; then
+          judged
+          echo "cannot determine required contexts for $repo base $base: WATCH_CHECKS_IGNORE removed every required context"
+          exit 4
+        fi
+      elif [ "$status" -eq 75 ]; then
+        note="required contexts read failed: $(reason)"
+      else
+        judged
+        echo "cannot determine required contexts: $(reason)"
+        exit 4
+      fi
+    fi
+  fi
+  if [ -n "$known" ] && [ -z "$note" ]; then
+    shown="$(cut -f2 <<<"$checks" | sed '/^$/d')"
+    if [ -n "$every" ]; then
+      required="$(unignored <<<"$shown" | sort -u)"
+    else
+      # A check that GitHub marks required counts too, so a list cached before a protection change misses nothing.
+      required="$(printf '%s\n%s\n' "$listed" "$(awk -F'\t' '$4 == "True" {print $2}' <<<"$checks")" |
+        unignored | sort -u)"
+    fi
+    # Ship pushes only to a draft PR, and some workflows start no run on ready_for_review. So on a ready PR, a green
+    # row from an Actions run counts when the run was created at or after the latest ready_for_review event,
+    # or skipped no job. A re-run keeps created_at and replays the draft payload. No event means the PR was never
+    # a draft. On a base that requires no check, an unfinished workflow run can still add checks, so it holds the
+    # wait unless all its visible checks are ignored, and a run that failed at startup reports no check, so its
+    # check suite fails the wait.
+    rows="$(REQUIRED="$required" DRAFT="$draft" READY="$ready" SKIPS="$skips" EVERY="$every" REPO="$repo" \
+      STARTUP="$startup" UNFINISHED="$unfinished" awk -F'\t' -v OFS='\t' '
+      BEGIN { n = split(ENVIRON["REQUIRED"], names, "\n"); for (i = 1; i <= n; i++) required[names[i]] = 1 }
+      $2 == "" { next }
+      {
+        row[++count] = $0
+        if ($7 == "SKIPPED" && $5 != "") skipped[$5] = 1
+        if ($5 != "") { visible[$5] = 1; if ($2 in required) held[$5] = 1 }
+      }
+      END {
+        file = ENVIRON["SKIPS"]
+        runs = "https://github.com/" ENVIRON["REPO"] "/actions/runs/"
+        for (i = 1; i <= count; i++) {
+          split(row[i], f, "\t")
+          # On a protected base, only a report GitHub counts for the required context passes it.
+          if (!(f[2] in required) || ENVIRON["EVERY"] == "" && f[4] != "True") continue
+          bucket = f[1]
+          if (ENVIRON["DRAFT"] != "true" && (bucket == "pass" || bucket == "skipping") && f[5] != "") {
+            run = f[5]
+            if (!(run in verdict)) {
+              if (f[6] == "") verdict[run] = "pending"
+              else if (ENVIRON["READY"] == "" || f[6] >= ENVIRON["READY"]) verdict[run] = "pass"
+              else if (run in skipped) { verdict[run] = "pending"; print run >> file }
+              else verdict[run] = "pass"
+            }
+            if (verdict[run] != "pass") bucket = "pending"
+          }
+          print bucket, f[2], f[3]
+        }
+        if (ENVIRON["EVERY"] == "") exit
+        n = split(ENVIRON["STARTUP"], failed, " ")
+        for (i = 1; i <= n; i++) {
+          if (failed[i] == "?") print "fail", "workflow run", ""
+          else print "fail", "workflow run " failed[i], runs failed[i]
+        }
+        n = split(ENVIRON["UNFINISHED"], active, " ")
+        for (i = 1; i <= n; i++)
+          if (!(active[i] in visible) || (active[i] in held)) print "pending", "workflow run " active[i], runs active[i]
+      }' <<<"$checks")"
+    if [ -z "$rows" ]; then
+      if [ "$waited" -ge "$start_timeout" ] && [ -n "$every" ] && [ -n "$shown" ]; then
+        judged
+        echo "cannot determine required contexts for $repo base $base: WATCH_CHECKS_IGNORE removed every required context"
+        exit 4
+      fi
+      if [ "$waited" -ge "$start_timeout" ] && [ -n "$every" ]; then
+        judged
+        echo "cannot determine required contexts for $repo base $base: the base requires no check and the head reports none"
+        exit 4
+      fi
+      if [ "$waited" -ge "$start_timeout" ]; then
+        judged
+        echo "no required checks started after ${waited}s"
+        exit 2
+      fi
+    else
+      reported="$(cut -f2 <<<"$rows")"
+      while IFS= read -r name; do
+        if [ -n "$name" ] && ! grep -Fxq -- "$name" <<<"$reported"; then
+          rows+=$'\n'"pending"$'\t'"$name"$'\t'
+        fi
+      done <<<"$required"
+      buckets="$(cut -f1 <<<"$rows")"
+      if grep -qxE 'fail|cancel' <<<"$buckets"; then
+        judged
+        printf '%s\n' "$rows"
+        exit 1
+      fi
+      # gh puts skipped and neutral conclusions in `skipping`; GitHub accepts both for a required check.
+      if ! grep -qvxE 'pass|skipping' <<<"$buckets"; then
+        judged
+        printf '%s\n' "$rows"
+        exit 0
+      fi
     fi
   fi
   if [ "$waited" -ge "$timeout" ]; then
-    printf '%s\n' "$rows"
+    judged
+    [ -z "$rows" ] || printf '%s\n' "$rows"
     echo "checks still pending after ${waited}s"
+    [ -z "$note" ] || echo "$note"
     if [ -s "$skips" ]; then
-      echo "run $(paste -sd, "$skips") started while the PR was a draft and skipped a job; start a run while the PR is ready"
+      echo "run $(sort -u "$skips" | paste -sd, -) started while the PR was a draft and skipped a job; start a run while the PR is ready"
     fi
     exit 3
   fi
