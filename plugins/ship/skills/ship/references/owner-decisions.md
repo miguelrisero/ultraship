@@ -148,15 +148,17 @@ The hook admits only this command, from its own plugin, for a writer with a matc
 Then append, in this order and only when needed:
 - ` --restoration <commit>` with the full restoration commit SHA on the restore step;
 - ` --pairs <absolute path> --pairs-sha256 <SHA-256>` when the PR rewrote the anchor text and a frozen CoC pair file in the CoC workspace's `.scratch/coc/rows/` supplies the head pair;
-- ` --adapt <absolute path> --adapt-sha256 <SHA-256>` in place of `--restoration` and `--pairs`, when the PR's own change removed, moved or rewrote the mutant site and a frozen CoC adapt packet supplies the new mutant, or deleted or renamed the designated test while the mutant re-anchors unchanged and the packet repeats the derived pair with a new `test` or `failure_contains`;
+- ` --adapt <absolute path> --adapt-sha256 <SHA-256>` in place of `--restoration` and `--pairs`, when the PR's own change removed, moved or rewrote the mutant site and a frozen CoC adapt packet supplies the new mutant, or deleted or renamed the designated test, or changed what the row guards, while the mutant re-anchors unchanged and the packet repeats the derived pair with a new `test`, `failure_contains` or `claim`;
 - ` --receipt-dir <absolute path>` when the lane may write only inside its workspace.
 
 The tool reads the pair file only when it is canonical, single-link, read-only, at most 1 MiB and matches the SHA-256: a JSON object whose `row_file` equals `--row-file`, with exactly one `rows` entry for the row ID, keyed exactly `id`, `old` and `new`.
-The tool reads the adapt packet under the same file checks: a JSON object keyed exactly `row_file`, `decision` (the frozen CoC decision's `path` and `sha256`) and `rows`, with exactly one `rows` entry for the row ID, keyed `id`, `old`, `new` and optionally `test`, `expect` and `failure_contains`.
+The tool reads the adapt packet under the same file checks: a JSON object keyed exactly `row_file`, `decision` (the frozen CoC decision's `path` and `sha256`), `rows` and optionally `review` (the frozen independent not-weaker review's `path` and `sha256`), with exactly one `rows` entry for the row ID, keyed `id`, `old`, `new` and optionally `test`, `expect`, `failure_contains` and `claim`.
+A `claim` that differs from the base row needs the `review`, a file separate from the decision whose text contains the base claim and the new claim.
 
 Before you write the record, verify the pair file's path, SHA256, `pr_url` and `head`, and that each subject file has the same blob ID at that `head` and at the run head.
 For an adapt packet, verify its path and SHA256, that its decision names this PR, the row ID, a `head` and the packet path, and that the subject file has the same blob ID at that `head` and at the run head.
-Copy these results into the review brief: the packet path and SHA-256, the decision path and SHA-256, the decision `head`, and the subject blob IDs at that `head` and at the frozen head.
+When the packet changes `claim`, also verify its `review` path and SHA-256 and that the review is a separate file from the decision. The tool checks that the review names both claims.
+Copy these results into the review brief: the packet path and SHA-256, the decision path and SHA-256, any review path and SHA-256, the decision `head`, and the subject blob IDs at that `head` and at the frozen head.
 Keep the pair file, the adapt packet and the receipt directory outside the row file's folder, every protected row path and the hook state folder.
 Use single spaces and unquoted arguments, with nothing before or after the command.
 The record grants zero protected access or edit authority by itself.

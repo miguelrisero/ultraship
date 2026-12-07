@@ -18,7 +18,7 @@ import tomllib
 import uuid
 
 PAIR_BYTES = 1024 * 1024
-ADAPT_KEYS = {'id', 'old', 'new', 'test', 'expect', 'failure_contains'}
+ADAPT_KEYS = {'id', 'old', 'new', 'test', 'expect', 'failure_contains', 'claim'}
 # Only these same-mutant refusals show that the PR removed, moved or rewrote the mutant site, or that main lacks one copy.
 ADAPT_NEEDS = {'base old count must be 1', 'edit site missing at head', 'anchor does not map to its base equal block',
                'whole-file mutant hunks differ'}
@@ -392,11 +392,12 @@ def exact_pair(path, digest, row_file, row_id):
 
 
 def adapt_packet(path, digest, row_file, row_id):
-    """Read the CoC-approved fields for one row and verify the frozen decision the packet names."""
+    """Read the CoC-approved fields for one row and verify the frozen decision and the optional frozen review."""
     value, entries = frozen_rows(path, digest, row_file, row_id, 'adapt packet')
-    decision = value.get('decision')
-    require(value.keys() == {'row_file', 'decision', 'rows'}
-            and isinstance(decision, dict) and decision.keys() == {'path', 'sha256'}
+    decision, review = value.get('decision'), value.get('review')
+    require(value.keys() - {'review'} == {'row_file', 'decision', 'rows'}
+            and all(isinstance(item, dict) and item.keys() == {'path', 'sha256'}
+                    for item in (decision, *(() if 'review' not in value else (review,))))
             and all(isinstance(entry, dict) and {'id', 'old', 'new'} <= entry.keys() <= ADAPT_KEYS
                     for entry in value['rows']), 'adapt packet has unknown or missing keys')
     require(len(entries) == 1, 'adapt packet must hold one entry for the row')
@@ -406,12 +407,17 @@ def adapt_packet(path, digest, row_file, row_id):
             and all(isinstance(fields[key], str) and fields[key] for key in fields.keys() - {'expect'}),
             'adapt packet holds an invalid value')
     frozen_bytes(decision['path'], decision['sha256'], 'decision file')
-    return fields, decision['sha256']
+    if review is None:
+        return fields, decision['sha256'], None
+    require(review['path'] != decision['path'] and review['sha256'] != decision['sha256'],
+            'the review file must differ from the decision file')
+    text = frozen_bytes(review['path'], review['sha256'], 'review file').decode('utf-8', 'replace')
+    return fields, decision['sha256'], ' '.join(text.split())
 
 
 def adapt_need(row, fields, base, head):
     """Admit the adapt route when the same-mutant derivation refuses because the site is gone, moved or rewritten,
-    or when the packet repeats the derived pair and changes the base row's designated test or failure text.
+    or when the packet repeats the derived pair and changes the base row's designated test, failure text or claim.
 
     Return whether the mutant is unchanged. Compare with the base row, so a rerun after the committed write admits.
     """
@@ -424,7 +430,7 @@ def adapt_need(row, fields, base, head):
             return False
         raise
     require((fields['old'], fields['new']) == pair
-            and any(key in fields and fields[key] != row.get(key) for key in ('test', 'failure_contains'))
+            and any(key in fields and fields[key] != row.get(key) for key in ('test', 'failure_contains', 'claim'))
             and ('expect' not in fields or fields['expect'] == row.get('expect')),
             'the same mutant re-anchors at head; use the plain re-anchor route')
     return True
@@ -652,6 +658,13 @@ def run(args):
     base_values, base_fields, base_extent = row_statements(base_text, args.row_id, adapt is not None)
     head_values, head_fields, _ = row_statements(text, args.row_id, adapt is not None)
     require(base_values['file'] == head_values['file'] == args.subject, 'subject mismatch')
+    if adapt is not None and adapt[0].get('claim', base_values['claim']) != base_values['claim']:
+        # The independent not-weaker review in the packet must name the claim delta: each claim at its own place.
+        review = adapt[2] or ''
+        claims = (' '.join(str(claim).split()) for claim in (base_values['claim'], adapt[0]['claim']))
+        for claim in sorted(claims, key=len, reverse=True):
+            require(adapt[2] is not None and claim in review, 'a claim change needs a review that names the old and new claim')
+            review = review.replace(claim, '\0', 1)
     require([field[2] for key, field in base_fields.items() if key not in written]
             == [field[2] for key, field in head_fields.items() if key not in written], 'frozen row statements differ')
 

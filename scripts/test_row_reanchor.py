@@ -1277,6 +1277,12 @@ class ToolTests(unittest.TestCase):
         path.chmod(mode)
         return {'adapt': str(path), 'adapt-sha256': hashlib.sha256(data).hexdigest()}
 
+    def freeze_review(self, text):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve() / 'review.md'
+        path.write_text(text)
+        path.chmod(0o444)
+        return {'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
+
     def target_row(self):
         row, = [row for row in tomllib.loads(self.row.read_text())['row'] if row['id'] == 'target']
         return row
@@ -1381,6 +1387,36 @@ class ToolTests(unittest.TestCase):
         self.assertEqual((row['claim'], row['file']), ('same guarantee', 'subject.txt'))
         self.assertIn('changed_statements=4', output.splitlines())
 
+    def test_adapt_changes_the_claim_only_with_a_review_that_names_the_delta(self):
+        self.setup_adapt('start()\nguard_v2(x)\nend()\n')
+        claim, reason = 'guard_v2 rejects a negative x', 'a claim change needs a review that names the old and new claim'
+        entry = {'id': 'target', 'old': 'guard_v2(x)', 'new': 'guard_v2(-x)', 'claim': claim}
+        delta = self.freeze_review('Not weaker.\nOld claim: same\n  guarantee. New claim: ' + claim + '.\n')
+        narrowed = {'id': 'target', 'old': 'guard_v2(x)', 'new': 'guard_v2(-x)', 'claim': 'same'}
+        for top, packet in (({}, entry), ({'review': self.freeze_review('Not weaker. New claim: ' + claim + '.\n')}, entry),
+                            ({'review': self.freeze_review('Not weaker. Old claim: same guarantee.\n')}, entry),
+                            ({'review': self.freeze_review('Not weaker. Old claim: same guarantee.\n')}, narrowed)):
+            with self.subTest(top=top):
+                self.invoke(2, reason, **self.freeze_adapt([packet], top=top))
+        decision = self.freeze_adapt([entry])
+        frozen = Path(decision['adapt']).with_name('decision.json')
+        same = {'path': str(frozen), 'sha256': hashlib.sha256(frozen.read_bytes()).hexdigest()}
+        copy = self.freeze_review(frozen.read_text())
+        for review in (same, copy):
+            with self.subTest(review=review):
+                self.invoke(2, 'the review file must differ from the decision file',
+                            **self.freeze_adapt([entry], top={'review': review}, decision=same))
+        before, _ = self.invoke(**self.freeze_adapt([entry], top={'review': delta}))
+        self.assert_only_target_changed(before, self.row.read_bytes())
+        self.assertEqual((self.target_row()['claim'], self.target_row()['new']), (claim, 'guard_v2(-x)'))
+        # A claim change on a mutant that re-anchors unchanged takes the adapt route too.
+        self.setup_adapt('start()\nguard(x)\nend()\nadded()\n')
+        pair = {'id': 'target', 'old': self.old, 'new': self.new, 'claim': claim}
+        self.invoke(2, reason, **self.freeze_adapt([pair]))
+        before, output = self.invoke(**self.freeze_adapt([pair], top={'review': delta}))
+        self.assertEqual(self.row.read_bytes(), before.replace(b'"same guarantee"', ('"' + claim + '"').encode(), 1))
+        self.assertIn('mutant_unchanged=true', output.splitlines())
+
     def test_adapt_refuses_a_row_the_derivation_handles_or_refuses_for_another_cause(self):
         self.setup_pair()
         entry = {'id': 'target', 'old': 'middle()\n', 'new': 'muddle()\n'}
@@ -1430,7 +1466,11 @@ class ToolTests(unittest.TestCase):
         repeated = json.dumps({'row_file': str(self.row), 'rows': [entry]}).replace('"new": ', '"new": "x", "new": ')
         for reason, overrides in (
                 (keys, self.freeze_adapt([entry], top={'pr_url': 'x'})),
-                (keys, self.freeze_adapt([{**entry, 'claim': 'x'}])),
+                ('a claim change needs a review that names the old and new claim',
+                 self.freeze_adapt([{**entry, 'claim': 'x'}])),
+                (keys, self.freeze_adapt([entry], top={'review': {'path': frozen, 'sha256': '0' * 64, 'note': 'x'}})),
+                (keys, self.freeze_adapt([entry], top={'review': None})),
+                ('review file SHA-256 differs', self.freeze_adapt([entry], top={'review': {'path': frozen, 'sha256': '0' * 64}})),
                 (keys, self.freeze_adapt([{'id': 'target', 'old': entry['old']}])),
                 (keys, self.freeze_adapt([entry], decision={'path': frozen, 'sha256': '0' * 64, 'note': 'x'})),
                 (missing, self.freeze_adapt([{**entry, 'id': 'other'}])),
