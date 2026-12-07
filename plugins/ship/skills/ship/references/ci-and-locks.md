@@ -30,18 +30,20 @@ A helper can hang on a tool call that never returns, with no result and no signa
 After each background helper dispatch or SendMessage continuation, start `bash "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/stall-watch" "<Agent output_file>"` with Bash `run_in_background: true`, unless a watch already runs for that helper. Stop the watch when the helper completes.
 
 - Exit 0: the helper's transcript had no write for 15 minutes. If the helper completed after its latest dispatch or continuation, or its file changed after the watch exited, do nothing. Otherwise record the helper, its last write time and its worktree checkpoint (`git rev-parse HEAD`, `git status --short`) on the run board. Stop it with TaskStop. Resume it with SendMessage to the same agent ID: "Your last tool call got no result. Check git status and git log -1 before you repeat a write." Start a new watch.
+- Exit 4: the helper ended its turn, but a background job it started still runs, so its final report never arrives. The watch prints the helper's final message. Take it as the final report and apply [Helper close](#helper-close).
 - Exit 3: the helper wrote for an hour. Start a new watch.
 - Exit 2: the watch cannot read the file. Correct the path and start a new watch. Keep the helper running. After a second exit 2 on the same path, record "watch unavailable" on the run board and start no new watch for that helper.
 - A second stall of the same helper after a resume: stop the helper, then start a fresh helper with the checkpoint or send a blocker to your chief.
 
 ## Helper close
 
-ListAgents shows a helper as running while its turn or a background job it started still runs. TaskStop refuses a completed helper.
+ListAgents shows a helper as running while its turn or a background job it started still runs. The parent gets the final report only after both end. TaskStop refuses a completed helper.
 
 - A helper ends every background job it started, such as a wait, a watch or a Monitor, before its final report, then ends its turn.
-- When a helper's final report arrives and you have no follow-up for it, stop its stall watch. In the same turn, read ListAgents and stop the helper with TaskStop if it still shows running.
+- Run a [stall watch](#helper-stall-watch) for each background helper you start. A chief or the CoC runs the installed ship plugin's `skills/ship/scripts/stall-watch`.
+- When a final report arrives or a stall watch exits 4, and you have no follow-up for that helper, stop its stall watch. In the same turn, read ListAgents and stop the helper with TaskStop if it still shows running.
 - Keep a helper that you will reuse until its last task ends, then close it the same way.
-- At each sweep or timer wake, read ListAgents. Stop with TaskStop each of your own helpers that shows running, has no pending task, and has no transcript write for 30 minutes (`stat -c %Y <Agent output_file>`).
+- At each wake and before each checkpoint return, read ListAgents. Stop with TaskStop each of your own helpers that shows running with no pending task. Start a stall watch for each other running helper that has none.
 
 ## Flaky guard lock
 

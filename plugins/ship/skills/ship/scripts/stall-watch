@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # stall-watch <helper output_file>: wait until a helper's transcript has no write for 15 minutes.
 # Exit 0: stalled. Exit 3: STALL_WATCH_TIMEOUT seconds (default 3600) passed with writes. Exit 2: the file is unreadable.
+# Exit 4: the helper ended its turn, but a background job of its own keeps it open; the watch prints its final message.
 # The Agent output_file is a symlink whose own time stays at launch, so the watch reads the transcript it points to.
 set -euo pipefail
 . "$(dirname -- "${BASH_SOURCE[0]}")/installed-copy.sh"
@@ -10,6 +11,15 @@ while :; do  # bound: exit 3 at end
   written=$(stat -L -c %Y -- "$file" 2>/dev/null) || { echo "stall-watch: cannot read $file" >&2; exit 2; }
   now=$(date +%s)
   if (( now - written >= 900 )); then
+    # The last turn entry is a final message when it is an assistant entry with no tool call.
+    report=$(tail -n 200 -- "$file" | jq -rs '[.[] | select(.type == "assistant" or .type == "user")] | last
+      | select(.type == "assistant" and ([.message.content[]? | select(.type == "tool_use")] | length) == 0)
+      | [.message.content[]? | select(.type == "text") | .text] | join("\n")' 2>/dev/null) || report=
+    if [[ -n $report ]]; then
+      echo "stall-watch: $file ended its turn while its own background job runs; its final message follows"
+      printf '%s\n' "$report"
+      exit 4
+    fi
     echo "stall-watch: no write to $file since $(date -u -d "@$written" +%FT%TZ)"
     exit 0
   fi

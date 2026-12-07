@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import tempfile
@@ -35,6 +36,17 @@ class StallWatchTests(unittest.TestCase):
         self.age(self.output, 5000, link=True)
         self.assertEqual(self.watch(self.output).returncode, 3)
 
+    def test_a_helper_that_ended_its_turn_is_finished_not_stalled(self):
+        final = {'type': 'assistant', 'message': {'content': [{'type': 'text', 'text': 'Verdict: no findings.'}]}}
+        call = {'type': 'assistant', 'message': {'content': [{'type': 'tool_use', 'name': 'Bash', 'input': {}}]}}
+        for entries, code in (([call, final], 4), ([final, call], 0), ([final, {'type': 'user', 'message': {}}], 0)):
+            with self.subTest(last=entries[-1]['type'], code=code):
+                self.transcript.write_text(''.join(json.dumps(entry) + '\n' for entry in entries))
+                self.age(self.transcript, 901)
+                result = self.watch(self.output)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertEqual('Verdict: no findings.' in result.stdout, code == 4)
+
     def test_an_unreadable_path_is_not_a_stall(self):
         self.transcript.unlink()
         result = self.watch(self.output)
@@ -48,7 +60,8 @@ class HelperCloseTests(unittest.TestCase):
         section = (plugins / 'ship/skills/ship/references/ci-and-locks.md').read_text().split(
             '\n## Helper close\n', 1)[1].split('\n## ', 1)[0]
         for rule in ('TaskStop refuses a completed helper', 'before its final report', 'no follow-up',
-                     'read ListAgents', 'reuse until its last task', 'each sweep or timer wake', '30 minutes'):
+                     'read ListAgents', 'reuse until its last task', 'At each wake', 'stall watch exits 4',
+                     'skills/ship/scripts/stall-watch'):
             with self.subTest(rule=rule):
                 self.assertIn(rule, section)
         line = 'End every background job you started before your final report, then end your turn.\n'
@@ -62,6 +75,9 @@ class HelperCloseTests(unittest.TestCase):
         for name, link in (('ship/agents/driver.md', '](../skills/ship/references/ci-and-locks.md#helper-close)'),
                            ('ship/agents/driver--sol.md', '](../skills/ship/references/ci-and-locks.md#helper-close)'),
                            ('ship/skills/ship/SKILL.md', '](references/ci-and-locks.md#helper-close)'),
+                           ('ship/skills/babysit/SKILL.md', '](../ship/references/ci-and-locks.md#helper-close)'),
+                           ('ship/skills/panel/SKILL.md', '](../ship/references/ci-and-locks.md#helper-close)'),
+                           ('ship/skills/review/SKILL.md', '](../ship/references/ci-and-locks.md#helper-close)'),
                            ('chief/skills/run/SKILL.md', '`skills/ship/references/ci-and-locks.md` Helper close section')):
             with self.subTest(driver=name):
                 self.assertIn(link, (plugins / name).read_text())

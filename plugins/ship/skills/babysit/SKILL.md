@@ -11,6 +11,7 @@ Bring the PR in `$ARGUMENTS`, or the current branch's PR, to green required CI a
 
 ## Brief safety
 
+Close every helper you start under [Helper close](../ship/references/ci-and-locks.md#helper-close).
 Apply this rule to every triage, writer and reviewer brief.
 Copy the `Readable files` field and safety sentences of the [brief safety block](../ship/references/owner-decisions.md#helper-standing-request) verbatim into every brief.
 Apply the [writer brief rules](../ship/references/pipeline.md#3-slices) to every writer brief.

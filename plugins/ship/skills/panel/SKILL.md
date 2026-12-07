@@ -18,6 +18,7 @@ Return one verdict from independent model seats that review the same frozen subj
 
 ## Dispatch
 
+Close every helper you start under [Helper close](../ship/references/ci-and-locks.md#helper-close).
 Every initial, verification, and replacement brief carries the `Readable files` field and safety sentences of the [helper standing request](../ship/references/owner-decisions.md#helper-standing-request) verbatim, and follows the [reviewer search rules](../ship/references/pipeline.md#reviewer-search-rules).
 
 1. Read `${CLAUDE_SKILL_DIR}/references/panels.md` for the seats and persona lenses.
