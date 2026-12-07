@@ -1,6 +1,5 @@
 """Thread ownership checks and the Bash boundary for review-thread writes."""
 import contextlib
-import copy
 import importlib.util
 import io
 import json
@@ -420,10 +419,10 @@ sys.exit(response['code'])
             cases = ((info.st_uid + 1, 'owned by the current user'),
                      (info.st_uid, 'exceeds 64 KiB'))
             for owner, reason in cases:
-                with self.subTest(reason=reason), patch.object(page_helper.os, 'fstat', return_value=Mock(
+                with self.subTest(reason=reason), patch.object(reply_helper.os, 'fstat', return_value=Mock(
                         st_uid=owner, st_mode=info.st_mode, st_nlink=info.st_nlink, st_size=1)):
                     with self.assertRaisesRegex(ValueError, reason):
-                        page_helper.read_reply_body(str(draft))
+                        reply_helper.read_reply_body(str(draft))
 
     def test_reply_checks_ownership_before_sending_raw_body(self):
         body = '@done\nEvidence: café'
@@ -648,9 +647,9 @@ sys.exit(response['code'])
                 self.assertEqual(calls, [self.call(LOOKUP)] + [self.call(query, after=cursor) for cursor in cursors])
 
 
-page_spec = importlib.util.spec_from_file_location('thread_page_helper', HELPER)
-page_helper = importlib.util.module_from_spec(page_spec)
-page_spec.loader.exec_module(page_helper)
+reply_spec = importlib.util.spec_from_file_location('thread_reply_helper', HELPER)
+reply_helper = importlib.util.module_from_spec(reply_spec)
+reply_spec.loader.exec_module(reply_helper)
 
 
 class WatcherTests(unittest.TestCase):
