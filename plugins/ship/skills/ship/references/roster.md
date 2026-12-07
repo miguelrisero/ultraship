@@ -10,9 +10,9 @@ When every planner in the class's chain is unavailable, run the optional [Neon s
 | `ship:planner--fable52` | `claude-fable-5-2` | xhigh | Important and P0 plans, first seat | `planner--opus`, then `planner--sol` |
 | `ship:planner--opus` | `claude-opus-5-5` | xhigh | Plans that are not important or P0, first seat; important and P0 plans, second seat | `planner--sol` |
 | `ship:planner--sol` | `gpt-6.2-sol` | xhigh | Fallback for normal, important, and P0 plans | none |
-| `ship:writer--opus` | `claude-opus-5-5` | xhigh | All code | `writer--sol` |
-| `ship:writer--sol` | `gpt-6.2-sol` | xhigh | Code when `writer--opus` is unavailable | none |
-| `ship:writer--fable52` | `claude-fable-5-2` | high | Code, only when the brief or the owner names Fable 5.2 | `writer--opus`, then `writer--sol` |
+| `ship:writer--opus` | `claude-opus-5-5` | xhigh | All code | `writer--sol`, then the [Neon writer](neon-seat.md#writer) |
+| `ship:writer--sol` | `gpt-6.2-sol` | xhigh | Code when `writer--opus` is unavailable | the [Neon writer](neon-seat.md#writer) |
+| `ship:writer--fable52` | `claude-fable-5-2` | high | Code, only when the brief or the owner names Fable 5.2 | `writer--opus`, then `writer--sol`, then the [Neon writer](neon-seat.md#writer) |
 | `ship:driver` | `claude-opus-5-5` | xhigh | Lane ship tail | `driver--sol` at low Claude quota only |
 | `ship:driver--sol` | `gpt-6.2-sol` | xhigh | Lane ship tail at low Claude quota, with a recorded quota reading | none |
 | `ship:reviewer--opus` | `claude-opus-5-5` | xhigh | Slice review, fix read, closing pass, selection, light and high panels, babysit breaker; deep review, simplify | `reviewer--sol`, then `reviewer--sonnet`; deep review and simplify: `reviewer--sonnet` |
@@ -27,7 +27,7 @@ When every planner in the class's chain is unavailable, run the optional [Neon s
 | `ship:researcher--luna` | `gpt-6-luna` | medium | Research, fallback | `researcher--sonnet` |
 | `ship:verifier--opus` | `claude-opus-5-5` | xhigh | Billing and authorization | `verifier--astra` |
 | `ship:verifier--astra` | `gpt-6.2-astra` | xhigh | Billing and authorization, fallback | none |
-| [Neon seat](neon-seat.md) (optional, external) | `gemini-4-neon-xhigh` | xhigh | Extra vote in high and final panels; second researcher beside `researcher--luna`; last planner fallback. Never a writer, a verifier, the only reviewer, or a required seat | none: skip when unavailable |
+| [Neon seat](neon-seat.md) (optional, external) | `gemini-4-neon-xhigh` | xhigh | Extra vote in high and final panels; second researcher beside `researcher--luna`; last planner fallback; last writer fallback. Never a verifier, the only reviewer, or a required seat | none: skip when unavailable; an unavailable Neon writer leaves the slice pending |
 
 `claude-sonnet-5-5` at effort high is the last entry in the reviewer and researcher chains that list it. Opus agents never run at effort max. Sol agents run `gpt-6.2-sol` at explicit effort xhigh.
 

@@ -177,8 +177,9 @@ class ModelRoutingTests(unittest.TestCase):
                 self.assertFalse((ship / 'agents' / (seat + '.md')).exists())
         skill_dir = ship / 'skills/ship'
         roster = (skill_dir / 'references/roster.md').read_text()
-        for seat, fallback in (('writer--opus', '`writer--sol`'), ('writer--sol', 'none'),
-                               ('writer--fable52', '`writer--opus`, then `writer--sol`')):
+        neon = 'the [Neon writer](neon-seat.md#writer)'
+        for seat, fallback in (('writer--opus', '`writer--sol`, then ' + neon), ('writer--sol', neon),
+                               ('writer--fable52', '`writer--opus`, then `writer--sol`, then ' + neon)):
             with self.subTest(seat=seat):
                 row, = (line for line in roster.splitlines() if line.startswith(f'| `ship:{seat}` |'))
                 self.assertEqual(row.split('|')[-2].strip(), fallback)
@@ -201,6 +202,11 @@ class ModelRoutingTests(unittest.TestCase):
         hold = 'If all admitted writer or planner seats are unavailable, retain the task as pending and report the missing seat.'
         self.assertIn(hold, roster)
         self.assertIn(hold, (skill_dir / 'SKILL.md').read_text())
+        route = (skill_dir / 'references/neon-seat.md').read_text().split('## Writer\n', 1)[1].split('\n## ', 1)[0]
+        self.assertEqual(route.split('```bash\n', 1)[1].split('\n', 1)[0].strip(),
+                         'AGY_SEAT_WRITE=1 AGY_SEAT_TIMEOUT=1800 bash <wrapper> <workspace-root> <worktree-root> '
+                         'gemini-4-neon-xhigh "$(cat <brief-file>)"')
+        self.assertIn('Never add `--dangerously-skip-permissions`, `--add-dir`, a `--settings` permission rule or a saved allow rule.', route)
         self.assertIn('Apply the [roster](../ship/references/roster.md) when the writer is unavailable.',
                       (ship / 'skills/babysit/SKILL.md').read_text())
 
