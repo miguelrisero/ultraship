@@ -7,8 +7,9 @@ Gemini 4 Neon (`agy`, model `gemini-4-neon-xhigh`) is an optional extra seat. It
 - High and final panels: one optional extra vote. The [panel](../../panel/SKILL.md) computes its quorum, required seats and verdict without it.
 - Research: a second researcher on the same research brief, in parallel with each `ship:researcher--luna` dispatch. Merge its leads with Luna's answer.
 - Planning: the last fallback after every planner in the plan class's chain is unavailable. A Neon plan goes through the same premises, falsifiers and plan review as any plan.
+- Writing: the last fallback after every writer in the writer's chain is unavailable. Use the [writer route](#writer).
 
-Neon is never a writer, a verifier (security, billing, tenant isolation or any other), the only reviewer, or a required seat. It never fills a missing seat.
+Neon is never a verifier (security, billing, tenant isolation or any other), the only reviewer, or a required seat. It never fills a missing seat.
 
 ## Run
 
@@ -31,6 +32,24 @@ Do steps 1 and 2 before the launch message.
 
    Fill `<workspace-root>` and `<seat-dir>` as the council skill's `agy-seat.sh` route defines them.
 4. Read the answer when the command exits. When the seat has not exited 660 s after its start, stop the background task and record `Neon skipped (time limit)`.
+
+## Writer
+
+The driver runs one slice at a time in the slice's assigned worktree. Review, tests and every merge gate stay the same.
+
+1. Write the writer brief to a file in the run scratch, under 128 KiB. Put every input the slice needs in it, because agy reads only inside the worktree.
+   Tell the writer to run no shell command and to return a summary of each changed file.
+2. Start the writer with Bash `run_in_background: true` from the worktree root:
+
+   ```bash
+   cd <worktree-root> && agy --mode accept-edits --model gemini-4-neon-xhigh --print-timeout 30m -p "$(cat <brief-file>)"
+   ```
+
+   `--mode accept-edits` lets agy read, write and edit files inside the current directory without asking. In `-p` mode agy refuses every path outside it and every shell command.
+   Never add `--dangerously-skip-permissions`, `--add-dir`, a `--settings` permission rule or a saved allow rule.
+3. The driver runs the format target and the slice's tests, reads `git status` and `git diff` in the worktree, and commits.
+4. Output that starts with `jetski: no output produced` reports a refused tool; agy still exits 0. That output, a non-zero exit or the time limit ends the attempt.
+   Record `Neon writer stopped (<reason>)` on the run board. Start a new attempt only with a brief that removes the cause; otherwise retain the slice as pending.
 
 ## Skip
 
