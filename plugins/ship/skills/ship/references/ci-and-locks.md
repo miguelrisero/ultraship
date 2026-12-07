@@ -24,12 +24,12 @@ Unchanged samples stay silent. Messages contain only a state transition, a block
 ## Helper stall watch
 
 A helper can hang on a tool call that never returns, with no result and no signal.
-After each background helper dispatch or SendMessage continuation, start `bash "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/stall-watch" "<Agent output_file>"` with Bash `run_in_background: true`. Stop the watch when the helper completes.
+After each background helper dispatch or SendMessage continuation, start `bash "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/stall-watch" "<Agent output_file>"` with Bash `run_in_background: true`, unless a watch already runs for that helper. Stop the watch when the helper completes.
 
-- Exit 0: the helper's transcript had no write for 15 minutes. If its completion notice arrived, do nothing. Otherwise record the helper, its last write time and its worktree checkpoint (`git rev-parse HEAD`, `git status --short`) on the run board. Stop it with TaskStop. Resume it with SendMessage to the same agent ID: "Your last tool call got no result. Check git status and git log -1 before you repeat a write." Start a new watch.
+- Exit 0: the helper's transcript had no write for 15 minutes. If the helper completed after its latest dispatch or continuation, or its file changed after the watch exited, do nothing. Otherwise record the helper, its last write time and its worktree checkpoint (`git rev-parse HEAD`, `git status --short`) on the run board. Stop it with TaskStop. Resume it with SendMessage to the same agent ID: "Your last tool call got no result. Check git status and git log -1 before you repeat a write." Start a new watch.
 - Exit 3: the helper wrote for an hour. Start a new watch.
-- Exit 2: the watch cannot read the file. Correct the path and start a new watch. Keep the helper running.
-- A second stall with no write since the first: stop the helper, then start a fresh helper with the checkpoint or send a blocker to your chief.
+- Exit 2: the watch cannot read the file. Correct the path and start a new watch. Keep the helper running. After a second exit 2 on the same path, record "watch unavailable" on the run board and start no new watch for that helper.
+- A second stall of the same helper after a resume: stop the helper, then start a fresh helper with the checkpoint or send a blocker to your chief.
 
 ## Flaky guard lock
 
