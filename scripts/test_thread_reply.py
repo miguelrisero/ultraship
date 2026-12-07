@@ -230,6 +230,10 @@ REFUSE = (
     'set -- api repos/o/r/issues/1/comments -fbody=/merge; gh "$@"; gh api repos/o/r/pulls/1',
     'S=api; gh $S repos/o/r/issues/1/comments -fbody=x; gh api repos/o/r/pulls/1',
     'f() { gh "$@"; }; f api repos/o/r/issues/1/comments -fbody=x; gh api repos/o/r/pulls/1',
+    'S=1; gh 2>/dev/null api repos/o/r/issues/$S/comments -fbody=x; gh api repos/o/r/pulls/1',
+    'S=1; gh {api,} repos/o/r/issues/$S/comments -fbody=x; gh api repos/o/r/pulls/1',
+    "gh 2>/dev/null api repos/o/r/issues/1/comments -fbody=x; bash -c 'gh api repos/o/r/pulls/1'",
+    "bash -c 'gh api repos/o/r/pulls/1'; gh 2>/dev/null api repos/o/r/issues/1/comments -fbody=x",
 )
 
 ADMIT = (

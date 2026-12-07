@@ -2033,9 +2033,8 @@ def api_read_calls(command, depth=0):
         start = True  # the word starts a command: only assignments and pass-through prefixes come before it
         for index, (word, raw) in enumerate(words):
             after = words[index + 1] if index + 1 < len(words) else ('', '')
-            # A gh subcommand that an expansion or an option hides can be `api` with any arguments.
-            if os.path.basename(word) == 'gh' and (after[0].startswith('-')
-                                                    or re.search(r'[$`]', ''.join(word_expansions(after[1])))):
+            # A gh subcommand that an expansion, option, redirect, brace or glob hides can be `api` with any arguments.
+            if os.path.basename(word) == 'gh' and after[1] and not re.fullmatch(r'[A-Za-z][A-Za-z-]*', after[1]):
                 reads = False
             if start and os.path.basename(word) == 'gh' and after[0] == 'api':
                 calls += 1
