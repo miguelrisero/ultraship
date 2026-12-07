@@ -52,7 +52,7 @@ The driver runs one slice at a time in the slice's assigned worktree. Review, te
    `<workspace-root>` is the workspace folder that holds the worktree. The wrapper runs agy in Bubblewrap in `accept-edits` mode. agy writes only inside the worktree, and every `.git`, `tests/mutation` and `.env*` path in it stays hidden and read-only, whatever the host agy settings allow.
    Never add `--dangerously-skip-permissions`, `--add-dir`, a `--settings` permission rule or a saved allow rule.
 4. Check the run before you use any edit. Exit 124 or 137 is the time limit. Any non-zero exit, or output that contains `jetski: no output produced` (a refused tool; agy still exits 0), stops the attempt.
-   On a stop, read `git status --porcelain`, restore each listed path to `HEAD`, and remove each new file it lists. Record `Neon writer stopped (<reason>)` on the run board. Start a new attempt only with a brief that removes the cause; otherwise retain the slice as pending.
+   Exit 65 names each new link or protected path the run left. On a stop, read `git status --porcelain`, restore each listed path to `HEAD`, and remove each new file it lists and each path the wrapper names. Record `Neon writer stopped (<reason>)` on the run board. Start a new attempt only with a brief that removes the cause; otherwise retain the slice as pending.
 5. After a clean run, the driver runs the format target and the slice's tests, reads `git status` and `git diff`, and commits. A fix round is a new agy run with a findings brief.
 
 ## Skip
