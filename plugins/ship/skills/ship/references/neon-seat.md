@@ -54,7 +54,8 @@ The driver runs one slice at a time in the slice's assigned worktree. Review, te
    After the `git status` check, create each new file of the slice empty and pass the file. Pass the parent folder of a file the slice deletes or renames.
    Pass a folder for several new files, and create a missing folder first. The wrapper refuses the worktree root (exit 65).
    The wrapper refuses a slice path in or below a dot file or folder or an agent instruction file (exit 65). Pass agy only the other slice paths; the driver makes those edits in step 5, such as a version bump in `.claude-plugin/plugin.json`.
-   The wrapper also refuses a link at or below a dot or instruction path that leads into a slice path (exit 65), so that slice stays pending.
+   Pass no slice path inside another. The wrapper also refuses a link at or below a dot or instruction path, or an `@path` import of an instruction file,
+   that leads into a slice path (exit 65), so that slice stays pending.
    The wrapper runs agy in Bubblewrap in `accept-edits` mode. agy writes only the slice paths. The rest of the worktree, each `.git`, `tests/mutation` and `.env*` path, and each dot file or folder and agent instruction file (such as `.claude/`, `.eslintrc.json` or `CLAUDE.md`) stay read-only, whatever the host agy settings allow.
    Never add `--dangerously-skip-permissions`, `--add-dir`, a `--settings` permission rule or a saved allow rule.
 4. Check the run before you use any edit. Exit 124 or 137 is the time limit. Any non-zero exit, or output that contains `jetski: no output produced` (a refused tool; agy still exits 0), stops the attempt.
