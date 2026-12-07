@@ -30,6 +30,7 @@
 # These modes print one line per state change.
 # Every run ends with `gh-wait <mode> <arguments> exit <N>`. Usage errors exit 64; a mktemp failure exits 70.
 set -euo pipefail
+. "$(dirname -- "${BASH_SOURCE[0]}")/installed-copy.sh"
 
 usage() {
   echo 'usage: gh-wait checks <PR> [start-timeout] [timeout] | check <PR> <context-name> [--after <UTC time>]' >&2

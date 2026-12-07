@@ -8,6 +8,7 @@
 # WATCH_CHECKS_IGNORE: exact context names, one per line; empty by default.
 # Example: WATCH_CHECKS_IGNORE="Merge Queue Gate" watch-checks.sh 123
 set -euo pipefail
+. "$(dirname -- "${BASH_SOURCE[0]}")/installed-copy.sh"
 
 pr="${1:?usage: watch-checks.sh <PR> [start-timeout] [timeout]}"
 start_timeout="${2:-600}"

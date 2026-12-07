@@ -265,6 +265,7 @@ class GhWaitTests(unittest.TestCase):
         scripts = self.fake / 'scripts'
         scripts.mkdir()
         script = Path(shutil.copy2(GH_WAIT, scripts / 'gh-wait'))
+        shutil.copy2(GH_WAIT.parent / 'installed-copy.sh', scripts)
         (scripts / 'watch-checks.sh').write_text(FAKE_WATCH)
         args = ['12', '0', '0']
         for code in (0, 1, 2, 3, 4, 5):
@@ -281,6 +282,7 @@ class GhWaitTests(unittest.TestCase):
         scripts = self.fake / 'scripts'
         scripts.mkdir()
         script = Path(shutil.copy2(GH_WAIT, scripts / 'gh-wait'))
+        shutil.copy2(GH_WAIT.parent / 'installed-copy.sh', scripts)
         pid_file = self.fake / 'child.pid'
         (scripts / 'watch-checks.sh').write_text(
             f'#!/usr/bin/env bash\nprintf "%s\\n" "$$" > "$GH_FAKE/child.pid"\nexec {REAL_SLEEP} 30\n')
