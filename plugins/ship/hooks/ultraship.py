@@ -1918,8 +1918,139 @@ def obfuscated_shell(command):
 
 # A plain quote or parse failure proceeds when its text can neither call the GitHub API nor build a call.
 PLAIN_UNREAD_REASONS = ('unparsed shell syntax rule: ', 'ambiguous shell quote pattern')
+# Scan reasons that only say the scan could not read a call; an obfuscation detector's reason stays a refusal.
+SCAN_UNREAD_REASONS = PLAIN_UNREAD_REASONS + ('review-thread guard parse failure', 'shell runner names gh',
+                                              'opaque GraphQL query', 'GitHub API outside gh')
 THREAD_WRITE_REASONS = ('raw review-thread mutation', 'gh api write outside the helper',
                         'REST review-comment write or opaque endpoint')
+# Owner Input 6cd77eb8 (2026-12-06): only the registered CoC session creates and edits repository rulesets.
+COC_RUNTIME = Path('/var/ops/CoC/runtime.json')
+
+
+def coc_session(data):
+    """True for the CoC's main thread: the event's session ID is the owner session in the CoC runtime file."""
+    try:
+        owner = json.loads(COC_RUNTIME.read_text()).get('owner')
+    except (OSError, ValueError, AttributeError):
+        return False
+    session = data.get('session_id')
+    return bool(session) and isinstance(owner, dict) and owner.get('session_id') == session and not data.get('agent_type')
+
+
+def api_call_visible(command):
+    """True when the text shows a gh api call, a hidden gh api call or a GitHub API URL."""
+    text = re.sub(r'''['"\\]''', '', command.replace('\\\n', '')).casefold()
+    return bool(re.search(r'gh[\s,\'"]+api\b', command.casefold()) or hidden_gh_api_calls(text)
+                or 'api.github.com' in text)
+
+
+# Options a `gh api` read may carry. Fields read only with a parsed GET, or as a literal GraphQL query.
+API_READ_FLAGS = {'--paginate', '--slurp', '-i', '--include', '--silent', '--verbose'}
+API_READ_VALUES = {'-q', '--jq', '-t', '--template', '--cache', '-p', '--preview', '-H', '--header', '--hostname'}
+API_FIELDS = {'-f', '-F', '--field', '--raw-field'}
+# One part of a raw shell word: single-quoted, double-quoted (group 1), an escape, or unquoted text (group 2).
+WORD_PARTS = re.compile(r"""'[^']*'|"((?:\\.|[^"\\])*)"|\\.|([^'"\\]+)""", re.S)
+# Inside double quotes only `$NAME`, `${NAME}`, `$(…)` and backticks give one word with no hidden arithmetic.
+QUOTED_EXPANSION_RISK = re.compile(r'\$(?:\{(?![A-Za-z_]\w*\})|[@*=~^]|\w+\[|\(\()')
+
+
+def word_expansions(raw):
+    """Return the unquoted and the double-quoted text of one raw shell word: the text where the shell expands `$`."""
+    parts = list(WORD_PARTS.finditer(raw))
+    return ''.join(part[2] or '' for part in parts), ''.join(re.sub(r'\\.', '', part[1] or '') for part in parts)
+
+
+def api_read_call(words):
+    """True when the (value, raw) words after `gh api` hold one endpoint and only read options, each as one argument."""
+    kept, index = [], 0
+    while index < len(words):
+        word, raw = words[index]
+        if re.match(r'[0-9]*(?:&>|[<>])', raw):  # an unquoted redirect and its target never become arguments
+            index += 2 if re.fullmatch(r'[0-9]*(?:&>>?|[<>]+[&|]?)', word) else 1
+            continue
+        unquoted, doubled = word_expansions(raw)
+        # The shell splits and globs an unquoted expansion into arguments the text does not show.
+        # A brace or glob keeps a plain unquoted first character other than `-` on every word it makes; an unquoted
+        # `<` or `>` inside a word starts a redirect in bash.
+        if (re.search(r'[$`<>]', unquoted) or QUOTED_EXPANSION_RISK.search(doubled)
+                or re.search(r'[{*?[]', unquoted) and not re.match(r'''[^-'"\\$`{*?[]''', raw)):
+            return False
+        kept.append((word, raw))
+        index += 1
+    endpoints, method, fields, index = [], None, [], 0
+    while index < len(kept):
+        word, value = kept[index][0], (kept[index + 1][0] if index + 1 < len(kept) else None)
+        attached = re.fullmatch(r'-X(\S+)|--(?:method|request)=(\S*)', word)
+        if word in API_READ_FLAGS or re.fullmatch(r'-[qt]\S+|--(?:jq|template|cache|preview|hostname)=.*', word, re.S):
+            index += 1
+        elif attached or word in ('-X', '--method', '--request'):
+            method = (attached[1] or attached[2] if attached else value or '').upper()
+            index += 1 if attached else 2
+        elif word in API_READ_VALUES and value is not None:
+            if word in ('-H', '--header') and not re.match(r'(?i)\s*(?:accept|x-github-api-version)\s*:', value):
+                return False
+            index += 2
+        elif word in API_FIELDS and value is not None:
+            fields.append((word, value, kept[index + 1][1]))
+            index += 2
+        elif word.startswith('-'):
+            return False
+        else:
+            endpoints.append(word)
+            index += 1
+    if len(endpoints) != 1 or endpoints[0][:1] in '$`~' or '://' in endpoints[0] or method not in (None, 'GET', 'HEAD'):
+        return False
+    for option, value, _ in fields:
+        if '=' not in value or re.search(r'[$`]', value.split('=', 1)[0]) or option in ('-F', '--field') and '=@' in value:
+            return False
+    if endpoints[0].strip('/').casefold() == 'graphql':
+        documents = [(value[6:], raw) for _, value, raw in fields if value.startswith('query=')]
+        # gh sends every GraphQL call as POST: one literal query document with plain variables reads.
+        return (method is None and len(documents) == 1 and re.match(r'\s*(?:query\b|\{)', documents[0][0]) is not None
+                and not re.search(r'(?i)\bmutation\b', documents[0][0])
+                and not re.search(r'[$`]', word_expansions(documents[0][1])[1])
+                and not any(value.casefold().startswith('operationname=') for _, value, _ in fields))
+    return method is not None or not fields
+
+
+def api_read_calls(command, depth=0):
+    """Count the gh api calls that start a command, and whether each one is a known read; (0, False) when unparsable."""
+    command = command.replace('\\\n', '')
+    try:
+        shlex.split(command)
+        segments, words = [], []
+        for match in re.finditer(SHELL_RAW_WORDS, command):
+            if all(char in ';&|\n()' for char in match[0]):
+                segments.append(words)
+                words = []
+            else:
+                words.append((shlex.split(match[0])[0], match[0]))
+        segments.append(words)
+    except (ValueError, IndexError):
+        return 0, False
+    calls, reads = 0, True
+    for words in segments:
+        start = True  # the word starts a command: only assignments and pass-through prefixes come before it
+        for index, (word, raw) in enumerate(words):
+            after = words[index + 1] if index + 1 < len(words) else ('', '')
+            # A gh subcommand that an expansion, option, redirect, brace or glob hides can be `api` with any arguments.
+            if os.path.basename(word) == 'gh' and after[1] and not re.fullmatch(r'[A-Za-z][A-Za-z-]*', after[1]):
+                reads = False
+            if start and os.path.basename(word) == 'gh' and after[0] == 'api':
+                calls += 1
+                reads = reads and api_read_call(words[index + 2:])
+                break
+            # `bash -c '<single-quoted>'` as a whole command: its string is a command; other runners split words again.
+            if (start and os.path.basename(word) in ('bash', 'sh', 'zsh', 'dash') and depth < 2
+                    and len(words) == index + 3 and re.fullmatch(r'-[a-z]*c[a-z]*', words[index + 1][0])
+                    and re.fullmatch(r"'[^']*'", words[index + 2][1])):
+                nested_calls, nested_reads = api_read_calls(words[index + 2][0], depth + 1)
+                calls, reads = calls + nested_calls, reads and nested_reads
+                break
+            start = start and (word in COMMAND_PREFIXES and word != 'env' or re.match(r'[A-Za-z_]\w*=', word) is not None)
+    return calls, reads
+
+
 # `unresolveReviewThread` contains `resolveReviewThread`.
 THREAD_MUTATIONS = ('addpullrequestreviewthreadreply', 'addpullrequestreviewcomment', 'resolvereviewthread')
 # Words that can stand before a segment's command word.
@@ -1958,26 +2089,30 @@ def literal_gh_subcommands(command):
 
 
 def thread_write_hard(command, reason):
-    """Return the refusal reason for text the scan could not read, or None when it shows no thread write or API call."""
+    """Return the refusal reason for text the scan could not read, or None when it shows no write."""
     text = re.sub(r'''['"\\]''', '', command.replace('\\\n', '')).casefold()
     if any(name in text for name in THREAD_MUTATIONS) or re.search(r'comments/\S*/replies', text):
         return 'raw review-thread mutation'
     method = re.search(r'(?:^|\s)(?:-x|--method|--request)(?:\s*|=)(?:post|patch|put|delete)\b', text)
     fields = (not re.search(r'(?:-x|--method|--request)(?:\s*|=)(?:get|head)\b', text)
               and re.search(r'(?:^|\s)(?:-f|--field|--raw-field|--input|-d|--data[a-z-]*)(?:\s|=)', text))
-    if not re.search(r'gh[\s,\'"]+api\b', command.casefold()) and not hidden_gh_api_calls(text) \
-            and 'api.github.com' not in text:
+    if not api_call_visible(command):
         # `pulls/<n>/comments` creates a review comment or a reply; `pulls/comments/<id>` edits or deletes one.
         if re.search(r'pulls/(?:[^/\s]+/)?comments\b', text) and (method or fields):
             return 'REST review-comment write or opaque endpoint'
         return None
     if re.search(r'\bmutation\b', text) or method or 'graphql' not in text and fields:
         return 'gh api write outside the helper'
-    # Every review-thread operation is a GitHub API call, so an API call the scan could not read keeps its refusal.
-    return reason
+    # A call with no write signal proceeds only when each gh api call the shell words show parses as a known read.
+    calls, reads = api_read_calls(command)
+    if (reads and calls >= len(re.findall(r'\bgh[\s,]+api\b', text)) > 0 and 'api.github.com' not in text
+            and not obfuscated_shell(command)):
+        return None
+    return (reason + '. A gh api read passes when each gh api call starts its own command and double-quotes each '
+            'expansion, as in gh api "repos/o/r/pulls/$N"')
 
 
-def review_thread_denial(command, data_mode=False):
+def review_thread_denial(command, data_mode=False, rulesets=False):
     if read_only_shell(command) or literal_search_shell(command):
         return None
     if '$' not in command and re.fullmatch(
@@ -2006,7 +2141,7 @@ def review_thread_denial(command, data_mode=False):
         if reason:
             return reason
         scan_text = shell_text
-    return review_thread_scan(scan_text, normalized, data_mode)
+    return review_thread_scan(scan_text, normalized, data_mode, rulesets)
 
 
 PR_METADATA_READ = re.compile(
@@ -2034,7 +2169,7 @@ def literal_pr_metadata_inspection(command):
         for read, segment in zip(reads, segments))
 
 
-def review_thread_scan(command, normalized, data_mode):
+def review_thread_scan(command, normalized, data_mode, rulesets):
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars=';&|\n()')
         lexer.whitespace = ' \t\r'
@@ -2106,7 +2241,7 @@ def review_thread_scan(command, normalized, data_mode):
             if any(gh_word(token) for token in re.split(r'[\s;&|()<>`]+', text)):
                 api_calls = hidden_gh_api_calls(text)
                 argument_data = data_command and position > 0 and not api_calls
-                reason = review_thread_denial(text if argument_data else value, data_mode=argument_data)
+                reason = review_thread_denial(text if argument_data else value, data_mode=argument_data, rulesets=rulesets)
                 if reason == 'unparsed shell syntax rule: No closing quotation' and (
                         position > 0 and words[0][1] == 'grep' and '"' in value and not api_calls
                         and re.fullmatch(r"'[^']*'", raw)
@@ -2291,11 +2426,13 @@ def review_thread_scan(command, normalized, data_mode):
             if write and (not visible or full_url and host != 'api.github.com'
                           or re.search(r'(?:^|/)pulls/[^/]+/comments(?:/|$)', route)):
                 return 'REST review-comment write or opaque endpoint'
-            # A literal ruleset update cannot write a review thread or post a merge command.
-            if (methods == ['PUT'] and visible and not full_url
-                    and not any(unresolved_shell_word(raw) for _, raw in arguments)
-                    and re.fullmatch(r'/?repos/[A-Za-z0-9_-][A-Za-z0-9_.-]*/(?!\.{1,2}/)[A-Za-z0-9_.-]+/rulesets/[1-9][0-9]*',
-                                     raw_endpoint)):
+            # The CoC session creates (POST) or edits (PUT) a repository ruleset with one literal call.
+            ruleset = re.fullmatch(r'/?repos/[A-Za-z0-9_-][A-Za-z0-9_.-]*/(?!\.{1,2}/)[A-Za-z0-9_.-]+/rulesets(/[1-9][0-9]*)?',
+                                   raw_endpoint)
+            method = methods[-1] if methods else ('POST' if field_count else 'GET')
+            if (rulesets and ruleset and (method, bool(ruleset[1])) in (('POST', False), ('PUT', True))
+                    and len(set(methods)) <= 1 and visible and not full_url
+                    and not any(unresolved_shell_word(raw) for _, raw in arguments)):
                 continue
             required_variables = scalar_fields | {'endCursor'} if paginate else scalar_fields
             if (static_read and endpoint == 'graphql' and document is not None
@@ -2310,7 +2447,6 @@ def review_thread_scan(command, normalized, data_mode):
                     and not field_mutation and all(method == 'POST' for method in methods)
                     and re.match(r'\s*(?:query\b|\{)', re.sub(r'#[^\n]*', '', document))):
                 continue
-            method = methods[-1] if methods else ('POST' if field_count else 'GET')
             if method not in ('GET', 'HEAD'):
                 return 'gh api write outside the helper'
     return None
@@ -2889,7 +3025,7 @@ def checks(data):
     if tool == 'Bash':
         try:
             command = pr_comment_body_removed(tin.get('command', ''))
-            reason = review_thread_denial(command)
+            reason = review_thread_denial(command, rulesets=coc_session(data))
             if reason is None:
                 separated = re.sub(r'''['"\\]''', ' ', command).casefold()
                 normalized = re.sub(r'''['"\\]''', '', command.replace('\\\n', '')).casefold()
@@ -2914,13 +3050,14 @@ def checks(data):
         except Exception as error:
             reason = 'review-thread guard exception: ' + type(error).__name__
         if reason and reason not in THREAD_WRITE_REASONS:
-            # A shape the scan could not read proceeds with a warning when its text calls no thread write or API, and
-            # either the failure is plain quote or parse text or the text cannot build a gh or API call.
+            # A shape the scan could not read proceeds with a warning when its text shows no write, and either the scan
+            # only failed to read an API read, the failure is plain quote or parse text, or the text cannot build a call.
             hard = thread_write_hard(command, reason)
             if hard:
                 reason = hard
             elif (reason.startswith(PLAIN_UNREAD_REASONS) and not obfuscated_shell(command)
-                  and literal_gh_subcommands(command) or not could_build_api_call(command)):
+                  and literal_gh_subcommands(command) or not could_build_api_call(command)
+                  or reason.startswith(SCAN_UNREAD_REASONS) and api_call_visible(command)):
                 warn('S1', f'the review-thread guard could not read this command. Rule: {reason}. Reply to and '
                            'resolve review threads only through `skills/babysit/scripts/thread_reply.py`.')
                 reason = None
