@@ -4,13 +4,10 @@
 # 4 when the base branch's required contexts cannot be determined, 5 when the PR branch conflicts,
 # so CI cannot start. A base branch that requires no check makes every check reported on the head required;
 # exit 4 when the head then reports none within the start timeout.
-# Each poll reads one pr_state.py snapshot (references/pr-state.md). Polls read live GitHub until one read succeeds;
-# a later poll can use the BetterCoding server cache polled after this script started. A temporary read error (exit 75)
-# retries at the next poll and never counts as "no checks started"; a hard error before the first good read exits 4.
+# Polls read pr_state.py snapshots as references/ci-and-locks.md#github-quota describes; PR_STATE_CMD is a test hook.
 # After a good read, the output starts with `head <SHA>`, the head that the result judges.
 # Usage: watch-checks.sh <PR URL or number> [start-timeout-seconds] [timeout-seconds]
 # WATCH_CHECKS_IGNORE: exact context names, one per line; empty by default.
-# PR_STATE_CMD: a test hook only; it names a fake pr_state.py.
 # Example: WATCH_CHECKS_IGNORE="Merge Queue Gate" watch-checks.sh 123
 set -euo pipefail
 . "$(dirname -- "${BASH_SOURCE[0]}")/installed-copy.sh"

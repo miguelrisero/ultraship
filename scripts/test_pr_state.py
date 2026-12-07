@@ -18,7 +18,6 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'plugins/ship/skills/ship/scripts/pr_state.py'
-REFERENCE = ROOT / 'plugins/ship/skills/ship/references/pr-state.md'
 RECORDED = json.loads((ROOT / 'scripts/fixtures/pr_state_10654.json').read_text())
 URL = 'https://github.com/bettergroupinc/patricia-monorepo/pull/10654'
 HEAD = 'ce3e3e91e0eb03c862f7d5eadedc129d9e1a8894'
@@ -157,9 +156,7 @@ class PrStateTests(unittest.TestCase):
         path.chmod(0o600)
         return path
 
-    def test_query_text_matches_the_reference_and_pages_add_only_cursors(self):
-        block = REFERENCE.read_text().split('```graphql\n', 1)[1].split('```', 1)[0]
-        self.assertEqual(pr_state.QUERY, block)
+    def test_pages_add_only_cursors_to_the_query(self):
         self.assertEqual(pr_state.QUERY.count('workflowRun { databaseId createdAt event workflow { name } }'), 2)
         paged = pr_state.PAGED_QUERY
         for added in (', $contextsAfter: String, $suitesAfter: String, $threadsAfter: String',

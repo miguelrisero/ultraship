@@ -296,9 +296,8 @@ class ModelRoutingTests(unittest.TestCase):
         self.assertIn('Supply authorized test boundaries.', landing)
 
     def test_chief_holds_verification_when_the_paired_native_route_is_missing(self):
-        for plugin in ('chief', 'ship'):
-            readme = (ROOT / f'plugins/{plugin}/README.md').read_text()
-            self.assertIn('Upgrade Chief to `1.8.9` and Ship to `1.15.58` together', readme)
+        readme = (ROOT / 'plugins/chief/README.md').read_text()
+        self.assertIn('Upgrade Chief to `1.8.9` and Ship to `1.15.58` together', readme)
         run = ROOT / 'plugins/chief/skills/run'
         skill = (run / 'SKILL.md').read_text()
         self.assertIn('[verifier dispatch check](references/landing.md#verifier-dispatch-check)', skill)

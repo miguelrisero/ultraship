@@ -18,10 +18,6 @@ Ship one task to a ready-for-review pull request. Every review runs at a frozen 
 ## Agents
 
 [`skills/ship/references/roster.md`](skills/ship/references/roster.md) lists each agent, model, effort, use, and fallback chain.
-For verification with Chief:
-
-1. Upgrade Chief to `1.8.9` and Ship to `1.15.58` together.
-2. Start a fresh session with both plugins loaded.
 
 Non-Claude models need a gateway. See [`docs/setup-shunt.md`](../../docs/setup-shunt.md).
 
@@ -46,8 +42,6 @@ The hook sees these tools: `Agent`, `Task`, `Bash`, `Edit`, `Write`, `NotebookEd
 An exception inside the `pre` hook denies every tool call for every caller. A process failure blocks every tool the PreToolUse hooks see. This includes missing `python3`, syntax or import errors, timeouts, and bad exit codes. Input that fails JSON parsing or contains a value other than an object denies the call.
 
 Hook state lives in `${XDG_STATE_HOME:-~/.local/state}/ultraship`.
-
-The browser image-width probe requires managed executables at `/usr/bin/timeout` and `/usr/local/bin/agent-browser`. The caller must use the complete probe argument list. Keep the probe pending when the managed browser is unavailable.
 
 ## Test
 

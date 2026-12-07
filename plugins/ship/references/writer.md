@@ -102,14 +102,7 @@ Verify the same-strength approval and evidence, then send the driver the quoted 
 ### Task-specific owner decision
 
 Apply [scoped owner event verification](../skills/ship/references/owner-decisions.md#scoped-owner-event-verification) when the brief bans Input calls but selects this exact exception.
-Use this independent route only when the brief designates a verified current owner decision as authority for an exact same-guarantee adaptation.
-The owner answer authorizes the edit; the driver or CoC verifies provenance without adding a Chief approval requirement.
-Require full Input/workspace UUIDs, current version, event id/hash, choice, actual owner answer, exact files/edit, verifier name, and verification time.
-Require `event_type=answer_submitted`, `actor_kind=owner_ui`, and `payload.no_answer_yet=false`, bound to that Input and current version.
-Use `get_input` directly when available; an authoritative mismatch refuses the edit and cannot use fallback.
-If the tool is absent or fails with an auth or tool error, accept only the complete current record verified by the driver or CoC.
-Check its internal consistency, answer, and exact scope without repeating your unavailable tool.
-Refuse stale, superseded, cancelled, missing, inconsistent, or invented provenance; report the blocked scope to the driver.
+Apply [Task-specific test adaptations](../skills/ship/references/owner-decisions.md#task-specific-test-adaptations) to the verified record in the brief. Refuse stale, superseded, cancelled, missing, inconsistent, or invented provenance; report the blocked scope to the driver.
 Apply only the authorized same-guarantee test, fixture, register, or census edit; preserve unrelated assertions, bounds, higher-priority instructions, and protected holds.
 
 ### Migration parent pins

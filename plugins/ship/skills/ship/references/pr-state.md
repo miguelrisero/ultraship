@@ -22,9 +22,9 @@ After the reason, stderr has one line for each server answer that the reader ref
 
 ## Sources
 
-`snapshot` reads live GitHub: one `gh api graphql` call with the query below. A list with more than 100 items adds one call per page. A page adds only `after:` cursor variables to the query.
+`snapshot` reads live GitHub: one `gh api graphql` call with the [query](#query). A list with more than 100 items adds one call per page. A page adds only `after:` cursor variables to the query.
 
-The BetterCoding server cache is opt-in. `--cache-since <t>` makes the reader ask the server first. The server's PR monitor runs the query below once per open PR per cycle.
+The BetterCoding server cache is opt-in. `--cache-since <t>` makes the reader ask the server first. The server's PR monitor runs the [query](#query) once per open PR per cycle.
 A wait passes its own start time as `<t>`, so only its later reads can use the cache:
 
 - `gh-wait check` and `gh-wait merged`: reads are live until one succeeds, and every later read passes the wait's start time.
@@ -100,70 +100,4 @@ Each `threads` entry has `id`, `isResolved`, `path`, `line` and `author`, the lo
 
 ## Query
 
-The BetterCoding server sends this text verbatim with the variables `$owner`, `$repo` and `$number`. `pr_state.py` holds the same text in `QUERY`.
-
-```graphql
-query PrState($owner: String!, $repo: String!, $number: Int!) {
-  rateLimit { cost remaining resetAt }
-  repository(owner: $owner, name: $repo) {
-    pullRequest(number: $number) {
-      url
-      number
-      state
-      isDraft
-      headRefOid
-      baseRefName
-      mergeable
-      mergeStateStatus
-      mergedAt
-      mergeCommit { oid }
-      timelineItems(itemTypes: [READY_FOR_REVIEW_EVENT], last: 1) {
-        nodes { ... on ReadyForReviewEvent { createdAt } }
-      }
-      commits(last: 1) {
-        nodes {
-          commit {
-            oid
-            statusCheckRollup {
-              state
-              contexts(first: 100) {
-                pageInfo { hasNextPage endCursor }
-                nodes {
-                  __typename
-                  ... on CheckRun {
-                    name
-                    status
-                    conclusion
-                    startedAt
-                    detailsUrl
-                    isRequired(pullRequestNumber: $number)
-                    checkSuite { workflowRun { databaseId createdAt event workflow { name } } }
-                  }
-                  ... on StatusContext {
-                    context
-                    state
-                    targetUrl
-                    createdAt
-                    isRequired(pullRequestNumber: $number)
-                  }
-                }
-              }
-            }
-            checkSuites(first: 100) { pageInfo { hasNextPage endCursor } nodes { status conclusion workflowRun { databaseId createdAt event workflow { name } } } }
-          }
-        }
-      }
-      reviewThreads(first: 100) {
-        pageInfo { hasNextPage endCursor }
-        nodes {
-          id
-          isResolved
-          path
-          line
-          comments(first: 1) { nodes { author { login } } }
-        }
-      }
-    }
-  }
-}
-```
+The BetterCoding server sends `QUERY` in `scripts/pr_state.py` verbatim, with the variables `$owner`, `$repo` and `$number`.
