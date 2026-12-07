@@ -27,7 +27,7 @@ When every planner in the class's chain is unavailable, run the optional [Neon s
 | `ship:researcher--luna` | `gpt-6-luna` | medium | Research, fallback | `researcher--sonnet` |
 | `ship:verifier--opus` | `claude-opus-5-5` | xhigh | Billing and authorization | `verifier--astra` |
 | `ship:verifier--astra` | `gpt-6.2-astra` | xhigh | Billing and authorization, fallback | none |
-| [Neon seat](neon-seat.md) (optional, external) | `gemini-4-neon-xhigh` | xhigh | Extra vote in high and final panels; second researcher beside `researcher--luna`; last planner fallback; last writer fallback. Never a verifier, the only reviewer, or a required seat | none: skip when unavailable |
+| [Neon seat](neon-seat.md) (optional, external) | `gemini-4-neon-xhigh` | xhigh | Extra vote in high and final panels; second researcher beside `researcher--luna`; last planner fallback; last writer fallback. Never a verifier, the only reviewer, or a required seat | none: skip when unavailable; an unavailable Neon writer leaves the slice pending |
 
 `claude-sonnet-5-5` at effort high is the last entry in the reviewer and researcher chains that list it. Opus agents never run at effort max. Sol agents run `gpt-6.2-sol` at explicit effort xhigh.
 
