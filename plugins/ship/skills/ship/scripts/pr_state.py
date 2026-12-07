@@ -2,16 +2,17 @@
 """Read the state, checks and review threads of one pull request as one JSON snapshot.
 
 Usage:
-  pr_state.py snapshot <PR URL or number>
+  pr_state.py snapshot <PR URL or number> [--cache-since <UTC epoch seconds>]
   pr_state.py required <owner/repo> <base branch>
 
-`snapshot` uses the first usable source:
-1. The BetterCoding server cache, when its answer is at most 180 seconds old.
-2. GitHub: one `gh api graphql` call with QUERY. A list with more than 100 items adds one call per page.
+`snapshot` reads live GitHub: one `gh api graphql` call with QUERY. A list with more than 100 items adds one call
+per page. With --cache-since, it first asks the BetterCoding server cache and uses an answer polled at or after
+that time and at most 180 seconds ago.
 `required` prints the base branch's required contexts, one per line, from a one-hour cache or from GitHub.
 PR_STATE_SOURCE=github skips the server cache and the required-context cache.
 Exit 0 with the answer; 4 with a reason on a hard error; 75 on a temporary error (HTTP 5xx or 429,
-a rate limit, a network error or a timeout); 64 on a usage error. The reason goes to stderr.
+a rate limit, a network error or a timeout); 64 on a usage error. The reason goes to stderr first,
+then one line for each refused server answer.
 references/pr-state.md documents the snapshot fields.
 """
 from datetime import datetime, timezone
@@ -66,7 +67,7 @@ query PrState($owner: String!, $repo: String!, $number: Int!) {
                     startedAt
                     detailsUrl
                     isRequired(pullRequestNumber: $number)
-                    checkSuite { workflowRun { databaseId createdAt event } }
+                    checkSuite { workflowRun { databaseId createdAt event workflow { name } } }
                   }
                   ... on StatusContext {
                     context
@@ -78,7 +79,7 @@ query PrState($owner: String!, $repo: String!, $number: Int!) {
                 }
               }
             }
-            checkSuites(first: 100) { pageInfo { hasNextPage endCursor } nodes { status conclusion workflowRun { databaseId createdAt event } } }
+            checkSuites(first: 100) { pageInfo { hasNextPage endCursor } nodes { status conclusion workflowRun { databaseId createdAt event workflow { name } } } }
           }
         }
       }
@@ -104,12 +105,16 @@ PAGED_QUERY = (QUERY
                .replace('checkSuites(first: 100)', 'checkSuites(first: 100, after: $suitesAfter)', 1)
                .replace('reviewThreads(first: 100)', 'reviewThreads(first: 100, after: $threadsAfter)', 1))
 SERVER_MAX_AGE = 180
+SERVER_MAX_FUTURE = 5
 REQUIRED_MAX_AGE = 3600
 MAX_PAGES = 20
 HARD, TEMPORARY = 4, 75
 # Fixed gh and GitHub phrases only: an error text also carries repository and branch names.
 TEMPORARY_TEXT = re.compile(r'HTTP 5[0-9]{2}|HTTP 429|rate limit|RATE_LIMITED|i/o timeout|connection (refused|reset)'
-                            r'|internet connection|TLS handshake|unexpected EOF|something went wrong', re.I)
+                            r'|internet connection|TLS handshake|unexpected EOF|something went wrong'
+                            r'|context deadline exceeded|Client\.Timeout|broken pipe|(?-i:\bEOF\b)', re.I)
+# RFC 3339 UTC, such as 2026-12-07T05:00:00Z or 2026-12-07T05:00:00.123+00:00.
+POLLED_AT = re.compile(r'([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2})(\.[0-9]{1,9})?(?:Z|\+00:00)')
 # `gh pr checks` buckets; every other state is pending.
 BUCKETS = {'SUCCESS': 'pass', 'SKIPPED': 'skipping', 'NEUTRAL': 'skipping', 'ERROR': 'fail', 'FAILURE': 'fail',
            'TIMED_OUT': 'fail', 'ACTION_REQUIRED': 'fail', 'CANCELLED': 'cancel'}
@@ -155,28 +160,31 @@ def pr_reference(reference):
     raise ReadError(HARD, f'bad PR reference: {reference}')
 
 
+def run_fields(run):
+    """The workflow run fields of a check run or a check suite; every field is None without a run."""
+    run = run or {}
+    return {'runId': run.get('databaseId'), 'runCreatedAt': run.get('createdAt'), 'runEvent': run.get('event'),
+            'workflow': (run.get('workflow') or {}).get('name')}
+
+
 def check_rows(nodes):
     rows = []
     for node in nodes:
         if node['__typename'] == 'CheckRun':
-            run = (node['checkSuite'] or {}).get('workflowRun') or {}
             state = node['conclusion'] if node['status'] == 'COMPLETED' else node['status']
             rows.append({'name': node['name'], 'kind': 'check', 'status': node['status'],
                          'conclusion': node['conclusion'], 'bucket': BUCKETS.get(state, 'pending'),
                          'isRequired': node['isRequired'], 'startedAt': node['startedAt'], 'link': node['detailsUrl'],
-                         'runId': run.get('databaseId'), 'runCreatedAt': run.get('createdAt'),
-                         'runEvent': run.get('event')})
+                         **run_fields((node['checkSuite'] or {}).get('workflowRun'))})
         elif node['__typename'] == 'StatusContext':
             rows.append({'name': node['context'], 'kind': 'status', 'status': node['state'], 'conclusion': None,
                          'bucket': BUCKETS.get(node['state'], 'pending'), 'isRequired': node['isRequired'],
-                         'startedAt': node['createdAt'], 'link': node['targetUrl'], 'runId': None,
-                         'runCreatedAt': None, 'runEvent': None})
-    # Keep the newest report of each check, as `gh pr checks` does.
-    # shortcut: the shared query reads no workflow name, so same-named jobs of two workflows with one event collapse
-    # to the newest; add `workflow { name }` to the query to keep both.
+                         'startedAt': node['createdAt'], 'link': node['targetUrl'], **run_fields(None)})
+    # Keep the newest report of each check of each workflow and event, as `gh pr checks` does. A report with no
+    # start time is queued, so it counts as the newest and an older pass cannot hide it.
     seen, unique = set(), []
-    for row in sorted(rows, key=lambda row: row['startedAt'] or '', reverse=True):
-        key = (row['kind'], row['name'], row['runEvent'])
+    for row in sorted(rows, key=lambda row: row['startedAt'] or '9999', reverse=True):
+        key = (row['kind'], row['workflow'], row['name'], row['runEvent'])
         if key not in seen:
             seen.add(key)
             unique.append(row)
@@ -206,10 +214,8 @@ def normalize(pr, source, polled_at, rate_limit):
         'rollupState': rollup['state'] if rollup else None,
         'checks': check_rows(contexts['nodes']),
         # A workflow run that fails at startup has a check suite and no check run.
-        'suites': [{'status': suite['status'], 'conclusion': suite['conclusion'],
-                    'runId': (suite['workflowRun'] or {}).get('databaseId'),
-                    'runCreatedAt': (suite['workflowRun'] or {}).get('createdAt'),
-                    'runEvent': (suite['workflowRun'] or {}).get('event')} for suite in suites['nodes']],
+        'suites': [{'status': suite['status'], 'conclusion': suite['conclusion'], **run_fields(suite['workflowRun'])}
+                   for suite in suites['nodes']],
         'threads': [{'id': thread['id'], 'isResolved': thread['isResolved'], 'path': thread['path'],
                      'line': thread['line'],
                      'author': ((thread['comments']['nodes'] or [{}])[0].get('author') or {}).get('login')}
@@ -227,18 +233,21 @@ def owner_identity():
         return uid, os.getgid(), None
 
 
-def trusted(info, uid, gid, user, group_lookup):
+def trusted(info, uid, gid, user, group_lookup, accounts):
     """True when the entry is the user's own, is no symbolic link, and no other user can write it."""
     if stat.S_ISLNK(info.st_mode) or info.st_uid != uid or info.st_mode & stat.S_IWOTH:
         return False
     if not info.st_mode & stat.S_IWGRP:
         return True
-    # A group-writable entry is safe only in the user's own private group.
+    # A group-writable entry is safe only in the user's own private group: no other member, and no other account
+    # with it as primary group.
     try:
         group = group_lookup(info.st_gid)
+        sharing = [account for account in accounts() if account.pw_gid == info.st_gid and account.pw_name != user]
     except KeyError:
         return False
-    return info.st_gid == gid and user is not None and group.gr_name == user and not set(group.gr_mem) - {user}
+    return (info.st_gid == gid and user is not None and group.gr_name == user and not set(group.gr_mem) - {user}
+            and not sharing)
 
 
 def private_text(folder, name):
@@ -250,12 +259,12 @@ def private_text(folder, name):
     except OSError:
         return None
     try:
-        if not trusted(os.fstat(folder_fd), uid, gid, user, grp.getgrgid):
+        if not trusted(os.fstat(folder_fd), uid, gid, user, grp.getgrgid, pwd.getpwall):
             return None
         # O_NOFOLLOW plus fstat of the open file leave no gap between the check and the read.
         with os.fdopen(os.open(name, flags, dir_fd=folder_fd)) as handle:
             info = os.fstat(handle.fileno())
-            if not stat.S_ISREG(info.st_mode) or not trusted(info, uid, gid, user, grp.getgrgid):
+            if not stat.S_ISREG(info.st_mode) or not trusted(info, uid, gid, user, grp.getgrgid, pwd.getpwall):
                 return None
             return handle.read(4096)
     except (OSError, ValueError):
@@ -264,18 +273,60 @@ def private_text(folder, name):
         os.close(folder_fd)
 
 
-def server_base():
-    if os.environ.get('BC_BACKEND_URL'):
-        return os.environ['BC_BACKEND_URL'].rstrip('/')
-    port = os.environ.get('BACKEND_PORT', '')
-    if not port:
-        text = private_text(Path(os.environ.get('TMPDIR') or '/tmp', 'bettercoding'), 'bettercoding.port')
+class Refused(Exception):
+    """The reader refuses a server answer; the message is one line of reason and never the access header."""
+
+
+def server_port():
+    """Return the server's port on 127.0.0.1 from BC_BACKEND_URL or the port file, or None."""
+    url = os.environ.get('BC_BACKEND_URL')
+    if url:
+        parts = urlsplit(url)
         try:
-            value = json.loads(text)
-            port = str(value['main_port'] if isinstance(value, dict) else value)
-        except (ValueError, KeyError, TypeError):
-            return None
-    return f'http://127.0.0.1:{port}' if re.fullmatch(r'[1-9][0-9]{0,4}', port) else None
+            port = parts.port
+        except ValueError:
+            port = None
+        if parts.scheme != 'http' or parts.hostname != '127.0.0.1' or not port or parts.path.strip('/'):
+            raise Refused('BC_BACKEND_URL is not http://127.0.0.1:<port>')
+        return port
+    text = private_text(Path(os.environ.get('TMPDIR') or '/tmp', 'bettercoding'), 'bettercoding.port')
+    try:
+        value = json.loads(text)
+        port = str(value['main_port'] if isinstance(value, dict) else value)
+    except (ValueError, KeyError, TypeError):
+        return None
+    return int(port) if re.fullmatch(r'[1-9][0-9]{0,4}', port) and int(port) < 65536 else None
+
+
+def socket_tables():
+    """The kernel's TCP socket tables; a missing table reads as empty."""
+    tables = {}
+    for name in ('tcp', 'tcp6'):
+        try:
+            tables[name] = Path('/proc/net', name).read_text()
+        except OSError:
+            tables[name] = ''
+    return tables
+
+
+# Addresses whose listener receives a connection to 127.0.0.1, as /proc/net/tcp and tcp6 write them.
+LOOPBACK_LISTENERS = {'tcp': {'0100007F', '00000000'}, 'tcp6': {'0000000000000000FFFF00000100007F', '0' * 32}}
+
+
+def listener_owned(port, uid, tables):
+    """True when a socket listens for 127.0.0.1:<port> and every such socket belongs to uid."""
+    owners = []
+    for name, text in tables.items():
+        for line in text.splitlines()[1:]:
+            fields = line.split()
+            # Fields: slot, local address:port, remote address:port, state (0A is LISTEN), queues, timer, retries, uid.
+            if len(fields) < 8 or fields[3] != '0A':
+                continue
+            address, _, hex_port = fields[1].partition(':')
+            if (address.upper() in LOOPBACK_LISTENERS.get(name, ()) and re.fullmatch(r'[0-9A-Fa-f]{4}', hex_port)
+                    and int(hex_port, 16) == port):
+                owners.append(int(fields[7]) if fields[7].isdigit() else -1)
+    return bool(owners) and all(owner == uid for owner in owners)
 
 
 def access_header():
@@ -289,36 +340,46 @@ def access_header():
 
 
 def polled_time(value):
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        return float(value)
-    moment = datetime.fromisoformat(value.replace('Z', '+00:00'))
-    return (moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)).timestamp()
+    """Epoch seconds of an RFC 3339 UTC time; any other form raises Refused."""
+    match = POLLED_AT.fullmatch(value) if isinstance(value, str) else None
+    if not match:
+        raise Refused('polled_at is not an RFC 3339 UTC time')
+    moment = datetime.strptime(match[1], '%Y-%m-%dT%H:%M:%S').replace(tzinfo=timezone.utc)
+    return moment.timestamp() + float(match[2] or 0)
 
 
-def server_snapshot(owner, repo, number):
-    """Return the server's snapshot, or None when it is absent, unusable or older than SERVER_MAX_AGE."""
-    base = server_base()
-    if not base:
-        return None
-    request = urllib.request.Request(f'{base}/api/pull-requests/{quote(owner)}/{quote(repo)}/{number}',
-                                     headers={'Accept': 'application/json'})
-    if urlsplit(base).hostname == '127.0.0.1':
+def server_snapshot(owner, repo, number, since, notes):
+    """Return the server's snapshot when it is fresh and polled at or after since; else add a reason to notes."""
+    try:
+        port = server_port()
+        if not port:
+            return None
+        if not listener_owned(port, os.getuid(), socket_tables()):
+            raise Refused(f'no listener of this user on 127.0.0.1:{port}')
+        request = urllib.request.Request(f'http://127.0.0.1:{port}/api/pull-requests/{quote(owner)}/{quote(repo)}/'
+                                         f'{number}', headers={'Accept': 'application/json'})
         header = access_header()
         if header:
             request.add_header(*header)
-    try:
-        with OPENER.open(request, timeout=5) as response:
-            answer = json.load(response)
-        if time.time() - polled_time(answer['polled_at']) > SERVER_MAX_AGE:
-            return None
+        try:
+            with OPENER.open(request, timeout=5) as response:
+                answer = json.load(response)
+        except (OSError, ValueError, http.client.HTTPException) as error:
+            raise Refused(f'no usable answer: {type(error).__name__}') from None
+        polled = polled_time(answer['polled_at'])
+        if not since <= polled <= time.time() + SERVER_MAX_FUTURE or time.time() - polled > SERVER_MAX_AGE:
+            raise Refused(f'polled_at {answer["polled_at"]} is older than {SERVER_MAX_AGE} s, in the future, '
+                          'or before --cache-since')
         snapshot = normalize(answer['pull_request'], 'bettercoding', answer['polled_at'], answer.get('rate_limit'))
         if (snapshot['number'] != number or snapshot['url'].casefold()
                 != f'https://github.com/{owner}/{repo}/pull/{number}'.casefold()):
-            return None
+            raise Refused('the answer names another PR')
         return snapshot
-    except (OSError, ValueError, TypeError, KeyError, IndexError, AttributeError, http.client.HTTPException,
-            ReadError):
-        return None
+    except (Refused, ReadError) as error:
+        notes.append(f'server cache refused: {error}')
+    except (TypeError, KeyError, IndexError, AttributeError) as error:
+        notes.append(f'server cache refused: missing or invalid field: {type(error).__name__} {error}')
+    return None
 
 
 def graphql(query, owner, repo, number, **cursors):
@@ -377,15 +438,18 @@ def github_snapshot(owner, repo, number):
             raise ReadError(TEMPORARY, 'the PR head moved during the read')
         fresh = lists(page)
         for name in more:
-            current[name]['nodes'] += fresh[name]['nodes'] if fresh[name] else []
-            current[name]['pageInfo'] = fresh[name]['pageInfo'] if fresh[name] else {'hasNextPage': False}
+            if not fresh[name]:
+                raise ReadError(TEMPORARY, 'a list vanished during paging')
+            current[name]['nodes'] += fresh[name]['nodes']
+            current[name]['pageInfo'] = fresh[name]['pageInfo']
     return normalize(pr, 'github', now_utc(), {**rate, 'cost': cost} if rate else None)
 
 
-def snapshot(reference):
+def snapshot(reference, since=None, notes=None):
+    """Read live GitHub; with since (epoch seconds), first try a server answer polled at or after it."""
     owner, repo, number = pr_reference(reference)
-    if os.environ.get('PR_STATE_SOURCE') != 'github':
-        cached = server_snapshot(owner, repo, number)
+    if since is not None and os.environ.get('PR_STATE_SOURCE') != 'github':
+        cached = server_snapshot(owner, repo, number, since, notes if notes is not None else [])
         if cached:
             return cached
     try:
@@ -448,21 +512,26 @@ def required(repo, base):
 
 
 def main(argv):
+    notes, code = [], 0
     try:
-        if len(argv) == 3 and argv[1] == 'snapshot':
-            print(json.dumps(snapshot(argv[2]), indent=1))
+        if (argv[1:2] == ['snapshot'] and len(argv) in (3, 5)
+                and (len(argv) == 3 or argv[3] == '--cache-since' and re.fullmatch(r'[0-9]+(\.[0-9]+)?', argv[4]))):
+            print(json.dumps(snapshot(argv[2], float(argv[4]) if len(argv) == 5 else None, notes), indent=1))
         elif (len(argv) == 4 and argv[1] == 'required' and re.fullmatch(rf'{NAME}/{NAME}', argv[2])
               and argv[3]):
             for context in required(argv[2], argv[3]):
                 print(context)
         else:
-            print('usage: pr_state.py snapshot <PR URL or number> | required <owner/repo> <base branch>',
-                  file=sys.stderr)
+            print('usage: pr_state.py snapshot <PR URL or number> [--cache-since <UTC epoch seconds>]'
+                  ' | required <owner/repo> <base branch>', file=sys.stderr)
             return 64
     except ReadError as error:
+        # The reason comes first, so a caller that shows one line shows it.
         print(f'pr_state.py: {error}', file=sys.stderr)
-        return error.code
-    return 0
+        code = error.code
+    for note in notes:
+        print(f'pr_state.py: {note}', file=sys.stderr)
+    return code
 
 
 if __name__ == '__main__':

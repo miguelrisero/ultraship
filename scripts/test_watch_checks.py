@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 import subprocess
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,14 +37,42 @@ def check(bucket, name, run=None, required=True, created='2026-11-30T09:00:00Z',
 
 def snapshot(checks=(), draft=True, ready=None, mergeable='MERGEABLE', state='CLEAN', rollup=None, suites=()):
     return {'out': json.dumps({
-        'url': 'https://github.com/example/repo/pull/7349', 'baseRefName': 'main', 'isDraft': draft,
-        'mergeable': mergeable, 'mergeStateStatus': state, 'readyAt': ready, 'rollupState': rollup,
+        'url': 'https://github.com/example/repo/pull/7349', 'baseRefName': 'main', 'headRefOid': 'abc123',
+        'isDraft': draft, 'mergeable': mergeable, 'mergeStateStatus': state, 'readyAt': ready, 'rollupState': rollup,
         'checks': list(checks), 'suites': list(suites)})}
 
 
-def suite(conclusion, run=7):
-    return {'status': 'COMPLETED', 'conclusion': conclusion, 'runId': run,
-            'runCreatedAt': '2026-11-30T09:00:00Z' if run else None, 'runEvent': 'pull_request' if run else None}
+def suite(conclusion, run=7, status='COMPLETED'):
+    return {'status': status, 'conclusion': conclusion, 'runId': run,
+            'runCreatedAt': '2026-11-30T09:00:00Z' if run else None, 'runEvent': 'pull_request' if run else None,
+            'workflow': 'CI' if run else None}
+
+
+# A gh stand-in for the real pr_state.py: one GraphQL answer from $ANSWER, and the protection reads from $CLASSIC.
+FAKE_GH = '''#!/usr/bin/env python3
+import os, sys
+if sys.argv[1:3] == ['api', 'graphql']:
+    print(open(os.environ['ANSWER']).read())
+elif '/protection/' in sys.argv[2]:
+    if os.environ['CLASSIC'] == 'NOTPROTECTED':
+        sys.exit('gh: Branch not protected (HTTP 404)')
+    print(os.environ['CLASSIC'])
+'''
+
+
+def graphql_answer(nodes):
+    """A minimal live answer for PR 7 in o/r on head abc123."""
+    pull_request = {
+        'url': 'https://github.com/o/r/pull/7', 'number': 7, 'state': 'OPEN', 'isDraft': True, 'headRefOid': 'abc123',
+        'baseRefName': 'main', 'mergeable': 'MERGEABLE', 'mergeStateStatus': 'CLEAN', 'mergedAt': None,
+        'mergeCommit': None, 'timelineItems': {'nodes': []},
+        'commits': {'nodes': [{'commit': {
+            'oid': 'abc123', 'statusCheckRollup': {'state': 'FAILURE', 'contexts': {
+                'pageInfo': {'hasNextPage': False, 'endCursor': 'C'}, 'nodes': nodes}},
+            'checkSuites': {'pageInfo': {'hasNextPage': False, 'endCursor': 'S'}, 'nodes': []}}}]},
+        'reviewThreads': {'pageInfo': {'hasNextPage': False, 'endCursor': None}, 'nodes': []}}
+    return {'data': {'rateLimit': {'cost': 1, 'remaining': 4999, 'resetAt': '2026-12-07T05:00:00Z'},
+                     'repository': {'pullRequest': pull_request}}}
 
 
 def required(*names):
@@ -80,15 +109,50 @@ class WatchChecksTests(unittest.TestCase):
         result = self.watch([snapshot([check('pass', 'build'), check('pass', 'rules-only')])],
                             [required('build', 'rules-only')])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(result.stdout, 'pass\tbuild\turl\npass\trules-only\turl\n')
+        # The first line names the head that the result judges.
+        self.assertEqual(result.stdout, 'head abc123\npass\tbuild\turl\npass\trules-only\turl\n')
 
     def test_one_poll_reads_one_snapshot_and_the_required_list_once_per_run(self):
         result = self.watch([snapshot([check('pass', 'build')])])
         self.assertEqual(result.calls, ['snapshot 7349', 'required example/repo main'])
+        before = int(time.time())
         result = self.watch([snapshot([check('pending', 'build')]), snapshot([check('pass', 'build')])],
                             start='600', timeout='600')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(result.calls, ['snapshot 7349', 'required example/repo main', 'snapshot 7349'])
+        # The first poll is live; a later poll can use a server answer polled after the script started.
+        self.assertEqual(result.calls[:2], ['snapshot 7349', 'required example/repo main'])
+        self.assertRegex(result.calls[2], r'^snapshot 7349 --cache-since [0-9]+$')
+        self.assertLessEqual(abs(int(result.calls[2].split()[-1]) - before), 5)
+        self.assertEqual(len(result.calls), 3)
+
+    def test_same_named_jobs_of_two_workflows_both_count(self):
+        # The real pr_state.py keeps one report per workflow, so the failing job of the second workflow decides.
+        nodes = [{'__typename': 'CheckRun', 'name': 'build', 'status': 'COMPLETED', 'conclusion': conclusion,
+                  'startedAt': started, 'detailsUrl': f'https://github.com/o/r/actions/runs/{run}/job/1',
+                  'isRequired': False,
+                  'checkSuite': {'workflowRun': {'databaseId': run, 'createdAt': '2026-12-07T02:46:00Z',
+                                                 'event': 'pull_request', 'workflow': {'name': workflow}}}}
+                 for conclusion, started, run, workflow in (('FAILURE', '2026-12-07T02:47:00Z', 1, 'Deploy'),
+                                                            ('SUCCESS', '2026-12-07T02:48:00Z', 2, 'CI'))]
+        for mode, classic, required in (('protected', 'build', True), ('every check', 'NOTPROTECTED', False)):
+            with self.subTest(mode=mode), tempfile.TemporaryDirectory() as tmp:
+                folder = Path(tmp)
+                for node in nodes:
+                    node['isRequired'] = required
+                (folder / 'answer.json').write_text(json.dumps(graphql_answer(nodes)))
+                gh = folder / 'gh'
+                gh.write_text(FAKE_GH)
+                gh.chmod(0o755)
+                env = {key: value for key, value in os.environ.items()
+                       if key not in ('PR_STATE_CMD', 'PR_STATE_SOURCE', 'BC_BACKEND_URL', 'GH_REPO')}
+                env.update(PATH=f'{folder}{os.pathsep}{os.environ["PATH"]}', ANSWER=str(folder / 'answer.json'),
+                           CLASSIC=classic, XDG_STATE_HOME=str(folder / 'state'), TMPDIR=str(folder),
+                           WATCH_CHECKS_IGNORE='')
+                result = subprocess.run(['bash', str(WATCH), 'https://github.com/o/r/pull/7', '0', '0'],
+                                        env=env, capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn('fail\tbuild\thttps://github.com/o/r/actions/runs/1/job/1', result.stdout.splitlines())
+                self.assertIn('pass\tbuild\thttps://github.com/o/r/actions/runs/2/job/1', result.stdout.splitlines())
 
     def test_a_check_github_marks_required_counts_beside_the_cached_list(self):
         result = self.watch([snapshot([check('pass', 'build'), check('pending', 'new-gate')])])
@@ -104,8 +168,8 @@ class WatchChecksTests(unittest.TestCase):
         hard = {'exit': 4, 'err': 'pr_state.py: classic protection read failed: gh: Not Found (HTTP 404)\n'}
         result = self.watch([snapshot([check('pass', 'build')])], [hard])
         self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
-        self.assertEqual(result.stdout, 'cannot determine required contexts: classic protection read failed: '
-                                        'gh: Not Found (HTTP 404)\n')
+        self.assertEqual(result.stdout, 'head abc123\ncannot determine required contexts: classic protection read '
+                                        'failed: gh: Not Found (HTTP 404)\n')
         result = self.watch([{'exit': 4, 'err': 'pr_state.py: bad PR reference: 7349\n'}])
         self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
         self.assertIn('cannot determine required contexts: PR read failed: bad PR reference', result.stdout)
@@ -127,7 +191,10 @@ class WatchChecksTests(unittest.TestCase):
         result = self.watch([outage, snapshot([check('pending', 'build')]), hard, snapshot([check('pass', 'build')])],
                             [outage, required('build')], start='900', timeout='900')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(result.calls.count('snapshot 7349'), 4)
+        snapshots = [call for call in result.calls if call.startswith('snapshot 7349')]
+        self.assertEqual(snapshots[0], 'snapshot 7349')
+        self.assertEqual(len(snapshots), 4)
+        self.assertTrue(all(' --cache-since ' in call for call in snapshots[1:]), snapshots)
 
     def test_a_base_that_requires_no_check_requires_every_reported_check(self):
         unfinished = check('pending', 'Merge Queue Gate', run=9)
@@ -139,29 +206,39 @@ class WatchChecksTests(unittest.TestCase):
                  'Merge Queue Gate', 0, {}),
                 ('none reported', [snapshot()], '', 4, {}),
                 ('all ignored', [snapshot([check('pending', 'Merge Queue Gate')])], 'Merge Queue Gate', 4, {}),
-                # A pending commit status with no pending check is a run between jobs.
-                ('run between jobs', [snapshot([check('pass', 'build', run=4)], rollup='PENDING')], '', 3, {}),
-                # A run whose reported checks are all ignored, such as a queue gate, holds nothing.
-                ('ignored run', [snapshot([check('pass', 'build', run=4), unfinished], rollup='PENDING')],
+                # An unfinished run between jobs has no pending check; its suite holds the wait, whatever the rollup.
+                ('run between jobs', [snapshot([check('pass', 'build', run=4)], rollup='SUCCESS',
+                                               suites=[suite(None, run=4, status='IN_PROGRESS')])], '', 3, {}),
+                ('queued run with no check yet', [snapshot([check('pass', 'build', run=4)],
+                                                           suites=[suite(None, run=5, status='QUEUED')])], '', 3, {}),
+                # A run whose visible checks are all ignored, such as a queue gate, holds nothing.
+                ('ignored run', [snapshot([check('pass', 'build', run=4), unfinished],
+                                          suites=[suite(None, run=9, status='IN_PROGRESS')])],
                  'Merge Queue Gate', 0, {}),
                 # An unfinished run with any other check can still add checks.
-                ('unfinished run', [snapshot([check('pass', 'build', run=9), unfinished], rollup='PENDING')],
+                ('unfinished run', [snapshot([check('pass', 'build', run=9), unfinished],
+                                             suites=[suite(None, run=9, status='IN_PROGRESS')])],
                  'Merge Queue Gate', 3, {}),
-                # A cancelled run elsewhere on the head adds no row.
-                ('failed rollup', [snapshot([check('pass', 'build')], rollup='FAILURE')], '', 0, {}),
+                # A suite without a workflow run, such as an app's queued suite, and a finished run hold nothing.
+                ('suites with no open run', [snapshot([check('pass', 'build', run=4)],
+                                                      suites=[suite(None, run=None, status='QUEUED'),
+                                                              suite('CANCELLED', run=4)])], '', 0, {}),
                 # Checks that first report on a later poll are required, and the start bound waits for them.
                 ('later report', [snapshot(), snapshot([check('pass', 'build')])], '', 0,
                  {'start': '600', 'timeout': '600'}),
-                ('later failure', [snapshot([check('pass', 'build')], rollup='PENDING'),
+                ('later failure', [snapshot([check('pass', 'build', run=4)],
+                                            suites=[suite(None, run=4, status='IN_PROGRESS')]),
                                    snapshot([check('pass', 'build'), check('fail', 'lint')])], '', 1,
                  {'start': '600', 'timeout': '600'})):
             with self.subTest(name=name):
                 result = self.watch(snapshots, [required()], ignore=ignore, **extra)
                 self.assertEqual(result.returncode, code, result.stdout + result.stderr)
                 if name == 'unfinished run':
-                    self.assertIn(f'pending\tworkflow run 9\t{RUN}9', result.stdout)
+                    self.assertIn(f'pending\tworkflow run 9\t{RUN}9', result.stdout.splitlines())
                 if name == 'run between jobs':
-                    self.assertIn('pending\tworkflow runs\t', result.stdout)
+                    self.assertIn(f'pending\tworkflow run 4\t{RUN}4', result.stdout.splitlines())
+                if name == 'queued run with no check yet':
+                    self.assertIn(f'pending\tworkflow run 5\t{RUN}5', result.stdout.splitlines())
                 if code == 4:
                     self.assertIn('WATCH_CHECKS_IGNORE removed every required context' if ignore
                                   else 'the base requires no check and the head reports none', result.stdout)
@@ -229,20 +306,18 @@ class WatchChecksTests(unittest.TestCase):
         for name, checks, ready, draft, expected in (
                 ('draft run skipped integration', [check('pass', 'ci-gate', run=111), skipped_job], READY, False, 3),
                 ('draft run skipped no job', [check('pass', 'ci-gate', run=111)], READY, False, 0),
-                # A re-run keeps created_at, so it still counts as a draft-era run.
-                ('re-run of a draft run', [check('pass', 'ci-gate', run=111), skipped_job], READY, False, 3),
                 ('never a draft', [check('pass', 'ci-gate', run=111), skipped_job], None, False, 0),
                 ('run without a creation time', [check('pass', 'ci-gate', run=111, created=None)], READY, False, 3),
                 ('run created after ready', [check('pass', 'ci-gate', run=111, created=READY), skipped_job], READY,
                  False, 0),
                 ('draft PR', [check('pass', 'ci-gate', run=111), skipped_job], READY, True, 0)):
             with self.subTest(name=name):
-                result =self.watch([snapshot(checks, draft=draft, ready=ready)], [required('ci-gate')])
+                result = self.watch([snapshot(checks, draft=draft, ready=ready)], [required('ci-gate')])
                 self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
                 if expected == 3:
                     self.assertIn('pending\tci-gate', result.stdout)
                 self.assertEqual('run 111 started while the PR was a draft and skipped a job' in result.stdout,
-                                 name in ('draft run skipped integration', 're-run of a draft run'))
+                                 name == 'draft run skipped integration')
 
 
 if __name__ == '__main__':

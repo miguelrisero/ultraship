@@ -60,7 +60,8 @@ esac
                 checks = [{'bucket': bucket, 'name': 'build', 'link': link, 'isRequired': True, 'runId': 123,
                            'runCreatedAt': '2026-11-30T09:00:00Z', 'conclusion': None}] if bucket else []
                 snapshot = {'url': 'https://github.com/example/repo/pull/123', 'baseRefName': 'main',
-                            'isDraft': False, 'mergeable': 'MERGEABLE', 'mergeStateStatus': 'CLEAN',
+                            'headRefOid': 'abc123', 'isDraft': False, 'mergeable': 'MERGEABLE',
+                            'mergeStateStatus': 'CLEAN',
                             'readyAt': '2026-11-30T10:00:00Z', 'rollupState': None, 'checks': checks,
                             'suites': []}
                 env = {**os.environ, 'PR_STATE_CMD': str(reader), 'CALLS': str(calls),
@@ -70,16 +71,18 @@ esac
                     env=env, capture_output=True, text=True, timeout=10,
                 )
                 self.assertEqual(result.returncode, expected, result.stderr)
-                # One poll: one snapshot read and one required-context read.
+                # One poll: one live snapshot read and one required-context read.
                 self.assertEqual(calls.read_text().splitlines(), ['snapshot 123', 'required example/repo main'])
                 if bucket in ('pass', 'fail', 'cancel'):
-                    self.assertEqual(result.stdout, row + '\n')
+                    self.assertEqual(result.stdout, 'head abc123\n' + row + '\n')
 
     def test_all_coordinators_carry_quota_and_lock_rules(self):
         reference = SHIP / 'skills/ship/references/ci-and-locks.md'
         text = reference.read_text()
         for phrase in (
-            'GraphQL', '`pr_state.py`', '](pr-state.md)', 'BetterCoding server cache', 'more than 180 seconds old',
+            'GraphQL', '`pr_state.py`', '](pr-state.md)', 'BetterCoding server cache',
+            'The first read of each wait is live GitHub', 'polled it after the wait started and at most 180 seconds ago',
+            'always read live GitHub',
             'one-hour cache', 'PR_STATE_SOURCE=github', 'Waits read every 300 seconds',
             'gh run watch', 'check-runs loop', 'job polling',
             'repeated status comments', 'once per failure',

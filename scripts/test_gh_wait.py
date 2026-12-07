@@ -121,7 +121,10 @@ class GhWaitTests(unittest.TestCase):
         result, calls = self.wait(['merged', '7'], {'snapshot': [OPEN, MERGED]})
         self.assert_exit(result, 0, 'merged 7')
         self.assertEqual(result.stdout.splitlines(), ['PR 7: OPEN', 'PR 7: MERGED', 'gh-wait merged 7 exit 0'])
+        # The first read is live; a later read can use a server answer polled after the wait started.
         self.assertEqual(calls[0], 'pr_state snapshot 7')
+        self.assertRegex(calls[1], r'^pr_state snapshot 7 --cache-since [0-9]+$')
+        self.assertLessEqual(abs(int(calls[1].split()[-1]) - time.time()), 30)
         result, _ = self.wait(['merged', '7'], {'snapshot': ['0|{"state":"CLOSED","checks":[]}']})
         self.assert_exit(result, 1, 'merged 7')
         result, calls = self.wait(['merged', '7'], {'snapshot': [OPEN]}, timeout='2')
@@ -151,6 +154,7 @@ class GhWaitTests(unittest.TestCase):
                             (1, "GraphQL: Could not resolve to a Repository with the name 'acme/mtls-gateway'."),
                             (1, 'HTTP 404: Not Found (https://api.github.com/repos/acme/geofence-connection-pool)'),
                             (1, 'could not find any workflows named timeout-check.yml'),
+                            (1, "GraphQL: Could not resolve to a Repository with the name 'acme/eof-tools'."),
                             (1, 'no pull requests found for branch "fix-timeout"'),
                             (4, 'To get started with GitHub CLI, please run:  gh auth login'),
                             # pr_state.py exit 4 is hard even when a repository name reads like a temporary error.
@@ -169,7 +173,11 @@ class GhWaitTests(unittest.TestCase):
                             (1, 'GraphQL: RATE_LIMITED'), (1, 'dial tcp: lookup api.github.com: i/o timeout'),
                             (1, 'read tcp: connection reset by peer'), (1, 'net/http: TLS handshake timeout'),
                             (1, 'unexpected EOF'), (124, 'stopped at the cap'),
-                            (75, 'pr_state.py: the GitHub read timed out after 45 seconds')):
+                            (75, 'pr_state.py: the GitHub read timed out after 45 seconds'),
+                            (1, 'Post "https://api.github.com/graphql": context deadline exceeded'),
+                            (1, 'net/http: request canceled (Client.Timeout exceeded while awaiting headers)'),
+                            (1, 'write tcp 10.0.0.2:443: write: broken pipe'),
+                            (1, 'Get "https://api.github.com/repos/o/r/actions/runs/5": EOF')):
             for args, key, success in modes:
                 with self.subTest(error=error, args=args):
                     result, calls = self.wait(args, {key: [f'{code}||{error}', success],

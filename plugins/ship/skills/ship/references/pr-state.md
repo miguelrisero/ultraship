@@ -1,11 +1,11 @@
 # PR state snapshot
 
 `scripts/pr_state.py` reads the state, checks and review threads of one pull request as one JSON snapshot.
-It serves every PR read in Ship: `watch-checks.sh`, `gh-wait check`, `gh-wait merged` and `babysit/scripts/threads.sh`.
+`watch-checks.sh`, `gh-wait check`, `gh-wait merged` and `babysit/scripts/threads.sh` read through it.
 `thread_reply.py`, the Prelint preflight, `gh-wait run`, `gh-wait deploy` and Chief's `lane-teardown.sh` read GitHub directly.
 
 ```bash
-python3 "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/pr_state.py" snapshot <PR URL or number>
+python3 "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/pr_state.py" snapshot <PR URL or number> [--cache-since <UTC epoch seconds>]
 python3 "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/pr_state.py" required <owner/repo> <base branch>
 ```
 
@@ -14,38 +14,45 @@ A bare PR number names a PR in `GH_REPO` or in the repository of the `origin` re
 ## Exit codes
 
 - 0: the snapshot JSON, or the required contexts one per line, is on stdout.
-- 4: a hard error, such as a bad PR reference, an authentication failure or a PR that does not exist. The reason is on stderr.
+- 4: a hard error, such as a bad PR reference, an authentication failure or a PR that does not exist. The reason is the first line on stderr.
 - 75: a temporary error: HTTP 5xx or 429, a rate limit, a network error or a timeout. Read again at the next interval.
 - 64: a usage error.
 
+After the reason, stderr has one line for each server answer that the reader refused. No line shows the access header.
+
 ## Sources
 
-`snapshot` uses the first source that gives a usable answer:
+`snapshot` reads live GitHub: one `gh api graphql` call with the query below. A list with more than 100 items adds one call per page. A page adds only `after:` cursor variables to the query.
 
-1. The BetterCoding server cache: `GET /api/pull-requests/{owner}/{repo}/{number}`. The server's PR monitor runs the query below once per open PR per cycle.
-2. GitHub: one `gh api graphql` call with the query below. A list with more than 100 items adds one call per page. A page adds only `after:` cursor variables to the query.
+The BetterCoding server cache is opt-in. `--cache-since <t>` makes the reader ask the server first. The server's PR monitor runs the query below once per open PR per cycle.
+A wait passes its own start time as `<t>`, so only its later reads can use the cache:
 
-`PR_STATE_SOURCE=github` skips the server cache and the required-context cache. The hook's `/merge` gate always sets it, so a merge decision reads live GitHub.
+- `gh-wait check` and `gh-wait merged`: the first read is live, and every later read passes the wait's start time.
+- `watch-checks.sh`, also through `gh-wait checks`: the first poll is live, and every later poll passes the script's start time. A single snapshot (`<PR> 0 0`) is always live.
+- `threads.sh`, `required` and the hook's `/merge` gate: always live.
+
+`PR_STATE_SOURCE=github` skips the server cache and the required-context cache. The hook's `/merge` gate always sets it.
 `PR_STATE_CMD` names a fake reader for the tests of `watch-checks.sh`, `gh-wait` and `threads.sh`; the hook removes it.
 
 The reader uses the server answer only when all of these are true:
 
+- A socket listens for `127.0.0.1:<port>`, and every such socket in `/proc/net/tcp` and `/proc/net/tcp6` belongs to the user.
 - The server answers 200 with JSON `{source, polled_at, head_sha, pull_request, rate_limit}`. `pull_request` is the raw `pullRequest` object of the query.
-- `polled_at` is at most 180 seconds old.
+- `polled_at` is RFC 3339 UTC, such as `2026-12-07T05:00:00Z` or `2026-12-07T05:00:00.123+00:00`.
+- `polled_at` is at or after `<t>`, at most 180 seconds old, and at most 5 seconds in the future.
 - Every field the snapshot needs is present, and no list has a next page.
 - The PR URL and number match the request.
 
 Every other answer, including connection refused, 404, a body that is not JSON and a redirect, sends the read to GitHub.
 
-The server base URL is the first match of:
+The server port is the first match of:
 
-1. `BC_BACKEND_URL`.
-2. `http://127.0.0.1:$BACKEND_PORT`.
-3. The port in `${TMPDIR:-/tmp}/bettercoding/bettercoding.port`: JSON `{"main_port": N}` or a bare number.
+1. `BC_BACKEND_URL`, which must be `http://127.0.0.1:<port>`.
+2. The port in `${TMPDIR:-/tmp}/bettercoding/bettercoding.port`: JSON `{"main_port": N}` or a bare number.
 
 The access header is one line, `Authorization: Bearer <token>`, in `${BC_DATA_DIR:-$HOME/.local/share/bettercoding}/access-token.header`.
-The reader sends it only when the base host is `127.0.0.1`, never through a proxy and never after a redirect. The reader never prints or logs it.
-The reader trusts the port file, the header file and their folders only when the user owns each one, none is a symbolic link, and no other user can write them, so a group-writable entry passes only in the user's own private group with no other member; any other entry means no server source or no header.
+The reader sends it only to a listener of the user on `127.0.0.1`, never through a proxy and never after a redirect. The reader never prints or logs it.
+The reader trusts the port file, the header file and their folders only when the user owns each one, none is a symbolic link, and no other user can write them. A group-writable entry passes only in the user's own private group: no other member, and no other account with it as primary group. Any other entry means no server source or no header.
 
 ## Required contexts
 
@@ -80,12 +87,12 @@ Each `checks` entry has these fields:
 - `isRequired`: GitHub requires the check for this PR.
 - `startedAt`: start time of a check run, or creation time of a commit status.
 - `link`: the details URL.
-- `runId`, `runCreatedAt` and `runEvent`: the Actions workflow run of a check run, or `null`.
+- `runId`, `runCreatedAt`, `runEvent` and `workflow`: the Actions workflow run of a check run and its workflow name, or `null`.
 
-The snapshot keeps the newest report of each check, as `gh pr checks` does.
-The query reads no workflow name, so two same-named jobs from different workflows with one event show as one check.
+The snapshot keeps the newest report of each check name of each workflow and event, as `gh pr checks` does.
+A report with no `startedAt` is queued, so it counts as the newest.
 
-Each `suites` entry has `status`, `conclusion`, and the `runId`, `runCreatedAt` and `runEvent` of its Actions workflow run, or `null`.
+Each `suites` entry has `status`, `conclusion`, and the `runId`, `runCreatedAt`, `runEvent` and `workflow` of its Actions workflow run, or `null`.
 A workflow run that fails at startup has a suite with conclusion `STARTUP_FAILURE` and no check.
 
 Each `threads` entry has `id`, `isResolved`, `path`, `line` and `author`, the login of the first comment's author.
@@ -129,7 +136,7 @@ query PrState($owner: String!, $repo: String!, $number: Int!) {
                     startedAt
                     detailsUrl
                     isRequired(pullRequestNumber: $number)
-                    checkSuite { workflowRun { databaseId createdAt event } }
+                    checkSuite { workflowRun { databaseId createdAt event workflow { name } } }
                   }
                   ... on StatusContext {
                     context
@@ -141,7 +148,7 @@ query PrState($owner: String!, $repo: String!, $number: Int!) {
                 }
               }
             }
-            checkSuites(first: 100) { pageInfo { hasNextPage endCursor } nodes { status conclusion workflowRun { databaseId createdAt event } } }
+            checkSuites(first: 100) { pageInfo { hasNextPage endCursor } nodes { status conclusion workflowRun { databaseId createdAt event workflow { name } } } }
           }
         }
       }

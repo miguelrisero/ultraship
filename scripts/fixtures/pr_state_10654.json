@@ -45,7 +45,10 @@
                           "workflowRun": {
                             "databaseId": 47737917081,
                             "createdAt": "2026-12-07T02:47:04Z",
-                            "event": "pull_request"
+                            "event": "pull_request",
+                            "workflow": {
+                              "name": "Better Review"
+                            }
                           }
                         }
                       },
@@ -61,7 +64,10 @@
                           "workflowRun": {
                             "databaseId": 47737917390,
                             "createdAt": "2026-12-07T02:47:04Z",
-                            "event": "pull_request"
+                            "event": "pull_request",
+                            "workflow": {
+                              "name": "Security"
+                            }
                           }
                         }
                       },
@@ -77,7 +83,10 @@
                           "workflowRun": {
                             "databaseId": 47737917390,
                             "createdAt": "2026-12-07T02:47:04Z",
-                            "event": "pull_request"
+                            "event": "pull_request",
+                            "workflow": {
+                              "name": "Security"
+                            }
                           }
                         }
                       },
@@ -93,7 +102,10 @@
                           "workflowRun": {
                             "databaseId": 47737917035,
                             "createdAt": "2026-12-07T02:47:04Z",
-                            "event": "pull_request"
+                            "event": "pull_request",
+                            "workflow": {
+                              "name": "Commit stage"
+                            }
                           }
                         }
                       },
@@ -132,7 +144,10 @@
                       "workflowRun": {
                         "databaseId": 47737917081,
                         "createdAt": "2026-12-07T02:47:04Z",
-                        "event": "pull_request"
+                        "event": "pull_request",
+                        "workflow": {
+                          "name": "Better Review"
+                        }
                       }
                     },
                     {
@@ -141,7 +156,10 @@
                       "workflowRun": {
                         "databaseId": 47737917390,
                         "createdAt": "2026-12-07T02:47:04Z",
-                        "event": "pull_request"
+                        "event": "pull_request",
+                        "workflow": {
+                          "name": "Security"
+                        }
                       }
                     },
                     {
@@ -150,7 +168,10 @@
                       "workflowRun": {
                         "databaseId": 47737917035,
                         "createdAt": "2026-12-07T02:47:04Z",
-                        "event": "pull_request"
+                        "event": "pull_request",
+                        "workflow": {
+                          "name": "Commit stage"
+                        }
                       }
                     },
                     {

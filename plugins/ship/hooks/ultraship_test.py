@@ -307,7 +307,7 @@ class MergeCommentGateTests(unittest.TestCase):
                                                   'PR_STATE_CMD': '/tmp/fake-reader'}))
         self.enterContext(patch.object(ultraship, 'STATE', self.home / 'state/ultraship'))
         self.view, self.view_exit, self.view_error = '{"isDraft": false, "headRefOid": "abc123"}', 0, None
-        self.checks_exit, self.checks_out = 0, ''
+        self.checks_exit, self.checks_out = 0, 'head abc123\npass\tbuild\turl\n'
         self.calls = []
         self.enterContext(patch.object(ultraship.subprocess, 'run', side_effect=self.stub))
 
@@ -466,6 +466,12 @@ class MergeCommentGateTests(unittest.TestCase):
         self.assertIn('Ask the CoC how this PR may merge.', text)
         self.checks_out = 'cannot determine required contexts: branch rules read failed: HTTP 502\n'
         self.assert_refused(self.command, 'watch-checks.sh exited 4: cannot determine required contexts')
+
+    def test_green_checks_on_another_head_are_refused(self):
+        for output in ('head def456\npass\tbuild\turl\n', 'pass\tbuild\turl\n', 'pass\thead abc123\turl\n'):
+            with self.subTest(output=output):
+                self.checks_out = output
+                self.assert_refused(self.command, 'the head moved from abc123 during the CI check')
 
     def test_ready_pr_with_green_checks_is_allowed(self):
         for command in (self.command, "gh pr comment 7 --repo o/r --body '/merge fix(x): y'"):
@@ -1787,15 +1793,18 @@ class PrStateReadTests(unittest.TestCase):
                  f'python3 {scripts}/pr_state.py" required o/r main',
                  'bash "${CLAUDE_SKILL_DIR}/scripts/threads.sh" 7')
         waits = (f'bash {scripts}/gh-wait" checks https://github.com/o/r/pull/7 600 5400',
-                 f'GH_WAIT_TIMEOUT=1500 bash {scripts}/gh-wait" check 7 better-review/review --after 2026-12-07T05:00:00Z',
+                 f'GH_WAIT_TIMEOUT=1500 bash {scripts}/gh-wait" check 7 better-review/review '
+                 '--after 2026-12-07T05:00:00Z',
                  f'bash {scripts}/gh-wait" merged https://github.com/o/r/pull/7',
+                 f'bash {HOOK.parents[1]}/skills/ship/scripts/gh-wait merged https://github.com/o/r/pull/7',
                  f'bash {scripts}/watch-checks.sh" https://github.com/o/r/pull/7 0 0')
         for agent_type in ('', 'ship:driver', 'ship:writer--opus', 'ship:reviewer--opus', 'ship:triage--opus'):
             for command in reads + waits:
                 with self.subTest(agent_type=agent_type, command=command):
                     result = self.decision(command, agent_type)
                     if agent_type.startswith('ship:writer') and '/gh-wait"' in command:
-                        # A writer never waits on GitHub.
+                        # The writer GitHub read-only rule refuses a command whose `gh-wait` word sits next to an
+                        # unexpanded variable path; the same wait with a literal path passes the hook.
                         self.assertEqual(result.get('permissionDecision'), 'deny', result)
                     else:
                         self.assertEqual(result, {})
@@ -1807,7 +1816,7 @@ class ReviewThreadReadTests(unittest.TestCase):
         query = ("'query($owner:String!,$name:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$name)"
                  '{pullRequest(number:$pr){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor}'
                  "nodes{id isResolved path line comments(first:1){nodes{author{login}body}}}}}}}'")
-        watcher_read =("gh api graphql --paginate -F owner=example-org -F name=example-repo -F pr=456 "
+        watcher_read = ("gh api graphql --paginate -F owner=example-org -F name=example-repo -F pr=456 "
                         f"-f query={query} --jq '.data.repository.pullRequest.reviewThreads.nodes[]'")
         reads = (
             'gh pr view https://github.com/example-org/example-repo/pull/123 '

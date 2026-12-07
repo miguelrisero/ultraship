@@ -2645,6 +2645,9 @@ def merge_comment_denial(command):
             lines = checks.stdout.strip().splitlines()
             detail = ': ' + lines[-1] if lines else ''
             return f'the CI check could not run: watch-checks.sh exited {checks.returncode}{detail}.' + MERGE_WAIT
+        # watch-checks.sh reads again; green checks count only for the head that the draft check read.
+        if f'head {head}' not in checks.stdout.splitlines():
+            return f'the head moved from {head} during the CI check.' + MERGE_WAIT
     return None
 
 
