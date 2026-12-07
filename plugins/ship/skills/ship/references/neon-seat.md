@@ -37,7 +37,7 @@ Use this route for panels, research and planning. Do steps 1 and 2 before the la
 
 The driver runs one slice at a time in the slice's assigned worktree. Review, tests and every merge gate stay the same.
 
-1. Find the newest `~/.claude/plugins/cache/better-plugin/council/<version>` whose `skills/council/scripts/agy-seat.sh` contains `AGY_SEAT_WRITE`. Use that script as `<wrapper>`. With none, the Neon writer is unavailable.
+1. Find the newest `~/.claude/plugins/cache/better-plugin/council/<version>` whose `skills/council/scripts/agy-seat.sh` contains `writable-path`. Use that script as `<wrapper>`. With none, the Neon writer is unavailable.
 2. Write the writer brief to a file in the run scratch, under 128 KiB. agy reads only inside the worktree, so put the slice spec and every input the slice needs in the brief. Add these rules to it:
    - Run no shell command. Return a summary of each changed file.
    - Change only the files of the slice. Never delete, skip or weaken a test.
@@ -46,15 +46,16 @@ The driver runs one slice at a time in the slice's assigned worktree. Review, te
 3. Confirm that `git status --porcelain` in the worktree is empty. Copy every `.env*` file in the worktree, subfolders included, to the run scratch; keep each relative path and symbolic link. Delete these copies when the attempt ends, after any step 4 cleanup. Start the writer with Bash `run_in_background: true`:
 
    ```bash
-   AGY_SEAT_WRITE=1 AGY_SEAT_TIMEOUT=1800 bash <wrapper> <workspace-root> <worktree-root> gemini-4-neon-xhigh "$(cat <brief-file>)"
+   AGY_SEAT_WRITE=1 AGY_SEAT_TIMEOUT=1800 bash <wrapper> <workspace-root> <worktree-root> gemini-4-neon-xhigh "$(cat <brief-file>)" <slice-path>...
    ```
 
-   `<workspace-root>` is the workspace folder that holds the worktree. The wrapper runs agy in Bubblewrap in `accept-edits` mode. agy writes only inside the worktree, and every `.git`, `tests/mutation` and `.env*` path in it stays hidden and read-only, whatever the host agy settings allow.
+   `<workspace-root>` is the workspace folder that holds the worktree. Each `<slice-path>` is a file the slice changes or a folder where it adds files, as a resolved absolute path inside the worktree. Create a missing folder first.
+   The wrapper runs agy in Bubblewrap in `accept-edits` mode. agy writes only the slice paths. The rest of the worktree, each `.git`, `tests/mutation` and `.env*` path, and each tool config or agent instruction file (such as `.claude/`, `.github/` or `CLAUDE.md`) stay read-only, whatever the host agy settings allow.
    Never add `--dangerously-skip-permissions`, `--add-dir`, a `--settings` permission rule or a saved allow rule.
 4. Check the run before you use any edit. Exit 124 or 137 is the time limit. Any non-zero exit, or output that contains `jetski: no output produced` (a refused tool; agy still exits 0), stops the attempt.
    Choose the cleanup from the exit code alone:
    - Exit 64 to 69: agy never started. Change nothing.
-   - Exit 70: the run left a new link, a protected name or a changed ignored file, or the wrapper could not check. Remove the worktree with `git worktree remove --force`, add it again on the same branch, and copy the step 3 copies back.
+   - Exit 70: the run left a new link, a protected name, a tool config or instruction file, or a changed ignored file in a slice path, or the wrapper could not check. Remove the worktree with `git worktree remove --force`, add it again on the same branch, and copy the step 3 copies back.
    - Any other stop: restore each tracked path that `git status --porcelain --untracked-files=all` lists to `HEAD`, and delete each untracked file it lists.
 
    Record `Neon writer stopped (<reason>)` on the run board. Start a new attempt only with a brief that removes the cause; otherwise retain the slice as pending.
