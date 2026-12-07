@@ -68,6 +68,7 @@ A snapshot check with `isRequired: true` covers a required check that the cached
 | `readyAt` | Time of the latest ready-for-review event, or `null` when the PR was never a draft |
 | `rollupState` | Combined status of the head commit, or `null` when the head has no check |
 | `checks` | One entry for each check on the head commit |
+| `suites` | One entry for each check suite on the head commit |
 | `threads` | One entry for each review thread |
 | `rateLimit` | GraphQL `cost`, `remaining` and `resetAt` of the read that made the answer |
 
@@ -83,6 +84,9 @@ Each `checks` entry has these fields:
 
 The snapshot keeps the newest report of each check, as `gh pr checks` does.
 The query reads no workflow name, so two same-named jobs from different workflows with one event show as one check.
+
+Each `suites` entry has `status`, `conclusion`, and the `runId`, `runCreatedAt` and `runEvent` of its Actions workflow run, or `null`.
+A workflow run that fails at startup has a suite with conclusion `STARTUP_FAILURE` and no check.
 
 Each `threads` entry has `id`, `isResolved`, `path`, `line` and `author`, the login of the first comment's author.
 
@@ -137,6 +141,7 @@ query PrState($owner: String!, $repo: String!, $number: Int!) {
                 }
               }
             }
+            checkSuites(first: 100) { pageInfo { hasNextPage endCursor } nodes { status conclusion workflowRun { databaseId createdAt event } } }
           }
         }
       }

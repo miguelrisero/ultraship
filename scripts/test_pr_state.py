@@ -134,8 +134,8 @@ class PrStateTests(unittest.TestCase):
         block = REFERENCE.read_text().split('```graphql\n', 1)[1].split('```', 1)[0]
         self.assertEqual(pr_state.QUERY, block)
         paged = pr_state.PAGED_QUERY
-        for added in (', $contextsAfter: String, $threadsAfter: String', ', after: $contextsAfter',
-                      ', after: $threadsAfter'):
+        for added in (', $contextsAfter: String, $suitesAfter: String, $threadsAfter: String',
+                      ', after: $contextsAfter', ', after: $suitesAfter', ', after: $threadsAfter'):
             self.assertEqual(paged.count(added), 1, added)
             paged = paged.replace(added, '')
         self.assertEqual(paged, pr_state.QUERY)
@@ -165,6 +165,11 @@ class PrStateTests(unittest.TestCase):
             'link': 'https://github.com/bettergroupinc/patricia-monorepo/actions/runs/47737917035/job/146362200167',
             'runId': 47737917035, 'runCreatedAt': '2026-12-07T02:47:04Z', 'runEvent': 'pull_request'})
         self.assertIsNone(checks['Vercel Preview Comments']['runId'])
+        self.assertEqual(snapshot['suites'], [
+            {'status': 'COMPLETED', 'conclusion': conclusion, 'runId': run,
+             'runCreatedAt': run and '2026-12-07T02:47:04Z', 'runEvent': run and 'pull_request'}
+            for conclusion, run in (('SKIPPED', 47737917081), ('SUCCESS', 47737917390), ('SUCCESS', 47737917035),
+                                    ('SUCCESS', None))])
         status = checks['Vercel \u2013 patricia-app']
         self.assertEqual((status['kind'], status['status'], status['conclusion'], status['startedAt']),
                          ('status', 'SUCCESS', None, '2026-12-07T02:48:07Z'))
@@ -228,6 +233,8 @@ class PrStateTests(unittest.TestCase):
         del missing['mergedAt']
         more = recorded_pr()
         contexts(more)['pageInfo']['hasNextPage'] = True
+        more_suites = recorded_pr()
+        more_suites['commits']['nodes'][0]['commit']['checkSuites']['pageInfo']['hasNextPage'] = True
         other = recorded_pr()
         other['number'] = 1
         for name, setup in (
@@ -237,6 +244,7 @@ class PrStateTests(unittest.TestCase):
                 ('not JSON', lambda: (server.answer(), setattr(server, 'body', b'<html>'))),
                 ('missing key', lambda: server.answer(missing)),
                 ('next page', lambda: server.answer(more)),
+                ('next suite page', lambda: server.answer(more_suites)),
                 ('other PR', lambda: server.answer(other)),
                 ('no polled_at', lambda: server.answer(polled_at=None))):
             with self.subTest(name=name):
@@ -454,6 +462,21 @@ class PrStateTests(unittest.TestCase):
         self.assertIn('contextsAfter=C9', calls[1])
         self.assertEqual([thread['id'] for thread in snapshot['threads']], ['PRRT_1', 'PRRT_2'])
         self.assertNotIn('ignored', [check['name'] for check in snapshot['checks']])
+        # More than 100 check suites page with their own cursor.
+        first, second = copy.deepcopy(RECORDED), copy.deepcopy(RECORDED)
+        suites = first['data']['repository']['pullRequest']['commits']['nodes'][0]['commit']['checkSuites']
+        suites['pageInfo'] = {'hasNextPage': True, 'endCursor': 'S1'}
+        second['data']['repository']['pullRequest']['commits']['nodes'][0]['commit']['checkSuites'] = {
+            'pageInfo': {'hasNextPage': False, 'endCursor': 'S2'},
+            'nodes': [{'status': 'COMPLETED', 'conclusion': 'STARTUP_FAILURE',
+                       'workflowRun': {'databaseId': 77, 'createdAt': '2026-12-07T02:50:00Z', 'event': 'push'}}]}
+        self.calls.clear()
+        self.queue('graphql', first, second)
+        snapshot = self.snapshot()
+        self.assertIn('suitesAfter=S1', self.gh_calls()[1])
+        self.assertEqual([(suite['runId'], suite['conclusion']) for suite in snapshot['suites']][-2:],
+                         [(None, 'SUCCESS'), (77, 'STARTUP_FAILURE')])
+        self.assertEqual(len(snapshot['suites']), 5)
 
     def test_required_contexts_are_read_once_an_hour(self):
         self.queue('classic', (1, '', 'gh: Branch not protected (HTTP 404)'))

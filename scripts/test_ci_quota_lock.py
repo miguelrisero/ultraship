@@ -61,7 +61,8 @@ esac
                            'runCreatedAt': '2026-11-30T09:00:00Z', 'conclusion': None}] if bucket else []
                 snapshot = {'url': 'https://github.com/example/repo/pull/123', 'baseRefName': 'main',
                             'isDraft': False, 'mergeable': 'MERGEABLE', 'mergeStateStatus': 'CLEAN',
-                            'readyAt': '2026-11-30T10:00:00Z', 'rollupState': None, 'checks': checks}
+                            'readyAt': '2026-11-30T10:00:00Z', 'rollupState': None, 'checks': checks,
+                            'suites': []}
                 env = {**os.environ, 'PR_STATE_CMD': str(reader), 'CALLS': str(calls),
                        'SNAPSHOT': json.dumps(snapshot), 'WATCH_CHECKS_IGNORE': ''}
                 result = subprocess.run(

@@ -36,12 +36,15 @@ unignored() {
 }
 # Print the snapshot on stdin as one PR line (fields joined by \x1f, so an empty field keeps its place),
 # then one tab-separated line per check: bucket, name, link, isRequired, runId, runCreatedAt, conclusion.
+# The PR line ends with the space-separated run IDs of the check suites that failed at startup ("?" for no run).
 table() {
   python3 -I -c '
 import json, sys
 s = json.load(sys.stdin)
+startup = " ".join(str(u["runId"] or "?") for u in s["suites"] if u["conclusion"] == "STARTUP_FAILURE")
 print("\x1f".join(["/".join(s["url"].split("/")[3:5]), s["baseRefName"], str(s["isDraft"]).lower(),
-                   s["mergeable"] or "", s["mergeStateStatus"] or "", s["readyAt"] or "", s["rollupState"] or ""]))
+                   s["mergeable"] or "", s["mergeStateStatus"] or "", s["readyAt"] or "", s["rollupState"] or "",
+                   startup]))
 for c in s["checks"]:
     print("\t".join("" if c[k] is None else str(c[k])
                     for k in ("bucket", "name", "link", "isRequired", "runId", "runCreatedAt", "conclusion")))
@@ -67,7 +70,7 @@ while :; do # bound: the start and remaining deadlines exit the loop
     note="PR state read failed: $(reason)"
   else
     good=1
-    IFS=$'\x1f' read -r repo base draft mergeable merge_state ready rollup <<<"$(head -n 1 <<<"$parsed")"
+    IFS=$'\x1f' read -r repo base draft mergeable merge_state ready rollup startup <<<"$(head -n 1 <<<"$parsed")"
     checks="$(tail -n +2 <<<"$parsed")"
     if [ "$mergeable" = CONFLICTING ] || [ "$merge_state" = DIRTY ]; then
       echo "branch conflicts with $base; CI will not start"
@@ -107,10 +110,9 @@ while :; do # bound: the start and remaining deadlines exit the loop
     # or skipped no job. A re-run keeps created_at and replays the draft payload. No event means the PR was never
     # a draft. On a base that requires no check, a run with a pending check can still add checks, so it holds the
     # wait unless all its checks are ignored; a pending commit status with no pending check is a run between jobs.
-    # shortcut: a workflow run that fails at startup reports no check, so the snapshot cannot show it;
-    # upgrade when the shared query reads check suites.
+    # There, a workflow run that failed at startup reports no check, so its check suite fails the wait.
     rows="$(REQUIRED="$required" DRAFT="$draft" READY="$ready" SKIPS="$skips" EVERY="$every" REPO="$repo" \
-      ROLLUP="$rollup" awk -F'\t' -v OFS='\t' '
+      ROLLUP="$rollup" STARTUP="$startup" awk -F'\t' -v OFS='\t' '
       BEGIN { n = split(ENVIRON["REQUIRED"], names, "\n"); for (i = 1; i <= n; i++) required[names[i]] = 1 }
       $2 == "" { next }
       {
@@ -139,6 +141,11 @@ while :; do # bound: the start and remaining deadlines exit the loop
           print bucket, f[2], f[3]
         }
         if (ENVIRON["EVERY"] == "") exit
+        n = split(ENVIRON["STARTUP"], failed, " ")
+        for (i = 1; i <= n; i++) {
+          if (failed[i] == "?") print "fail", "workflow run", ""
+          else print "fail", "workflow run " failed[i], "https://github.com/" ENVIRON["REPO"] "/actions/runs/" failed[i]
+        }
         for (run in unfinished) if (run in held) print "pending", "workflow run " run, "https://github.com/" ENVIRON["REPO"] "/actions/runs/" run
         if (!anypending && (ENVIRON["ROLLUP"] == "PENDING" || ENVIRON["ROLLUP"] == "EXPECTED")) print "pending", "workflow runs", ""
       }' <<<"$checks")"

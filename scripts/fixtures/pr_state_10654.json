@@ -119,6 +119,46 @@
                       }
                     ]
                   }
+                },
+                "checkSuites": {
+                  "pageInfo": {
+                    "hasNextPage": false,
+                    "endCursor": "NA"
+                  },
+                  "nodes": [
+                    {
+                      "status": "COMPLETED",
+                      "conclusion": "SKIPPED",
+                      "workflowRun": {
+                        "databaseId": 47737917081,
+                        "createdAt": "2026-12-07T02:47:04Z",
+                        "event": "pull_request"
+                      }
+                    },
+                    {
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "workflowRun": {
+                        "databaseId": 47737917390,
+                        "createdAt": "2026-12-07T02:47:04Z",
+                        "event": "pull_request"
+                      }
+                    },
+                    {
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "workflowRun": {
+                        "databaseId": 47737917035,
+                        "createdAt": "2026-12-07T02:47:04Z",
+                        "event": "pull_request"
+                      }
+                    },
+                    {
+                      "status": "COMPLETED",
+                      "conclusion": "SUCCESS",
+                      "workflowRun": null
+                    }
+                  ]
                 }
               }
             }

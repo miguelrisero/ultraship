@@ -78,6 +78,7 @@ query PrState($owner: String!, $repo: String!, $number: Int!) {
                 }
               }
             }
+            checkSuites(first: 100) { pageInfo { hasNextPage endCursor } nodes { status conclusion workflowRun { databaseId createdAt event } } }
           }
         }
       }
@@ -97,8 +98,10 @@ query PrState($owner: String!, $repo: String!, $number: Int!) {
 '''
 # Later pages add only `after:` cursors.
 PAGED_QUERY = (QUERY
-               .replace('$number: Int!)', '$number: Int!, $contextsAfter: String, $threadsAfter: String)', 1)
+               .replace('$number: Int!)',
+                        '$number: Int!, $contextsAfter: String, $suitesAfter: String, $threadsAfter: String)', 1)
                .replace('contexts(first: 100)', 'contexts(first: 100, after: $contextsAfter)', 1)
+               .replace('checkSuites(first: 100)', 'checkSuites(first: 100, after: $suitesAfter)', 1)
                .replace('reviewThreads(first: 100)', 'reviewThreads(first: 100, after: $threadsAfter)', 1))
 SERVER_MAX_AGE = 180
 REQUIRED_MAX_AGE = 3600
@@ -186,10 +189,12 @@ def normalize(pr, source, polled_at, rate_limit):
     commit = commits[-1]['commit'] if commits else None
     if commit and commit['oid'] != pr['headRefOid']:
         raise ReadError(TEMPORARY, 'the PR head moved during the read')
+    empty = {'pageInfo': {'hasNextPage': False}, 'nodes': []}
     rollup = commit['statusCheckRollup'] if commit else None
-    contexts = rollup['contexts'] if rollup else {'pageInfo': {'hasNextPage': False}, 'nodes': []}
+    contexts = rollup['contexts'] if rollup else empty
+    suites = commit['checkSuites'] if commit else empty
     threads = pr['reviewThreads']
-    if contexts['pageInfo']['hasNextPage'] or threads['pageInfo']['hasNextPage']:
+    if any(found['pageInfo']['hasNextPage'] for found in (contexts, suites, threads)):
         raise ReadError(TEMPORARY, 'a list has more items than the answer holds')
     ready = pr['timelineItems']['nodes']
     return {
@@ -200,6 +205,11 @@ def normalize(pr, source, polled_at, rate_limit):
         'readyAt': ready[-1]['createdAt'] if ready else None,
         'rollupState': rollup['state'] if rollup else None,
         'checks': check_rows(contexts['nodes']),
+        # A workflow run that fails at startup has a check suite and no check run.
+        'suites': [{'status': suite['status'], 'conclusion': suite['conclusion'],
+                    'runId': (suite['workflowRun'] or {}).get('databaseId'),
+                    'runCreatedAt': (suite['workflowRun'] or {}).get('createdAt'),
+                    'runEvent': (suite['workflowRun'] or {}).get('event')} for suite in suites['nodes']],
         'threads': [{'id': thread['id'], 'isResolved': thread['isResolved'], 'path': thread['path'],
                      'line': thread['line'],
                      'author': ((thread['comments']['nodes'] or [{}])[0].get('author') or {}).get('login')}
@@ -347,29 +357,28 @@ def github_snapshot(owner, repo, number):
     cost = rate.get('cost') or 0
 
     def lists(answer):
+        """Each pageable list of an answer by its cursor variable; a commit without a check has no rollup."""
         commits = answer['commits']['nodes']
-        rollup = commits[-1]['commit']['statusCheckRollup'] if commits else None
-        return (rollup['contexts'] if rollup else None), answer['reviewThreads']
+        commit = commits[-1]['commit'] if commits else {}
+        rollup = commit.get('statusCheckRollup')
+        return {'contextsAfter': rollup['contexts'] if rollup else None, 'suitesAfter': commit.get('checkSuites'),
+                'threadsAfter': answer['reviewThreads']}
 
-    contexts, threads = lists(pr)
+    current = lists(pr)
     for _ in range(MAX_PAGES):  # normalize() rejects a list that still has a next page
-        more_contexts = bool(contexts and contexts['pageInfo']['hasNextPage'])
-        more_threads = threads['pageInfo']['hasNextPage']
-        if not more_contexts and not more_threads:
+        more = [name for name, found in current.items() if found and found['pageInfo']['hasNextPage']]
+        if not more:
             break
+        # A finished list passes its last cursor, so its page adds nothing.
         page, rate = graphql(PAGED_QUERY, owner, repo, number,
-                             contextsAfter=contexts and contexts['pageInfo']['endCursor'],
-                             threadsAfter=threads['pageInfo']['endCursor'])
+                             **{name: found and found['pageInfo']['endCursor'] for name, found in current.items()})
         cost += rate.get('cost') or 0
         if page['headRefOid'] != pr['headRefOid']:
             raise ReadError(TEMPORARY, 'the PR head moved during the read')
-        page_contexts, page_threads = lists(page)
-        if more_contexts:
-            contexts['nodes'] += page_contexts['nodes'] if page_contexts else []
-            contexts['pageInfo'] = page_contexts['pageInfo'] if page_contexts else {'hasNextPage': False}
-        if more_threads:
-            threads['nodes'] += page_threads['nodes']
-            threads['pageInfo'] = page_threads['pageInfo']
+        fresh = lists(page)
+        for name in more:
+            current[name]['nodes'] += fresh[name]['nodes'] if fresh[name] else []
+            current[name]['pageInfo'] = fresh[name]['pageInfo'] if fresh[name] else {'hasNextPage': False}
     return normalize(pr, 'github', now_utc(), {**rate, 'cost': cost} if rate else None)
 
 

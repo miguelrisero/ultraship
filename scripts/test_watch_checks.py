@@ -34,11 +34,16 @@ def check(bucket, name, run=None, required=True, created='2026-11-30T09:00:00Z',
                                          'cancel': 'CANCELLED'}.get(bucket)}
 
 
-def snapshot(checks=(), draft=True, ready=None, mergeable='MERGEABLE', state='CLEAN', rollup=None):
+def snapshot(checks=(), draft=True, ready=None, mergeable='MERGEABLE', state='CLEAN', rollup=None, suites=()):
     return {'out': json.dumps({
         'url': 'https://github.com/example/repo/pull/7349', 'baseRefName': 'main', 'isDraft': draft,
         'mergeable': mergeable, 'mergeStateStatus': state, 'readyAt': ready, 'rollupState': rollup,
-        'checks': list(checks)})}
+        'checks': list(checks), 'suites': list(suites)})}
+
+
+def suite(conclusion, run=7):
+    return {'status': 'COMPLETED', 'conclusion': conclusion, 'runId': run,
+            'runCreatedAt': '2026-11-30T09:00:00Z' if run else None, 'runEvent': 'pull_request' if run else None}
 
 
 def required(*names):
@@ -166,6 +171,23 @@ class WatchChecksTests(unittest.TestCase):
                             [required()])
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
         self.assertIn('run 111 started while the PR was a draft and skipped a job', result.stdout)
+
+    def test_a_workflow_run_that_failed_at_startup_fails_a_base_that_requires_no_check(self):
+        # The run has a check suite and no check run, so only the suite shows the failure.
+        for checks, suites, code, row in (
+                ([], [suite('STARTUP_FAILURE')], 1, f'fail\tworkflow run 7\t{RUN}7'),
+                ([check('pass', 'build')], [suite('STARTUP_FAILURE'), suite('SUCCESS', run=8)], 1,
+                 f'fail\tworkflow run 7\t{RUN}7'),
+                ([check('pass', 'build')], [suite('STARTUP_FAILURE', run=None)], 1, 'fail\tworkflow run\t'),
+                ([check('pass', 'build')], [suite('SUCCESS')], 0, 'pass\tbuild\turl'),
+                ([check('pass', 'build')], [suite('SUCCESS'), suite('SKIPPED', run=None)], 0, 'pass\tbuild\turl')):
+            with self.subTest(checks=checks, suites=suites):
+                result = self.watch([snapshot(checks, suites=suites)], [required()])
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                self.assertIn(row, result.stdout.splitlines())
+        # A protected base keeps its rule: only its required contexts decide.
+        result = self.watch([snapshot([check('pass', 'build')], suites=[suite('STARTUP_FAILURE')])])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_ignore_uses_exact_newline_separated_names(self):
         listed = [required('build', 'Merge Queue Gate', 'other queue')]
