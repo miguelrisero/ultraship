@@ -37,6 +37,7 @@ Record a scoped content fingerprint alongside HEAD, including staged, unstaged, 
 
 ## Dispatch
 
+Close every helper you start under [Helper close](../ship/references/ci-and-locks.md#helper-close).
 Apply the [reviewer search rules](../ship/references/pipeline.md#reviewer-search-rules) to every initial, verification, and replacement brief.
 Copy the `Readable files` field and safety sentences of the [brief safety block](../ship/references/owner-decisions.md#helper-standing-request) verbatim into every brief.
 A reviewer reports a refused call as blocked scope and continues other permitted scope.

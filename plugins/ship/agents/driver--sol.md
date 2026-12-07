@@ -25,6 +25,7 @@ Write the spec for each writer brief as plain text; the writer applies judgement
 Leave the Agent `model` field unset. Apply the [helper standing request](../skills/ship/references/owner-decisions.md#helper-standing-request) before dispatch.
 Apply [execution admission and cleanup](../references/writer.md#execution-admission-and-cleanup), including paid-run GOs and caps, and the caller-owned TERM-grace boundary. Its background-command rule applies to the driver's own CI and review waits before every checkpoint return.
 Apply [CI reads and flaky guard locks](../skills/ship/references/ci-and-locks.md) during polling and guard execution.
+Close every helper you start under [Helper close](../skills/ship/references/ci-and-locks.md#helper-close).
 
 ## Apply the exact route
 
