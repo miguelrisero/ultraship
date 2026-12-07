@@ -1401,8 +1401,11 @@ class ToolTests(unittest.TestCase):
         decision = self.freeze_adapt([entry])
         frozen = Path(decision['adapt']).with_name('decision.json')
         same = {'path': str(frozen), 'sha256': hashlib.sha256(frozen.read_bytes()).hexdigest()}
-        self.invoke(2, 'the review file must differ from the decision file',
-                    **self.freeze_adapt([entry], top={'review': same}, decision=same))
+        copy = self.freeze_review(frozen.read_text())
+        for review in (same, copy):
+            with self.subTest(review=review):
+                self.invoke(2, 'the review file must differ from the decision file',
+                            **self.freeze_adapt([entry], top={'review': review}, decision=same))
         before, _ = self.invoke(**self.freeze_adapt([entry], top={'review': delta}))
         self.assert_only_target_changed(before, self.row.read_bytes())
         self.assertEqual((self.target_row()['claim'], self.target_row()['new']), (claim, 'guard_v2(-x)'))

@@ -153,11 +153,11 @@ Then append, in this order and only when needed:
 
 The tool reads the pair file only when it is canonical, single-link, read-only, at most 1 MiB and matches the SHA-256: a JSON object whose `row_file` equals `--row-file`, with exactly one `rows` entry for the row ID, keyed exactly `id`, `old` and `new`.
 The tool reads the adapt packet under the same file checks: a JSON object keyed exactly `row_file`, `decision` (the frozen CoC decision's `path` and `sha256`), `rows` and optionally `review` (the frozen independent not-weaker review's `path` and `sha256`), with exactly one `rows` entry for the row ID, keyed `id`, `old`, `new` and optionally `test`, `expect`, `failure_contains` and `claim`.
-A `claim` that differs from the base row needs the `review`, and the review text must contain the base claim and the new claim.
+A `claim` that differs from the base row needs the `review`, a file separate from the decision whose text contains the base claim and the new claim.
 
 Before you write the record, verify the pair file's path, SHA256, `pr_url` and `head`, and that each subject file has the same blob ID at that `head` and at the run head.
 For an adapt packet, verify its path and SHA256, that its decision names this PR, the row ID, a `head` and the packet path, and that the subject file has the same blob ID at that `head` and at the run head.
-When the packet changes `claim`, also verify its `review` path and SHA-256, and that the review names the base claim and the new claim.
+When the packet changes `claim`, also verify its `review` path and SHA-256 and that the review is a separate file from the decision. The tool checks that the review names both claims.
 Copy these results into the review brief: the packet path and SHA-256, the decision path and SHA-256, any review path and SHA-256, the decision `head`, and the subject blob IDs at that `head` and at the frozen head.
 Keep the pair file, the adapt packet and the receipt directory outside the row file's folder, every protected row path and the hook state folder.
 Use single spaces and unquoted arguments, with nothing before or after the command.
