@@ -43,7 +43,7 @@ The driver runs one slice at a time in the slice's assigned worktree. Review, te
    - Change only the files of the slice. Never delete, skip or weaken a test.
 
    The brief grants no commit, test run or push.
-3. Confirm that `git status --porcelain` in the worktree is empty. Start the writer with Bash `run_in_background: true`:
+3. Confirm that `git status --porcelain` in the worktree is empty, and list its `.env*` files. Start the writer with Bash `run_in_background: true`:
 
    ```bash
    AGY_SEAT_WRITE=1 AGY_SEAT_TIMEOUT=1800 bash <wrapper> <workspace-root> <worktree-root> gemini-4-neon-xhigh "$(cat <brief-file>)"
@@ -54,7 +54,7 @@ The driver runs one slice at a time in the slice's assigned worktree. Review, te
 4. Check the run before you use any edit. Exit 124 or 137 is the time limit. Any non-zero exit, or output that contains `jetski: no output produced` (a refused tool; agy still exits 0), stops the attempt.
    Choose the cleanup from the exit code alone:
    - Exit 64 to 69: agy never started. Change nothing.
-   - Exit 70: the run left a new link, a protected name or a changed ignored file, or the wrapper could not check. Copy each `.env*` file of the worktree to the run scratch, remove the worktree with `git worktree remove --force`, add it again on the same branch, and copy the `.env*` files back.
+   - Exit 70: the run left a new link, a protected name or a changed ignored file, or the wrapper could not check. Copy the `.env*` files on the step 3 list to the run scratch, remove the worktree with `git worktree remove --force`, add it again on the same branch, copy those files back, and delete the copies.
    - Any other stop: restore each tracked path that `git status --porcelain --untracked-files=all` lists to `HEAD`, and delete each untracked file it lists.
 
    Record `Neon writer stopped (<reason>)` on the run board. Start a new attempt only with a brief that removes the cause; otherwise retain the slice as pending.
