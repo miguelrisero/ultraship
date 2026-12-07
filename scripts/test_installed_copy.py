@@ -53,6 +53,15 @@ class InstalledCopyTests(unittest.TestCase):
         self.install('3.0.0')
         self.assertTrue(self.run_probe(old).stdout.startswith(f'ran {self.cache}/1.0.0/'))
 
+    def test_an_older_cache_copy_runs_unchanged_when_the_installed_version_lacks_the_script(self):
+        old = self.cache / '1.0.0/skills/ship/scripts/probe'
+        before = self.run_probe(old)
+        (self.cache / '2.0.0/skills/ship/scripts/probe').unlink()
+        self.install('2.0.0')
+        after = self.run_probe(old)
+        self.assertEqual((after.stdout, after.stderr), (before.stdout, ''))
+        self.assertEqual(after.stdout, f'ran {old} a b c\n')
+
     def test_a_checkout_copy_runs_in_place(self):
         self.install('2.0.0')
         probe = self.copy(self.home / 'repo/plugins/ship/skills/ship/scripts')
