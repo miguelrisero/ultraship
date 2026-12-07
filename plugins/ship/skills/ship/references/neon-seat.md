@@ -37,7 +37,7 @@ Use this route for panels, research and planning. Do steps 1 and 2 before the la
 
 The driver runs one slice at a time in the slice's assigned worktree. Review, tests and every merge gate stay the same.
 
-1. Find the newest `~/.claude/plugins/cache/better-plugin/council/<version>` whose `skills/council/scripts/agy-seat.sh` contains `AGY_SEAT_WRITE`. Use that script as `<wrapper>`. With none, the Neon writer is unavailable.
+1. Find the newest `~/.claude/plugins/cache/better-plugin/council/<version>` whose `skills/council/scripts/agy-seat.sh` contains `writable-path`. Use that script as `<wrapper>`. With none, the Neon writer is unavailable.
 2. Write the writer brief to a file in the run scratch, under 128 KiB. agy reads only inside the worktree, so put the slice spec and every input the slice needs in the brief. Add these rules to it:
    - Run no shell command. Return a summary of each changed file.
    - Change only the files of the slice. Never delete, skip or weaken a test.
