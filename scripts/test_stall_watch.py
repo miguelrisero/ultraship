@@ -60,7 +60,7 @@ class HelperCloseTests(unittest.TestCase):
         section = (plugins / 'ship/skills/ship/references/ci-and-locks.md').read_text().split(
             '\n## Helper close\n', 1)[1].split('\n## ', 1)[0]
         for rule in ('TaskStop refuses a completed helper', 'before its final report', 'no follow-up',
-                     'read ListAgents', 'reuse until its last task', 'At each wake', 'stall watch exits 4',
+                     'read ListAgents', 'reuse until its last task', 'At each wake', 'exit 4 counts as the final report',
                      'skills/ship/scripts/stall-watch', 'gets no stall watch'):
             with self.subTest(rule=rule):
                 self.assertIn(rule, section)
