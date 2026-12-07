@@ -409,6 +409,8 @@ def adapt_packet(path, digest, row_file, row_id):
     frozen_bytes(decision['path'], decision['sha256'], 'decision file')
     if review is None:
         return fields, decision['sha256'], None
+    require(review['path'] != decision['path'] and review['sha256'] != decision['sha256'],
+            'the review file must differ from the decision file')
     text = frozen_bytes(review['path'], review['sha256'], 'review file').decode('utf-8', 'replace')
     return fields, decision['sha256'], ' '.join(text.split())
 
@@ -657,10 +659,12 @@ def run(args):
     head_values, head_fields, _ = row_statements(text, args.row_id, adapt is not None)
     require(base_values['file'] == head_values['file'] == args.subject, 'subject mismatch')
     if adapt is not None and adapt[0].get('claim', base_values['claim']) != base_values['claim']:
-        # The independent not-weaker review in the packet must name the claim delta.
-        require(adapt[2] is not None and all(' '.join(str(claim).split()) in adapt[2]
-                                             for claim in (base_values['claim'], adapt[0]['claim'])),
-                'a claim change needs a review that names the old and new claim')
+        # The independent not-weaker review in the packet must name the claim delta: each claim at its own place.
+        review = adapt[2] or ''
+        claims = (' '.join(str(claim).split()) for claim in (base_values['claim'], adapt[0]['claim']))
+        for claim in sorted(claims, key=len, reverse=True):
+            require(adapt[2] is not None and claim in review, 'a claim change needs a review that names the old and new claim')
+            review = review.replace(claim, '\0', 1)
     require([field[2] for key, field in base_fields.items() if key not in written]
             == [field[2] for key, field in head_fields.items() if key not in written], 'frozen row statements differ')
 

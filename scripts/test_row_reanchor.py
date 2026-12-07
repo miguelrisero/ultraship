@@ -1392,9 +1392,17 @@ class ToolTests(unittest.TestCase):
         claim, reason = 'guard_v2 rejects a negative x', 'a claim change needs a review that names the old and new claim'
         entry = {'id': 'target', 'old': 'guard_v2(x)', 'new': 'guard_v2(-x)', 'claim': claim}
         delta = self.freeze_review('Not weaker.\nOld claim: same\n  guarantee. New claim: ' + claim + '.\n')
-        for top in ({}, {'review': self.freeze_review('Not weaker. New claim: ' + claim + '.\n')}):
+        narrowed = {'id': 'target', 'old': 'guard_v2(x)', 'new': 'guard_v2(-x)', 'claim': 'same'}
+        for top, packet in (({}, entry), ({'review': self.freeze_review('Not weaker. New claim: ' + claim + '.\n')}, entry),
+                            ({'review': self.freeze_review('Not weaker. Old claim: same guarantee.\n')}, entry),
+                            ({'review': self.freeze_review('Not weaker. Old claim: same guarantee.\n')}, narrowed)):
             with self.subTest(top=top):
-                self.invoke(2, reason, **self.freeze_adapt([entry], top=top))
+                self.invoke(2, reason, **self.freeze_adapt([packet], top=top))
+        decision = self.freeze_adapt([entry])
+        frozen = Path(decision['adapt']).with_name('decision.json')
+        same = {'path': str(frozen), 'sha256': hashlib.sha256(frozen.read_bytes()).hexdigest()}
+        self.invoke(2, 'the review file must differ from the decision file',
+                    **self.freeze_adapt([entry], top={'review': same}, decision=same))
         before, _ = self.invoke(**self.freeze_adapt([entry], top={'review': delta}))
         self.assert_only_target_changed(before, self.row.read_bytes())
         self.assertEqual((self.target_row()['claim'], self.target_row()['new']), (claim, 'guard_v2(-x)'))
@@ -1406,6 +1414,7 @@ class ToolTests(unittest.TestCase):
         self.assertEqual(self.row.read_bytes(), before.replace(b'"same guarantee"', ('"' + claim + '"').encode(), 1))
         self.assertIn('mutant_unchanged=true', output.splitlines())
 
+    def test_adapt_refuses_a_row_the_derivation_handles_or_refuses_for_another_cause(self):
         self.setup_pair()
         entry = {'id': 'target', 'old': 'middle()\n', 'new': 'muddle()\n'}
         self.invoke(2, 'the same mutant re-anchors at head; use the plain re-anchor route', **self.freeze_adapt([entry]))
