@@ -1,0 +1,137 @@
+{
+  "data": {
+    "rateLimit": {
+      "cost": 1,
+      "remaining": 2826,
+      "resetAt": "2026-12-07T04:23:21Z"
+    },
+    "repository": {
+      "pullRequest": {
+        "url": "https://github.com/bettergroupinc/patricia-monorepo/pull/10654",
+        "number": 10654,
+        "state": "OPEN",
+        "isDraft": true,
+        "headRefOid": "ce3e3e91e0eb03c862f7d5eadedc129d9e1a8894",
+        "baseRefName": "main",
+        "mergeable": "UNKNOWN",
+        "mergeStateStatus": "UNKNOWN",
+        "mergedAt": null,
+        "mergeCommit": null,
+        "timelineItems": {
+          "nodes": []
+        },
+        "commits": {
+          "nodes": [
+            {
+              "commit": {
+                "oid": "ce3e3e91e0eb03c862f7d5eadedc129d9e1a8894",
+                "statusCheckRollup": {
+                  "state": "SUCCESS",
+                  "contexts": {
+                    "pageInfo": {
+                      "hasNextPage": false,
+                      "endCursor": "ODM"
+                    },
+                    "nodes": [
+                      {
+                        "__typename": "CheckRun",
+                        "name": "Dispatch Better Review automatic review",
+                        "status": "COMPLETED",
+                        "conclusion": "SKIPPED",
+                        "startedAt": "2026-12-07T02:47:13Z",
+                        "detailsUrl": "https://github.com/bettergroupinc/patricia-monorepo/actions/runs/47737917081/job/146362244623",
+                        "isRequired": false,
+                        "checkSuite": {
+                          "workflowRun": {
+                            "databaseId": 47737917081,
+                            "createdAt": "2026-12-07T02:47:04Z",
+                            "event": "pull_request"
+                          }
+                        }
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "name": "security / Secrets (TruffleHog)",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "startedAt": "2026-12-07T02:47:19Z",
+                        "detailsUrl": "https://github.com/bettergroupinc/patricia-monorepo/actions/runs/47737917390/job/146362200227",
+                        "isRequired": true,
+                        "checkSuite": {
+                          "workflowRun": {
+                            "databaseId": 47737917390,
+                            "createdAt": "2026-12-07T02:47:04Z",
+                            "event": "pull_request"
+                          }
+                        }
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "name": "security / Secrets (gitleaks)",
+                        "status": "COMPLETED",
+                        "conclusion": "SKIPPED",
+                        "startedAt": "2026-12-07T02:47:05Z",
+                        "detailsUrl": "https://github.com/bettergroupinc/patricia-monorepo/actions/runs/47737917390/job/146362201315",
+                        "isRequired": false,
+                        "checkSuite": {
+                          "workflowRun": {
+                            "databaseId": 47737917390,
+                            "createdAt": "2026-12-07T02:47:04Z",
+                            "event": "pull_request"
+                          }
+                        }
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "name": "Commit stage tests",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "startedAt": "2026-12-07T02:47:41Z",
+                        "detailsUrl": "https://github.com/bettergroupinc/patricia-monorepo/actions/runs/47737917035/job/146362200167",
+                        "isRequired": true,
+                        "checkSuite": {
+                          "workflowRun": {
+                            "databaseId": 47737917035,
+                            "createdAt": "2026-12-07T02:47:04Z",
+                            "event": "pull_request"
+                          }
+                        }
+                      },
+                      {
+                        "__typename": "CheckRun",
+                        "name": "Vercel Preview Comments",
+                        "status": "COMPLETED",
+                        "conclusion": "SUCCESS",
+                        "startedAt": "2026-12-07T02:48:08Z",
+                        "detailsUrl": "https://vercel.com/github",
+                        "isRequired": false,
+                        "checkSuite": {
+                          "workflowRun": null
+                        }
+                      },
+                      {
+                        "__typename": "StatusContext",
+                        "context": "Vercel – patricia-app",
+                        "state": "SUCCESS",
+                        "targetUrl": "https://vercel.com/better-pic/patricia-app/DKqwdcH4QFUB8vhn1qceFzGbduF9",
+                        "createdAt": "2026-12-07T02:48:07Z",
+                        "isRequired": false
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        },
+        "reviewThreads": {
+          "pageInfo": {
+            "hasNextPage": false,
+            "endCursor": null
+          },
+          "nodes": []
+        }
+      }
+    }
+  }
+}
