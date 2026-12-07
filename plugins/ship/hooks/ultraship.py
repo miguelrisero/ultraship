@@ -2583,9 +2583,10 @@ def api_read_call(words):
             continue
         unquoted, doubled = word_expansions(raw)
         # The shell splits and globs an unquoted expansion into arguments the text does not show.
-        # A brace or glob keeps the word's first character only after a plain unquoted first character.
-        if (re.search(r'[$`]', unquoted) or QUOTED_EXPANSION_RISK.search(doubled)
-                or re.search(r'[{*?[]', unquoted) and not re.match(r'''[^'"\\$`{*?[]''', raw)):
+        # A brace or glob keeps a plain unquoted first character other than `-` on every word it makes; an unquoted
+        # `<` or `>` inside a word starts a redirect in bash.
+        if (re.search(r'[$`<>]', unquoted) or QUOTED_EXPANSION_RISK.search(doubled)
+                or re.search(r'[{*?[]', unquoted) and not re.match(r'''[^-'"\\$`{*?[]''', raw)):
             return False
         kept.append((word, raw))
         index += 1
@@ -2648,10 +2649,10 @@ def api_read_calls(command, depth=0):
                 calls += 1
                 reads = reads and api_read_call(words[index + 2:])
                 break
-            # `bash -c '<literal>'` as a whole command: its string is a command; other runners split words again.
+            # `bash -c '<single-quoted>'` as a whole command: its string is a command; other runners split words again.
             if (start and os.path.basename(word) in ('bash', 'sh', 'zsh', 'dash') and depth < 2
                     and len(words) == index + 3 and re.fullmatch(r'-[a-z]*c[a-z]*', words[index + 1][0])
-                    and not re.search(r'[$`]', ''.join(word_expansions(words[index + 2][1])))):
+                    and re.fullmatch(r"'[^']*'", words[index + 2][1])):
                 nested_calls, nested_reads = api_read_calls(words[index + 2][0], depth + 1)
                 calls, reads = calls + nested_calls, reads and nested_reads
                 break

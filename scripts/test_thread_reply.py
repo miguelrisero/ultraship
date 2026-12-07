@@ -224,6 +224,9 @@ REFUSE = (
     'ssh host gh api repos/o/r/issues/1/comments --jq "\'. -fbody=x\'"',
     "gh api repos/o/r/issues/1/comments '>' -fbody=x",
     'gh api repos/o/r/issues/1/comments --jq ""{.,-fbody=x}',
+    'gh api repos/o/r/issues/1/comments --jq -{.,fbody=x}',
+    'gh api repos/o/r/issues/1/comments --jq . -{-silent,fbody=x}',
+    'bash -c "gh api repos/o/r/issues/1/comments --jq . \\$(printf \' -fbody=x\')"',
 )
 
 ADMIT = (
