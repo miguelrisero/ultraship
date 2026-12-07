@@ -9,11 +9,11 @@ Gemini 4 Neon (`agy`, model `gemini-4-neon-xhigh`) is an optional extra seat. It
 - Planning: the last fallback after every planner in the plan class's chain is unavailable. A Neon plan goes through the same premises, falsifiers and plan review as any plan.
 - Writing: the last fallback after every writer in the writer's chain is unavailable. Use the [writer route](#writer).
 
-Neon is never a verifier (security, billing, tenant isolation or any other), the only reviewer, or a required seat. It never fills a missing seat.
+Neon is never a verifier (security, billing, tenant isolation or any other), the only reviewer, or a required seat. In a panel it never fills a missing seat.
 
 ## Run
 
-Do steps 1 and 2 before the launch message.
+Use this route for panels, research and planning. Do steps 1 and 2 before the launch message.
 
 1. Find the newest `~/.claude/plugins/cache/better-plugin/council/<version>` that contains `skills/council/references/optional-seat.md`. Use its `skills/council/scripts/agy-seat.sh` as `<wrapper>`.
    Skip the seat when no version qualifies.
@@ -37,23 +37,27 @@ Do steps 1 and 2 before the launch message.
 
 The driver runs one slice at a time in the slice's assigned worktree. Review, tests and every merge gate stay the same.
 
-1. Write the writer brief to a file in the run scratch, under 128 KiB. Put every input the slice needs in it, because agy reads only inside the worktree.
-   Tell the writer to run no shell command and to return a summary of each changed file.
-2. Start the writer with Bash `run_in_background: true` from the worktree root:
+1. Find the newest `~/.claude/plugins/cache/better-plugin/council/<version>` whose `skills/council/scripts/agy-seat.sh` contains `AGY_SEAT_WRITE`. Use that script as `<wrapper>`. With none, the Neon writer is unavailable.
+2. Write the writer brief to a file in the run scratch, under 128 KiB. agy reads only inside the worktree, so put the slice spec and every input the slice needs in the brief. Add these rules to it:
+   - Run no shell command. Return a summary of each changed file.
+   - Change only the files of the slice. Never delete, skip or weaken a test.
+
+   The brief grants no commit, test run or push.
+3. Confirm that `git status --porcelain` in the worktree is empty. Start the writer with Bash `run_in_background: true`:
 
    ```bash
-   cd <worktree-root> && agy --mode accept-edits --model gemini-4-neon-xhigh --print-timeout 30m -p "$(cat <brief-file>)"
+   AGY_SEAT_WRITE=1 AGY_SEAT_TIMEOUT=1800 bash <wrapper> <workspace-root> <worktree-root> gemini-4-neon-xhigh "$(cat <brief-file>)"
    ```
 
-   `--mode accept-edits` lets agy read, write and edit files inside the current directory without asking. In `-p` mode agy refuses every path outside it and every shell command.
+   `<workspace-root>` is the workspace folder that holds the worktree. The wrapper runs agy in Bubblewrap in `accept-edits` mode. agy writes only inside the worktree, and every `.git`, `tests/mutation` and `.env*` path in it stays hidden and read-only, whatever the host agy settings allow.
    Never add `--dangerously-skip-permissions`, `--add-dir`, a `--settings` permission rule or a saved allow rule.
-3. The driver runs the format target and the slice's tests, reads `git status` and `git diff` in the worktree, and commits.
-4. Output that starts with `jetski: no output produced` reports a refused tool; agy still exits 0. That output, a non-zero exit or the time limit ends the attempt.
-   Record `Neon writer stopped (<reason>)` on the run board. Start a new attempt only with a brief that removes the cause; otherwise retain the slice as pending.
+4. Check the run before you use any edit. Exit 124 or 137 is the time limit. Any non-zero exit, or output that contains `jetski: no output produced` (a refused tool; agy still exits 0), stops the attempt.
+   On a stop, read `git status --porcelain`, restore each listed path to `HEAD`, and remove each new file it lists. Record `Neon writer stopped (<reason>)` on the run board. Start a new attempt only with a brief that removes the cause; otherwise retain the slice as pending.
+5. After a clean run, the driver runs the format target and the slice's tests, reads `git status` and `git diff`, and commits. A fix round is a new agy run with a findings brief.
 
 ## Skip
 
-A missing wrapper, `agy` or `bwrap`, a signed-out `agy`, a refused or failed launch, a 429, the time limit (exit 124 or 660 s), any other non-zero exit, or an empty answer skips the seat.
+For panels, research and planning, a missing wrapper, `agy` or `bwrap`, a signed-out `agy`, a refused or failed launch, a 429, the time limit (exit 124 or 660 s), any other non-zero exit, or an empty answer skips the seat.
 Record `Neon skipped (<reason>)` in the report's Seats section, or on the run board for research and planning, and continue with the other seats.
 Never retry the seat or extend the wait. The seat's absence never changes a verdict.
 
