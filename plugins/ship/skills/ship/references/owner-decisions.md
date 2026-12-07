@@ -74,11 +74,11 @@ Use the owner-event route only when the brief designates a current owner decisio
 The owner answer authorizes the edit; the driver or CoC serves as provenance verifier, without an additional Chief approval.
 A stale or missing citation supplies zero authority; record complete applicable authority and a reason before using an independent route.
 
-Prepare the verified record for the self-contained [writer contract](../../../references/writer.md).
+Prepare the verified record for the [writer contract](../../../references/writer.md).
 Send the complete verified record and exact scope in every owner-event brief, including briefs for tool-capable writers.
 Read `get_input` and reconcile answer events through `get_input_events` when needed.
 Bind the full Input/workspace UUIDs, current version, event id/hash, choice, actual owner answer, and exact files/edit.
-Include `event_type`, `actor_kind`, `payload.no_answer_yet`, verifier name, verification time, and the authoritative result evidence.
+Include `event_type=answer_submitted`, `actor_kind=owner_ui`, `payload.no_answer_yet=false`, verifier name, verification time, and the authoritative result evidence.
 Confirm that the current owner answer authorizes the exact same-guarantee adaptation before recording it.
 Retain that record for the fallback when the writer lacks the tool or its call fails with an auth or tool error.
 Preserve a direct authoritative mismatch as blocked; the fallback supplies verified provenance, never a substitute owner approval.

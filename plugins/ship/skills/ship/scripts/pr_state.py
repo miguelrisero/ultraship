@@ -31,7 +31,7 @@ import time
 from urllib.parse import quote, urlsplit
 import urllib.request
 
-# The BetterCoding server sends this text verbatim; keep it byte for byte equal to references/pr-state.md.
+# The BetterCoding server sends this text verbatim.
 QUERY = '''\
 query PrState($owner: String!, $repo: String!, $number: Int!) {
   rateLimit { cost remaining resetAt }
