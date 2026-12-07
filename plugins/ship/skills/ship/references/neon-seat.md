@@ -49,7 +49,9 @@ The driver runs one slice at a time in the slice's assigned worktree. Review, te
    AGY_SEAT_WRITE=1 AGY_SEAT_TIMEOUT=1800 bash <wrapper> <workspace-root> <worktree-root> gemini-4-neon-xhigh "$(cat <brief-file>)" <slice-path>...
    ```
 
-   `<workspace-root>` is the workspace folder that holds the worktree. Each `<slice-path>` is a file the slice changes or a folder where it adds files, as a resolved absolute path inside the worktree. Create a missing folder first.
+   `<workspace-root>` is the workspace folder that holds the worktree. Each `<slice-path>` is a file the slice changes or a folder where it adds files, as a resolved absolute path inside the worktree.
+   After the `git status` check, create each new file of the slice empty and pass the file; pass a folder only when the slice adds several files to it. Never pass the worktree root.
+   The wrapper refuses a slice path in or below a tool config or agent instruction path (exit 65), so a slice that changes one stays pending for a Claude writer.
    The wrapper runs agy in Bubblewrap in `accept-edits` mode. agy writes only the slice paths. The rest of the worktree, each `.git`, `tests/mutation` and `.env*` path, and each tool config or agent instruction file (such as `.claude/`, `.github/` or `CLAUDE.md`) stay read-only, whatever the host agy settings allow.
    Never add `--dangerously-skip-permissions`, `--add-dir`, a `--settings` permission rule or a saved allow rule.
 4. Check the run before you use any edit. Exit 124 or 137 is the time limit. Any non-zero exit, or output that contains `jetski: no output produced` (a refused tool; agy still exits 0), stops the attempt.
