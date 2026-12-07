@@ -7,10 +7,12 @@ import io
 import json
 import os
 from pathlib import Path
+import stat
 import subprocess
 import tempfile
 import threading
 import time
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -80,8 +82,10 @@ class Server:
 class PrStateTests(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        (self.tmp / 'data').mkdir()
-        (self.tmp / 'data/access-token.header').write_text(f'Authorization: {TOKEN}\n')
+        (self.tmp / 'data').mkdir(mode=0o700)
+        self.header = self.tmp / 'data/access-token.header'
+        self.header.write_text(f'Authorization: {TOKEN}\n')
+        self.header.chmod(0o600)
         env = {key: value for key, value in os.environ.items()
                if key not in ('BC_BACKEND_URL', 'BACKEND_PORT', 'PR_STATE_SOURCE', 'GH_REPO')}
         env.update(TMPDIR=str(self.tmp), BC_DATA_DIR=str(self.tmp / 'data'), XDG_STATE_HOME=str(self.tmp / 'state'))
@@ -214,8 +218,9 @@ class PrStateTests(unittest.TestCase):
         self.assertEqual(self.gh_calls(), [])
         path, headers = server.requests[0]
         self.assertEqual(path, '/api/pull-requests/bettergroupinc/patricia-monorepo/10654')
-        self.assertEqual(headers.get('Authorization'), TOKEN)
-        self.assertNotIn('test-access-value', out + err)
+        # Compare without printing: a failed assertEqual would show the header value.
+        self.assertTrue(headers.get('Authorization') == TOKEN, 'the access header did not arrive')
+        self.assertFalse('test-access-value' in out + err, 'the output shows the access header')
 
     def test_unusable_server_answers_fall_back_to_github(self):
         server = self.server()
@@ -267,16 +272,16 @@ class PrStateTests(unittest.TestCase):
         server.answer()
         os.environ['BC_BACKEND_URL'] = f'http://localhost:{server.port}/'
         self.assertEqual(self.snapshot()['source'], 'bettercoding')
-        self.assertNotIn('Authorization', server.requests[0][1])
+        self.assertFalse('Authorization' in server.requests[0][1], 'the header went to a host other than 127.0.0.1')
 
     def test_server_port_comes_from_the_environment_or_the_port_file(self):
         server = self.server()
         server.answer()
         del os.environ['BC_BACKEND_URL']
-        port_file = self.tmp / 'bettercoding/bettercoding.port'
-        port_file.parent.mkdir()
+        port_file = self.port_file(server.port)
+        port_file.unlink()
         for name, setup in (('BACKEND_PORT', lambda: os.environ.__setitem__('BACKEND_PORT', str(server.port))),
-                            ('JSON file', lambda: port_file.write_text(json.dumps({'main_port': server.port}))),
+                            ('JSON file', lambda: self.port_file(server.port)),
                             ('bare file', lambda: port_file.write_text(f'{server.port}\n'))):
             with self.subTest(name=name):
                 os.environ.pop('BACKEND_PORT', None)
@@ -286,6 +291,100 @@ class PrStateTests(unittest.TestCase):
         port_file.unlink()
         self.queue('graphql', RECORDED)
         self.assertEqual(self.snapshot()['source'], 'github')
+
+    def port_file(self, port):
+        folder = self.tmp / 'bettercoding'
+        folder.mkdir(mode=0o700, exist_ok=True)
+        path = folder / 'bettercoding.port'
+        path.write_text(json.dumps({'main_port': port}))
+        path.chmod(0o600)
+        return path
+
+    def test_trust_rule_for_the_port_and_header_files(self):
+        def entry(mode, uid=1000, gid=1000, kind=stat.S_IFREG):
+            return SimpleNamespace(st_mode=kind | mode, st_uid=uid, st_gid=gid)
+
+        groups = {1000: SimpleNamespace(gr_name='miguel', gr_mem=[]), 1001: SimpleNamespace(gr_name='dev', gr_mem=[]),
+                  1002: SimpleNamespace(gr_name='miguel', gr_mem=['other']),
+                  1003: SimpleNamespace(gr_name='miguel', gr_mem=['miguel'])}
+        for name, info, user_gid, user, expected in (
+                ('private file', entry(0o600), 1000, 'miguel', True),
+                ('readable folder', entry(0o755, kind=stat.S_IFDIR), 1000, 'miguel', True),
+                ('symbolic link', entry(0o777, kind=stat.S_IFLNK), 1000, 'miguel', False),
+                ('other owner', entry(0o600, uid=1001), 1000, 'miguel', False),
+                ('world-writable', entry(0o602), 1000, 'miguel', False),
+                ('group-writable, private group', entry(0o664), 1000, 'miguel', True),
+                ('group-writable, not the primary group', entry(0o664), 1005, 'miguel', False),
+                ('group-writable, group named for another user', entry(0o664, gid=1001), 1001, 'miguel', False),
+                ('group-writable, another member', entry(0o664, gid=1002), 1002, 'miguel', False),
+                ('group-writable, only the user listed', entry(0o664, gid=1003), 1003, 'miguel', True),
+                ('group-writable, unknown group', entry(0o664, gid=1004), 1004, 'miguel', False),
+                ('group-writable, unknown user name', entry(0o664), 1000, None, False)):
+            with self.subTest(name=name):
+                self.assertEqual(pr_state.trusted(info, 1000, user_gid, user, groups.__getitem__), expected)
+
+    def test_untrusted_port_or_header_files_give_no_server_source_and_no_header(self):
+        server = self.server()
+        server.answer()
+        del os.environ['BC_BACKEND_URL']
+        port_file = self.port_file(server.port)
+        self.assertEqual(self.snapshot()['source'], 'bettercoding')
+        self.assertTrue(server.requests[0][1].get('Authorization') == TOKEN, 'the access header did not arrive')
+        uid, gid, user = pr_state.owner_identity()
+        elsewhere = self.tmp / 'elsewhere'
+        elsewhere.mkdir(mode=0o700)
+        (elsewhere / 'bettercoding.port').write_text(json.dumps({'main_port': server.port}))
+        (elsewhere / 'bettercoding.port').chmod(0o600)
+        private = SimpleNamespace(gr_name='me', gr_mem=[])
+        shared = SimpleNamespace(gr_name='me', gr_mem=['other'])
+        for name, change, identity, group, expected in (
+                ('world-writable folder', lambda: port_file.parent.chmod(0o777), None, None, 'github'),
+                ('world-writable file', lambda: port_file.chmod(0o606), None, None, 'github'),
+                ('group-writable file, private group', lambda: port_file.chmod(0o660), (uid, gid, 'me'), private,
+                 'bettercoding'),
+                ('group-writable file, shared group', lambda: port_file.chmod(0o660), (uid, gid, 'me'), shared,
+                 'github'),
+                ('symbolic link file', lambda: (port_file.unlink(), port_file.symlink_to(
+                    elsewhere / 'bettercoding.port')), None, None, 'github'),
+                ('symbolic link folder', lambda: (port_file.unlink(), port_file.parent.rmdir(),
+                                                  port_file.parent.symlink_to(elsewhere)), None, None, 'github'),
+                ('other owner', lambda: None, (uid + 1, gid, user), None, 'github')):
+            with self.subTest(name=name):
+                if port_file.parent.is_symlink():
+                    port_file.parent.unlink()
+                elif port_file.is_symlink():
+                    port_file.unlink()
+                port_file = self.port_file(server.port)
+                port_file.parent.chmod(0o700)
+                change()
+                server.requests.clear()
+                with contextlib.ExitStack() as stack:
+                    if identity:
+                        stack.enter_context(patch.object(pr_state, 'owner_identity', return_value=identity))
+                    if group:
+                        stack.enter_context(patch.object(pr_state.grp, 'getgrgid', return_value=group))
+                    self.queue('graphql', RECORDED)
+                    self.assertEqual(self.snapshot()['source'], expected)
+                self.assertEqual(len(server.requests), expected == 'bettercoding')
+        # A trusted port file with an untrusted header file reaches the server without the header.
+        if port_file.parent.is_symlink():
+            port_file.parent.unlink()
+        port_file = self.port_file(server.port)
+        port_file.parent.chmod(0o700)
+        for name, change in (('world-writable header', lambda: self.header.chmod(0o602)),
+                             ('world-writable header folder', lambda: self.header.parent.chmod(0o777)),
+                             ('symbolic link header', lambda: (self.header.rename(self.tmp / 'moved.header'),
+                                                               self.header.symlink_to(self.tmp / 'moved.header')))):
+            with self.subTest(name=name):
+                change()
+                server.requests.clear()
+                self.assertEqual(self.snapshot()['source'], 'bettercoding')
+                self.assertFalse('Authorization' in server.requests[0][1], 'an untrusted header file was sent')
+                self.header.parent.chmod(0o700)
+                if self.header.is_symlink():
+                    self.header.unlink()
+                    (self.tmp / 'moved.header').rename(self.header)
+                self.header.chmod(0o600)
 
     def test_bare_number_uses_gh_repo_or_the_origin_remote(self):
         self.queue('graphql', RECORDED)

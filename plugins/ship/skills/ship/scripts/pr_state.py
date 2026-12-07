@@ -15,11 +15,14 @@ a rate limit, a network error or a timeout); 64 on a usage error. The reason goe
 references/pr-state.md documents the snapshot fields.
 """
 from datetime import datetime, timezone
+import grp
 import http.client
 import json
 import os
 from pathlib import Path
+import pwd
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -205,16 +208,62 @@ def normalize(pr, source, polled_at, rate_limit):
     }
 
 
+def owner_identity():
+    """Return the user's uid, primary gid and login name, or None for an unknown name."""
+    uid = os.getuid()
+    try:
+        return uid, os.getgid(), pwd.getpwuid(uid).pw_name
+    except KeyError:
+        return uid, os.getgid(), None
+
+
+def trusted(info, uid, gid, user, group_lookup):
+    """True when the entry is the user's own, is no symbolic link, and no other user can write it."""
+    if stat.S_ISLNK(info.st_mode) or info.st_uid != uid or info.st_mode & stat.S_IWOTH:
+        return False
+    if not info.st_mode & stat.S_IWGRP:
+        return True
+    # A group-writable entry is safe only in the user's own private group.
+    try:
+        group = group_lookup(info.st_gid)
+    except KeyError:
+        return False
+    return info.st_gid == gid and user is not None and group.gr_name == user and not set(group.gr_mem) - {user}
+
+
+def private_text(folder, name):
+    """Read folder/name only when both pass trusted(); return None otherwise. A shared /tmp lets others plant files."""
+    uid, gid, user = owner_identity()
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    try:
+        folder_fd = os.open(folder, flags | os.O_DIRECTORY)
+    except OSError:
+        return None
+    try:
+        if not trusted(os.fstat(folder_fd), uid, gid, user, grp.getgrgid):
+            return None
+        # O_NOFOLLOW plus fstat of the open file leave no gap between the check and the read.
+        with os.fdopen(os.open(name, flags, dir_fd=folder_fd)) as handle:
+            info = os.fstat(handle.fileno())
+            if not stat.S_ISREG(info.st_mode) or not trusted(info, uid, gid, user, grp.getgrgid):
+                return None
+            return handle.read(4096)
+    except (OSError, ValueError):
+        return None
+    finally:
+        os.close(folder_fd)
+
+
 def server_base():
     if os.environ.get('BC_BACKEND_URL'):
         return os.environ['BC_BACKEND_URL'].rstrip('/')
     port = os.environ.get('BACKEND_PORT', '')
     if not port:
+        text = private_text(Path(os.environ.get('TMPDIR') or '/tmp', 'bettercoding'), 'bettercoding.port')
         try:
-            text = (Path(os.environ.get('TMPDIR') or '/tmp') / 'bettercoding/bettercoding.port').read_text().strip()
             value = json.loads(text)
             port = str(value['main_port'] if isinstance(value, dict) else value)
-        except (OSError, ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError):
             return None
     return f'http://127.0.0.1:{port}' if re.fullmatch(r'[1-9][0-9]{0,4}', port) else None
 
@@ -222,10 +271,7 @@ def server_base():
 def access_header():
     """Return the access header name and value, or None. Never print or log the value."""
     folder = os.environ.get('BC_DATA_DIR') or os.path.join(os.path.expanduser('~'), '.local/share/bettercoding')
-    try:
-        line = Path(folder, 'access-token.header').read_text().strip()
-    except (OSError, ValueError):
-        return None
+    line = (private_text(folder, 'access-token.header') or '').strip()
     name, _, value = line.partition(':')
     if name.strip().casefold() != 'authorization' or not value.strip() or re.search(r'[\r\n]', line):
         return None

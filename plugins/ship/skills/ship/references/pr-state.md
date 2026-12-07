@@ -42,6 +42,7 @@ The server base URL is the first match of:
 
 The access header is one line, `Authorization: Bearer <token>`, in `${BC_DATA_DIR:-$HOME/.local/share/bettercoding}/access-token.header`.
 The reader sends it only when the base host is `127.0.0.1`, never through a proxy and never after a redirect. The reader never prints or logs it.
+The reader trusts the port file, the header file and their folders only when the user owns each one, none is a symbolic link, and no other user can write them, so a group-writable entry passes only in the user's own private group with no other member; any other entry means no server source or no header.
 
 ## Required contexts
 
