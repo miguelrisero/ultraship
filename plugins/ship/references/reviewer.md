@@ -41,6 +41,7 @@ Use Read to confirm that the packet's `decision` names that decision path and SH
 Use Read to confirm that the packet entry for the row equals the row's changed fields at the frozen head.
 Confirm that every changed field is a packet key other than `id`, that every other field is equal at the base and the frozen head, and that `head_old_count` equals `expected_count`.
 Then confirm that the new mutant and the designated test are not weaker than the base row.
+When the packet changes `claim`, use Read to confirm that the packet's `review` is an independent review separate from the decision, that it names the base claim and the new claim, and judge the new claim not weaker.
 For a record with `kind=adapt` and `mutant_unchanged=true`, confirm that the mutant equals the base row's mutant re-anchored, and judge the new test not weaker from the decision's guarantee evidence: the new test's path to the mutated line and its failing assertion.
 For each restored row, also confirm `restoration_base_equal=true` and `restoration_outside_equal=true`.
 For each retired row, confirm that the PR deletes the guarded code.

@@ -66,7 +66,7 @@ The driver dispatches one independent not-weaker review at the new head.
 Anchor CI runs at the exact head on the existing draft. The repository's mutation CI runs the mutation proof after merge.
 ```
 
-Send these rows to the CoC: a new or changed mutant on an existing row, a changed designated test, a retirement without a replacement, and an existing row that the PR's own diff does not break.
+Send these rows to the CoC: a new or changed mutant on an existing row, a changed designated test, a changed claim, a retirement without a replacement, and an existing row that the PR's own diff does not break.
 The writer finds a named row with one Grep, without context lines, for its `id` line, or the last row for Add with `wc -l`. It reads only that row's lines and never reads or parses a whole row file.
 Keep row TOML text and pair bytes out of messages, briefs and PR bodies. Name each edit by path, row ID and field.
 The PR body's mutation claim inventory carries a `row` column naming `` `<rows-file>#<row-id>` `` for each claim, with the TOML `id` as written and without the proof cell's `R` prefix, and every named row is committed in the PR or already on the base.
