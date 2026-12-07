@@ -1233,31 +1233,37 @@ else:
 
 
 class WatcherTests(unittest.TestCase):
-    def test_watcher_passes_paginate_to_gh_graphql(self):
+    """threads.sh lists unresolved threads from one pr_state.py snapshot, which pages past 100 threads."""
+
+    def threads(self, *args, code=0):
+        snapshot = {'threads': [
+            {'id': 'PRRT_a', 'isResolved': False, 'path': 'a.py', 'line': 3, 'author': 'betterreview[bot]'},
+            {'id': 'PRRT_b', 'isResolved': True, 'path': 'b.py', 'line': 4, 'author': 'betterreview'},
+            {'id': 'PRRT_c', 'isResolved': False, 'path': 'c.py', 'line': None, 'author': None},
+            {'id': 'PRRT_d', 'isResolved': False, 'path': 'd.py', 'line': 9, 'author': 'betterreview'}]}
         with tempfile.TemporaryDirectory() as directory:
-            folder = Path(directory)
-            stub = folder / 'gh'
-            stub.write_text('''#!/bin/sh
-case "$1 $2" in
-    'repo view') printf '%s\\n' 'o/r' ;;
-    'api graphql') printf '%s\\0' "$@" > graphql-args ;;
-    *) exit 1 ;;
-esac
-''')
-            stub.chmod(0o700)
-            (folder / 'cat').symlink_to('/bin/cat')
-            result = subprocess.run(
-                ['/bin/bash', str(HELPER.with_name('threads.sh')), '7'],
-                text=True, capture_output=True, cwd=directory, env={'PATH': directory}, timeout=10,
-            )
-            self.assertEqual(result.returncode, 0, result.stderr)
-            arguments = (folder / 'graphql-args').read_bytes().split(b'\0')
-            self.assertIn(b'--paginate', arguments)
-            query = next((arg for arg in arguments if arg.startswith(b'query=')), b'')
-            self.assertRegex(query, rb'\$endCursor\s*:\s*String\b(?!\s*!)')
-            self.assertRegex(query, rb'\bafter\s*:\s*\$endCursor\b')
-            self.assertRegex(query, rb'\bpageInfo\s*\{[^}]*\bhasNextPage\b[^}]*\}')
-            self.assertRegex(query, rb'\bpageInfo\s*\{[^}]*\bendCursor\b[^}]*\}')
+            reader = Path(directory) / 'pr_state'
+            reader.write_text(f'#!/bin/sh\nprintf "%s\\n" "$*" > "{directory}/args"\n'
+                              f"printf '%s\\n' '{json.dumps(snapshot)}'\nexit {code}\n")
+            reader.chmod(0o700)
+            result = subprocess.run(['/bin/bash', str(HELPER.with_name('threads.sh')), *args], text=True,
+                                    capture_output=True, env={**os.environ, 'PR_STATE_CMD': str(reader)}, timeout=10)
+            result.args_read = (Path(directory) / 'args').read_text()
+            return result
+
+    def test_watcher_prints_unresolved_threads_from_the_snapshot(self):
+        result = self.threads('7')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.args_read, 'snapshot 7\n')
+        self.assertEqual(result.stdout, 'PRRT_a\tbetterreview[bot]\ta.py:3\t\nPRRT_c\tghost\tc.py:0\t\n'
+                                        'PRRT_d\tbetterreview\td.py:9\t\n')
+        self.assertEqual(self.threads('7', 'betterreview').stdout,
+                         'PRRT_a\tbetterreview[bot]\ta.py:3\t\nPRRT_d\tbetterreview\td.py:9\t\n')
+        self.assertEqual(self.threads('7', 'ghost').stdout, 'PRRT_c\tghost\tc.py:0\t\n')
+        failed = self.threads('7', code=75)
+        self.assertEqual(failed.returncode, 75)
+        self.assertEqual(failed.stdout, '')
+        self.assertIn('/../../ship/scripts/pr_state.py', HELPER.with_name('threads.sh').read_text())
 
 
 class HookTests(unittest.TestCase):

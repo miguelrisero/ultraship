@@ -435,6 +435,25 @@ class PrStateTests(unittest.TestCase):
         self.assertFalse(any(argument.startswith('threadsAfter=') for argument in calls[1]))
         self.assertIn('late', [check['name'] for check in snapshot['checks']])
         self.assertEqual((len(snapshot['checks']), snapshot['rateLimit']['cost']), (7, 2))
+        # More than 100 threads page the same way; a finished list passes its last cursor and adds nothing.
+        thread = {'id': 'PRRT_{}', 'isResolved': False, 'path': 'a.py', 'line': 1,
+                  'comments': {'nodes': [{'author': {'login': 'betterreview'}}]}}
+        first, second = copy.deepcopy(RECORDED), copy.deepcopy(RECORDED)
+        contexts(first['data']['repository']['pullRequest'])['pageInfo']['endCursor'] = 'C9'
+        first['data']['repository']['pullRequest']['reviewThreads'] = {
+            'pageInfo': {'hasNextPage': True, 'endCursor': 'T1'}, 'nodes': [{**thread, 'id': 'PRRT_1'}]}
+        contexts(second['data']['repository']['pullRequest'])['nodes'] = [check_run('ignored', run=8)]
+        second['data']['repository']['pullRequest']['reviewThreads'] = {
+            'pageInfo': {'hasNextPage': False, 'endCursor': 'T2'}, 'nodes': [{**thread, 'id': 'PRRT_2'}]}
+        self.calls.clear()
+        self.queue('graphql', first, second)
+        snapshot = self.snapshot()
+        calls = self.gh_calls()
+        self.assertEqual(len(calls), 2)
+        self.assertIn('threadsAfter=T1', calls[1])
+        self.assertIn('contextsAfter=C9', calls[1])
+        self.assertEqual([thread['id'] for thread in snapshot['threads']], ['PRRT_1', 'PRRT_2'])
+        self.assertNotIn('ignored', [check['name'] for check in snapshot['checks']])
 
     def test_required_contexts_are_read_once_an_hour(self):
         self.queue('classic', (1, '', 'gh: Branch not protected (HTTP 404)'))

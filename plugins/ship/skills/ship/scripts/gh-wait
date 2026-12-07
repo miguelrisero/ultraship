@@ -6,13 +6,15 @@
 #     Runs watch-checks.sh as a child with the same arguments and environment, and keeps its cadence,
 #     bounds and exit code. TERM, INT or HUP stops the child too.
 #   gh-wait check <PR> <context-name> [--after <YYYY-MM-DDTHH:MM:SSZ>]
-#     Wait until the named check on the PR's current head finishes; an absent check keeps the wait open,
-#     and so does gh's "no checks reported" error. With --after, a check that started before that UTC time
-#     counts as not reported yet. The first read comes after one interval, or after the whole timeout when
-#     that is shorter, because the caller's snapshot just before the wait was a read.
+#     Wait until the named check on the PR's current head finishes; an absent check keeps the wait open.
+#     With --after, a check that started before that UTC time counts as not reported yet.
+#     The first read comes after one interval, or after the whole timeout when that is shorter,
+#     because the caller's snapshot just before the wait was a read.
 #     Exit 0 on success, 1 on any other result, such as failure, neutral, skipped or cancelled.
 #   gh-wait merged <PR>
 #     Exit 0 when the PR is merged, 1 when it is closed.
+#   The check and merged modes read one pr_state.py snapshot (references/pr-state.md) per read.
+#   PR_STATE_CMD is a test hook only; it names a fake pr_state.py.
 #   gh-wait run <run-id> [-R <owner/repo>]
 #   gh-wait run --workflow <file> --commit <sha> [-R <owner/repo>]
 #     Wait until the run, or the latest run of that workflow at that head SHA, completes.
@@ -20,13 +22,13 @@
 #   gh-wait deploy <owner/repo> <sha> <environment>
 #     Wait until the latest deployment for that SHA and environment reaches a final status.
 #     Exit 0 on success, 1 on failure, error or inactive.
-# The check, merged, run and deploy modes read GitHub every GH_WAIT_INTERVAL seconds (default 300) and exit 124
+# The check, merged, run and deploy modes read every GH_WAIT_INTERVAL seconds (default 300) and exit 124
 # after GH_WAIT_TIMEOUT seconds (default 10800). GH_WAIT_INTERVAL is a test hook only.
 # Agents set only GH_WAIT_TIMEOUT, to a stage bound.
-# Each GitHub call is capped at 60 seconds, so a wait can end up to 60 seconds per call after its deadline.
+# Each read is capped at 60 seconds, so a wait can end up to 60 seconds per read after its deadline.
 # The first read retries only a temporary error: HTTP 5xx or 429, a rate limit, a network or connection error,
-# or a call killed at its 60-second cap. Every other first-read error exits 4 at once, because the access, the
-# target or the local setup is wrong. A later failed read always retries at the next interval.
+# pr_state.py exit 75, or a read killed at its 60-second cap. Every other first-read error exits 4 at once,
+# because the access, the target or the local setup is wrong. A later failed read always retries at the next interval.
 # These modes print one line per state change.
 # Every run ends with `gh-wait <mode> <arguments> exit <N>`. Usage errors exit 64; a mktemp failure exits 70.
 set -euo pipefail
@@ -135,28 +137,30 @@ timeout="${GH_WAIT_TIMEOUT:-10800}"
 [[ "$interval" =~ ^(0|[1-9][0-9]*)$ && "$timeout" =~ ^(0|[1-9][0-9]*)$ ]] || usage
 
 run_state='"run \(.databaseId) \(.status) \(.conclusion // "")" | rtrimstr(" ")'
-# Print the current state. A failed read returns nonzero.
+reader=(python3 "$(dirname -- "${BASH_SOURCE[0]}")/pr_state.py")
+[ -z "${PR_STATE_CMD:-}" ] || reader=("$PR_STATE_CMD")
+# Print the current state. A failed read returns nonzero. The caller sends this function's stderr to "$err".
 sample() {
-  local found state name bucket started status=0
+  local found state
   case "$mode" in
     check)
-      # Rows printed with a nonzero exit still count, because gh can flag pending or failing checks by exit code.
-      # The caller sends this function's stderr to "$err"; gh's "no checks reported" error means an absent check.
-      found="$(timeout 60 gh pr checks "$pr" --json name,state,bucket,startedAt \
-        --jq '.[] | [.name, .bucket, .state, .startedAt] | @tsv')" || status=$?
-      if [ "$status" -ne 0 ] && [ -z "$found" ]; then
-        grep -q 'no checks reported' "$err" || return "$status"
-      fi
-      while IFS=$'\t' read -r name bucket state started; do
-        # ISO-8601 UTC times in one format compare correctly as strings.
-        if [ "$name" = "$context" ] && [[ ! "$started" < "$after" ]]; then
-          echo "$bucket $state"
-          return
-        fi
-      done <<<"$found"
-      echo 'not reported yet'
+      found="$(timeout 60 "${reader[@]}" snapshot "$pr")" || return
+      # ISO-8601 UTC times in one format compare correctly as strings.
+      python3 -I -c '
+import json, sys
+context, after = sys.argv[1:]
+for check in json.load(sys.stdin)["checks"]:
+    if check["name"] == context and (check["startedAt"] or "") >= after:
+        print(check["bucket"], check["conclusion"] or check["status"])
+        break
+else:
+    print("not reported yet")
+' "$context" "$after" <<<"$found"
       ;;
-    merged) timeout 60 gh pr view "$pr" --json state --jq .state ;;
+    merged)
+      found="$(timeout 60 "${reader[@]}" snapshot "$pr")" || return
+      python3 -I -c 'import json, sys; print(json.load(sys.stdin)["state"])' <<<"$found"
+      ;;
     run)
       if [ -n "$id" ]; then
         timeout 60 gh run view "$id" ${repo:+-R "$repo"} --json databaseId,status,conclusion --jq "$run_state"
@@ -182,7 +186,8 @@ sample() {
 # A known temporary read error; any other first-read error means the access, the target or the setup is wrong.
 temporary() {
   case "$1" in
-    124) return 0 ;; # the 60-second cap stopped the call
+    124 | 75) return 0 ;; # the 60-second cap stopped the call, or pr_state.py reported a temporary error
+    4) return 1 ;; # pr_state.py reported a hard error, or gh needs a login
     126 | 127) return 1 ;; # the command could not run, although the message names the timeout wrapper
   esac
   # Match fixed gh phrases only: the error text also carries repository, branch and workflow names.

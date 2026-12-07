@@ -199,6 +199,7 @@ Return a ready PR to draft before an early CI push. Keep it in draft until all a
 ## 10. Babysit
 
 Run `ship:babysit` on the PR until required CI is green and zero threads are unresolved.
+Read PR, check and thread state through `pr_state.py`, as [PR state snapshot](pr-state.md) defines; the waits in [CI reads](ci-and-locks.md#github-quota) use it too.
 Complete the applicable [UI browser gate](#ui-browser-gate) before the completion gate or any merge command.
 
 ### UI browser gate

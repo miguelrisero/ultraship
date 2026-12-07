@@ -1,7 +1,9 @@
 """Ship CI reads preserve quota and check flaky-guard lock occupancy."""
 import importlib.util
+import json
 import os
 from pathlib import Path
+import re
 from types import SimpleNamespace
 import selectors
 import shutil
@@ -22,58 +24,53 @@ POLICY_PATHS = (
 
 
 class CIQuotaTests(unittest.TestCase):
-    def test_watch_checks_uses_five_minute_graphql_reads(self):
+    def test_watch_checks_reads_one_snapshot_every_five_minutes(self):
         text = (SHIP / 'skills/ship/scripts/watch-checks.sh').read_text()
         self.assertRegex(text, r'(?m)^interval=300$')
         self.assertIn('start_timeout="${2:-600}"', text)
         self.assertIn('timeout="${3:-5400}"', text)
-        self.assertEqual(text.count('gh pr checks'), 1)
-        self.assertIn('--json bucket,name,link', text)
+        self.assertIn('reader=(python3 "$(dirname -- "${BASH_SOURCE[0]}")/pr_state.py")', text)
+        self.assertEqual(text.count('"${reader[@]}" snapshot'), 1)
+        self.assertEqual(text.count('"${reader[@]}" required'), 1)
         self.assertIn("printf '%s\\n' \"$rows\"", text)
         for forbidden in ('gh run watch', 'check-runs'):
             self.assertNotIn(forbidden, text)
-        api_lines = [line for line in text.splitlines() if 'gh api' in line]
-        self.assertIn('gh api "repos/$repo/branches/$base/protection/required_status_checks"', api_lines[0])
-        self.assertIn('gh api "repos/$repo/rules/branches/$base"', api_lines[1])
+        # No direct GitHub call: every read goes through pr_state.py.
+        self.assertEqual([line for line in text.splitlines()
+                          if re.search(r'\bgh (?:pr|api|run)\b', line) and not line.lstrip().startswith('#')], [])
 
     def test_completion_prints_names_and_links_with_one_read(self):
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
-            gh = directory / 'gh'
-            gh.write_text('''#!/bin/sh
-printf '%s %s\\n' "$1" "$2" >> "$CALLS"
-case "$1 $2" in
-  'pr view') printf 'example/repo\\tmain\\tHEAD\\tfalse\\t123\\n' ;;
-  'pr checks') printf '%s\\n' "$ROWS" ;;
-  'api repos/example/repo/branches/main/protection/required_status_checks') printf 'build\\n' ;;
-  'api repos/example/repo/rules/branches/main') exit 0 ;;
-  'api repos/example/repo/issues/123/events') printf '2026-11-30T10:00:00Z\\n' ;;
-  'api repos/example/repo/actions/runs/123') printf 'HEAD\\t2026-11-30T09:00:00Z\\n' ;;
-  'api repos/example/repo/actions/runs/123/jobs?filter=latest') exit 0 ;;
-  *) exit 99 ;;
+            reader = directory / 'pr_state'
+            reader.write_text('''#!/bin/sh
+printf '%s\\n' "$*" >> "$CALLS"
+case "$1" in
+  snapshot) printf '%s\\n' "$SNAPSHOT" ;;
+  required) printf 'build\\n' ;;
 esac
 ''')
-            gh.chmod(0o755)
+            reader.chmod(0o755)
             calls = directory / 'calls'
             for bucket, expected in (('pass', 0), ('fail', 1), ('cancel', 1), ('', 2), ('pending', 3)):
                 calls.write_text('')
-                row = f'{bucket}\tbuild\thttps://github.com/example/repo/actions/runs/123' if bucket else ''
-                env = {**os.environ, 'PATH': f'{directory}{os.pathsep}{os.environ["PATH"]}',
-                       'CALLS': str(calls), 'ROWS': row, 'WATCH_CHECKS_IGNORE': ''}
+                link = 'https://github.com/example/repo/actions/runs/123/job/1'
+                row = f'{bucket}\tbuild\t{link}' if bucket else ''
+                # A ready PR whose green run started before the ready event and skipped no job.
+                checks = [{'bucket': bucket, 'name': 'build', 'link': link, 'isRequired': True, 'runId': 123,
+                           'runCreatedAt': '2026-11-30T09:00:00Z', 'conclusion': None}] if bucket else []
+                snapshot = {'url': 'https://github.com/example/repo/pull/123', 'baseRefName': 'main',
+                            'isDraft': False, 'mergeable': 'MERGEABLE', 'mergeStateStatus': 'CLEAN',
+                            'readyAt': '2026-11-30T10:00:00Z', 'rollupState': None, 'checks': checks}
+                env = {**os.environ, 'PR_STATE_CMD': str(reader), 'CALLS': str(calls),
+                       'SNAPSHOT': json.dumps(snapshot), 'WATCH_CHECKS_IGNORE': ''}
                 result = subprocess.run(
                     ['bash', str(SHIP / 'skills/ship/scripts/watch-checks.sh'), '123', '0', '0'],
                     env=env, capture_output=True, text=True, timeout=10,
                 )
                 self.assertEqual(result.returncode, expected, result.stderr)
-                # One poll: the setup reads once, then one merge-state read, the ready events, one checks read,
-                # and the green run and its jobs once each.
-                vetted = ['api repos/example/repo/actions/runs/123',
-                          'api repos/example/repo/actions/runs/123/jobs?filter=latest'] if bucket == 'pass' else []
-                self.assertEqual(calls.read_text().splitlines(), [
-                    'pr view', 'api repos/example/repo/branches/main/protection/required_status_checks',
-                    'api repos/example/repo/rules/branches/main', 'pr view',
-                    'api repos/example/repo/issues/123/events',
-                    'pr checks', *vetted])
+                # One poll: one snapshot read and one required-context read.
+                self.assertEqual(calls.read_text().splitlines(), ['snapshot 123', 'required example/repo main'])
                 if bucket in ('pass', 'fail', 'cancel'):
                     self.assertEqual(result.stdout, row + '\n')
 
@@ -81,8 +78,8 @@ esac
         reference = SHIP / 'skills/ship/references/ci-and-locks.md'
         text = reference.read_text()
         for phrase in (
-            'GraphQL', 'gh pr checks', 'gh pr view',
-            'at most once every 5 minutes per PR', 'each polling reader',
+            'GraphQL', '`pr_state.py`', '](pr-state.md)', 'BetterCoding server cache', 'more than 180 seconds old',
+            'one-hour cache', 'PR_STATE_SOURCE=github', 'Waits read every 300 seconds',
             'gh run watch', 'check-runs loop', 'job polling',
             'repeated status comments', 'once per failure',
             'gh run view <run-id> --log-failed', '/mq/queue',
@@ -112,7 +109,9 @@ esac
                     'during polling and guard execution.', path.read_text(),
                 )
         babysit = POLICY_PATHS[2].read_text().split('## One round', 1)[1]
-        self.assertIn('gh pr view --json statusCheckRollup', babysit)
+        self.assertIn('/skills/ship/scripts/pr_state.py" snapshot <PR>', babysit)
+        self.assertIn('](../ship/references/pr-state.md)', babysit)
+        self.assertIn('](pr-state.md)', pipeline.split('## 10. Babysit', 1)[1].split('\n## ', 1)[0])
 
 
 @unittest.skipUnless(sys.platform == 'linux' and shutil.which('flock'), 'requires Linux and flock')

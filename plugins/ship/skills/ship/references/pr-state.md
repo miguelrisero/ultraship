@@ -1,6 +1,8 @@
 # PR state snapshot
 
 `scripts/pr_state.py` reads the state, checks and review threads of one pull request as one JSON snapshot.
+It serves every PR read in Ship: `watch-checks.sh`, `gh-wait check`, `gh-wait merged` and `babysit/scripts/threads.sh`.
+`thread_reply.py`, the Prelint preflight, `gh-wait run`, `gh-wait deploy` and Chief's `lane-teardown.sh` read GitHub directly.
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/pr_state.py" snapshot <PR URL or number>
@@ -23,7 +25,8 @@ A bare PR number names a PR in `GH_REPO` or in the repository of the `origin` re
 1. The BetterCoding server cache: `GET /api/pull-requests/{owner}/{repo}/{number}`. The server's PR monitor runs the query below once per open PR per cycle.
 2. GitHub: one `gh api graphql` call with the query below. A list with more than 100 items adds one call per page. A page adds only `after:` cursor variables to the query.
 
-`PR_STATE_SOURCE=github` skips the server cache and the required-context cache.
+`PR_STATE_SOURCE=github` skips the server cache and the required-context cache. The hook's `/merge` gate always sets it, so a merge decision reads live GitHub.
+`PR_STATE_CMD` names a fake reader for the tests of `watch-checks.sh`, `gh-wait` and `threads.sh`; the hook removes it.
 
 The reader uses the server answer only when all of these are true:
 

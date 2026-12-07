@@ -295,14 +295,16 @@ class CompoundReadHookTests(unittest.TestCase):
 
 
 class MergeCommentGateTests(unittest.TestCase):
-    """A driver `/merge` comment needs a ready PR and green required checks; `gh` and watch-checks.sh are stubbed."""
+    """A driver `/merge` comment needs a ready PR and green required checks; pr_state.py and watch-checks.sh are
+    stubbed."""
     command = "gh pr comment https://github.com/o/r/pull/7 --body '/merge fix(x): y'"
 
     wait = 'then post `/merge` again'
 
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        self.enterContext(patch.dict(os.environ, {'HOME': str(self.home), 'XDG_STATE_HOME': str(self.home / 'state')}))
+        self.enterContext(patch.dict(os.environ, {'HOME': str(self.home), 'XDG_STATE_HOME': str(self.home / 'state'),
+                                                  'PR_STATE_CMD': '/tmp/fake-reader'}))
         self.enterContext(patch.object(ultraship, 'STATE', self.home / 'state/ultraship'))
         self.view, self.view_exit, self.view_error = '{"isDraft": false, "headRefOid": "abc123"}', 0, None
         self.checks_exit, self.checks_out = 0, ''
@@ -310,8 +312,12 @@ class MergeCommentGateTests(unittest.TestCase):
         self.enterContext(patch.object(ultraship.subprocess, 'run', side_effect=self.stub))
 
     def stub(self, argv, **kwargs):
-        self.calls.append((argv, kwargs.get('env', {}).get('WATCH_CHECKS_IGNORE')))
-        if argv[:3] == ['gh', 'pr', 'view']:
+        env = kwargs.get('env', {})
+        # Every gate read goes to live GitHub with the real reader.
+        self.assertEqual(env.get('PR_STATE_SOURCE'), 'github')
+        self.assertNotIn('PR_STATE_CMD', env)
+        self.calls.append((argv, env.get('WATCH_CHECKS_IGNORE')))
+        if argv[:2] == [sys.executable, str(ultraship.PR_STATE)]:
             if self.view_error:
                 raise self.view_error
             return subprocess.CompletedProcess(argv, self.view_exit, self.view, '')
@@ -339,7 +345,7 @@ class MergeCommentGateTests(unittest.TestCase):
     def test_draft_pr_is_refused(self):
         self.view = '{"isDraft": true, "headRefOid": "abc123"}'
         self.assert_refused(self.command, 'o/r#7 is a draft')
-        self.assertEqual([argv[0] for argv, _ in self.calls], ['gh'])
+        self.assertEqual([argv[:2] for argv, _ in self.calls], [[sys.executable, str(ultraship.PR_STATE)]])
 
     def test_every_comment_form_on_a_draft_is_refused(self):
         self.view = '{"isDraft": true, "headRefOid": "abc123"}'
@@ -467,7 +473,8 @@ class MergeCommentGateTests(unittest.TestCase):
                 self.calls.clear()
                 self.assertEqual(self.pre(command), {})
                 self.assertEqual(self.calls, [
-                    (['gh', 'pr', 'view', '7', '--repo', 'o/r', '--json', 'isDraft,headRefOid'], None),
+                    ([sys.executable, str(ultraship.PR_STATE), 'snapshot', 'https://github.com/o/r/pull/7'],
+                     'Merge Queue Gate'),
                     (['bash', str(ultraship.WATCH_CHECKS), 'https://github.com/o/r/pull/7', '0', '0'],
                      'Merge Queue Gate')])
 
@@ -1754,13 +1761,53 @@ class WriterRowMergeTests(unittest.TestCase):
         self.assertTrue(denied(self.pre(f'rm -- {self.pr_only}')))
 
 
+class PrStateReadTests(unittest.TestCase):
+    """The shared PR reader and the waits built on it pass every Bash guard; a writer still never waits."""
+
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.dict(os.environ, {'HOME': str(self.home), 'XDG_STATE_HOME': str(self.home / 'state')}))
+        self.enterContext(patch.object(ultraship, 'STATE', self.home / 'state/ultraship'))
+
+    def decision(self, command, agent_type):
+        event = {'tool_name': 'Bash', 'agent_type': agent_type, 'tool_input': {'command': command},
+                 'cwd': str(self.home)}
+        with redirect_stdout(io.StringIO()) as output:
+            try:
+                ultraship.guarded_pre(event)
+            except SystemExit as error:
+                self.assertEqual(error.code, 0)
+        return json.loads(output.getvalue() or '{}').get('hookSpecificOutput', {})
+
+    def test_reader_and_waits_are_allowed(self):
+        scripts = '"${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts'
+        reads = (f'python3 {scripts}/pr_state.py" snapshot https://github.com/o/r/pull/7',
+                 f'python3 {HOOK.parents[1]}/skills/ship/scripts/pr_state.py snapshot 7',
+                 f'PR_STATE_SOURCE=github python3 {scripts}/pr_state.py" snapshot https://github.com/o/r/pull/7',
+                 f'python3 {scripts}/pr_state.py" required o/r main',
+                 'bash "${CLAUDE_SKILL_DIR}/scripts/threads.sh" 7')
+        waits = (f'bash {scripts}/gh-wait" checks https://github.com/o/r/pull/7 600 5400',
+                 f'GH_WAIT_TIMEOUT=1500 bash {scripts}/gh-wait" check 7 better-review/review --after 2026-12-07T05:00:00Z',
+                 f'bash {scripts}/gh-wait" merged https://github.com/o/r/pull/7',
+                 f'bash {scripts}/watch-checks.sh" https://github.com/o/r/pull/7 0 0')
+        for agent_type in ('', 'ship:driver', 'ship:writer--opus', 'ship:reviewer--opus', 'ship:triage--opus'):
+            for command in reads + waits:
+                with self.subTest(agent_type=agent_type, command=command):
+                    result = self.decision(command, agent_type)
+                    if agent_type.startswith('ship:writer') and '/gh-wait"' in command:
+                        # A writer never waits on GitHub.
+                        self.assertEqual(result.get('permissionDecision'), 'deny', result)
+                    else:
+                        self.assertEqual(result, {})
+
+
 class ReviewThreadReadTests(unittest.TestCase):
     def test_literal_graphql_reads_with_pagination_and_variables(self):
-        # These shell commands are classifier inputs only.
-        watcher = HOOK.parents[1] / 'skills/babysit/scripts/threads.sh'
-        query = next(line.removeprefix('query=') for line in watcher.read_text().splitlines()
-                     if line.startswith('query='))
-        watcher_read = ("gh api graphql --paginate -F owner=example-org -F name=example-repo -F pr=456 "
+        # These shell commands are classifier inputs only: an agent's own paginated thread read.
+        query = ("'query($owner:String!,$name:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$name)"
+                 '{pullRequest(number:$pr){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor}'
+                 "nodes{id isResolved path line comments(first:1){nodes{author{login}body}}}}}}}'")
+        watcher_read =("gh api graphql --paginate -F owner=example-org -F name=example-repo -F pr=456 "
                         f"-f query={query} --jq '.data.repository.pullRequest.reviewThreads.nodes[]'")
         reads = (
             'gh pr view https://github.com/example-org/example-repo/pull/123 '
