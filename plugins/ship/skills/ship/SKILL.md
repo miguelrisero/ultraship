@@ -59,8 +59,7 @@ Apply [scoped owner event verification](references/owner-decisions.md#scoped-own
 - Send broad research to `ship:researcher--opus`. Run the optional [Neon seat](references/neon-seat.md) in parallel with each `ship:researcher--luna` dispatch.
 - Freeze one subject SHA per review step. Give every seat the same brief and keep sibling verdicts out of it.
 - Send the full reviewer brief in the first message. Never ask for a readiness word first.
-- A helper can hang with no result and no signal. After each background helper dispatch, run its stall watch with Bash `run_in_background`, using the Agent result's `output_file`: `timeout 3600 bash -c 'while [ $(( $(date +%s) - $(stat -c %Y "$0") )) -lt 900 ]; do sleep 60; done' <output_file>`. Exit 124 means the helper kept writing for an hour: start a new watch. Stop the watch when the helper completes.
-- Any other exit while the helper has no completion notice marks a stalled helper. Record the helper, its last write time and its checkpoint on the run board. Stop the helper with TaskStop, resume it with SendMessage to the same agent ID, and start a new watch.
+- Run a [helper stall watch](references/ci-and-locks.md#helper-stall-watch) for each running background helper.
 
 ## Execution admission
 

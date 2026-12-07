@@ -92,7 +92,7 @@ class InstalledCopyTests(unittest.TestCase):
         self.assertRanInstalled(self.probe('1.0.0'), self.cache / '2.0.0')
 
     def test_long_running_scripts_source_the_installed_copy_check(self):
-        for name in ('gh-wait', 'watch-checks.sh'):
+        for name in ('gh-wait', 'watch-checks.sh', 'stall-watch'):
             self.assertIn('/installed-copy.sh"\n', (SCRIPTS / name).read_text(), name)
 
 
