@@ -227,6 +227,9 @@ REFUSE = (
     'gh api repos/o/r/issues/1/comments --jq -{.,fbody=x}',
     'gh api repos/o/r/issues/1/comments --jq . -{-silent,fbody=x}',
     'bash -c "gh api repos/o/r/issues/1/comments --jq . \\$(printf \' -fbody=x\')"',
+    'set -- api repos/o/r/issues/1/comments -fbody=/merge; gh "$@"; gh api repos/o/r/pulls/1',
+    'S=api; gh $S repos/o/r/issues/1/comments -fbody=x; gh api repos/o/r/pulls/1',
+    'f() { gh "$@"; }; f api repos/o/r/issues/1/comments -fbody=x; gh api repos/o/r/pulls/1',
 )
 
 ADMIT = (

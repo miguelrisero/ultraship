@@ -2032,7 +2032,12 @@ def api_read_calls(command, depth=0):
     for words in segments:
         start = True  # the word starts a command: only assignments and pass-through prefixes come before it
         for index, (word, raw) in enumerate(words):
-            if start and os.path.basename(word) == 'gh' and index + 1 < len(words) and words[index + 1][0] == 'api':
+            after = words[index + 1] if index + 1 < len(words) else ('', '')
+            # A gh subcommand that an expansion or an option hides can be `api` with any arguments.
+            if os.path.basename(word) == 'gh' and (after[0].startswith('-')
+                                                    or re.search(r'[$`]', ''.join(word_expansions(after[1])))):
+                reads = False
+            if start and os.path.basename(word) == 'gh' and after[0] == 'api':
                 calls += 1
                 reads = reads and api_read_call(words[index + 2:])
                 break
