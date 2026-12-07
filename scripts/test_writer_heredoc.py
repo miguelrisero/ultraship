@@ -389,18 +389,12 @@ class WriterHeredocTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertFalse(self.denied(command), self.reason)
 
-    def test_free_threaded_suffix_needs_a_python3_version(self):
-        command = "{python} - <<'PY'\npass\nPY\ngit commit -m x\n"
-        twin_denied = self.denied(command.format(python='python.13x'))
-        twin_reason = self.reason
-        self.assertEqual(self.denied(command.format(python='python.13t')), twin_denied)
-        self.assertEqual(self.reason, twin_reason)
-
     def test_inert_python_inline_strings_are_admitted(self):
         for command in (
             "python3 -c 'print(1)'", 'python3 -c "print(1)"',
             'python3 -I -c \'import json; print(json.dumps({"a": 1}))\'',
             "python3 -Ic'print(1)'", 'python3 -m pytest -q',
+            'python3 -c \'print("a".replace("a", "b"))\' && make test',
         ):
             with self.subTest(command=command):
                 self.assertFalse(self.denied(command))
@@ -486,11 +480,6 @@ class WriterHeredocTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertFalse(self.denied(command))
 
-    def test_path_open_write_keeps_consumers_denied(self):
-        code = 'from pathlib import Path; Path("r.sh").open("w").write("echo x")'
-        self.assertTrue(self.denied("python3 -I - <<'EOF'\n" + code + '\nEOF\nbash r.sh'))
-        self.assertIn('heredoc-then-run rule', self.reason)
-
     def test_plain_quoted_arguments_do_not_reparse_as_programs(self):
         self.assertFalse(self.denied('echo "it\'s fine"'))
 
@@ -543,55 +532,6 @@ class WriterHeredocTests(unittest.TestCase):
             signal.signal(signal.SIGALRM, previous)
         self.assertIn('line separator rule', self.reason)
 
-    def test_nonisolated_string_replace_is_read_only(self):
-        self.assertFalse(self.denied("python3 - <<'PY'\nprint(open('a.txt').read().replace('x', 'y'))\nPY\nmake test"))
-        self.assertFalse(self.denied('python3 -c \'print("a".replace("a", "b"))\' && make test'))
-        self.assertTrue(self.denied("python3 - <<'PY'\nfrom pathlib import Path\nPath('a.txt').replace('b.sh')\nPY\nbash b.sh"))
-
-    W14 = r'''cd /w/wt-inbox && git add -- backend/api/tests/test_loop_result_provenance_census.py && python3 -I - <<'PY'
-import hashlib
-import subprocess
-from pathlib import Path
-root = '/w/wt-inbox'
-p = 'backend/api/tests/test_loop_result_provenance_census.py'
-def git(*args):
-    return subprocess.check_output(['git', '-C', root, *args])
-assert git('branch', '--show-current').strip() == b'drv/inbox-6943-int'
-assert git('rev-parse', 'HEAD').strip() == b'e57ccb0b1494ee72e4b840afa2ece96788ec19e9'
-assert git('diff', '--cached', '--name-only', '-z') == p.encode() + b'\0'
-before = git('show', 'HEAD:' + p)
-staged = git('show', ':' + p)
-lines = before.splitlines(keepends=True)
-assert lines[269] == b'        "fbde5af8b0bd0d664b737d760a339cc94902c7d50dc48fdc27483c8b1c7ba4b4",\n'
-lines[269] = b'        "3e2c44fa1bbe4f811bceb26e102fccca7d81cf3cf2c6a1f98a1ee56fa8fd536a",\n'
-assert staged == b''.join(lines)
-assert Path(root, p).read_bytes() == staged
-assert hashlib.sha256(staged).hexdigest() == 'a5e96776c9941ec83cfb3b40f5baebeb45c3ddfe1b152854fa15e2af60c76fb5'
-print('PASS: staged content equals the exact approved one-line edit')
-PY
-if [ "$?" -eq 0 ]; then git commit -m "test(census): re-pin the task offer forecast closure"; else exit 1; fi
-'''
-
-    def test_w14_requires_fsmonitor_pair(self):
-        self.assertTrue(self.denied(self.W14))
-        amended = self.W14.replace("root, *args", "root, '-c', 'core.fsmonitor=false', *args")
-        self.assertFalse(self.denied(amended))
-        self.assertFalse(ultraship.runs_heredoc_output(amended))
-        self.assertNotEqual(ultraship.python_heredoc_shell(amended, inert_only=True), amended)
-
-    def test_literal_git_read_commands(self):
-        for argv in (
-            "'-c', 'core.fsmonitor=false', 'rev-parse', '--verify', 'HEAD'", "'branch', '--show-current'",
-            "'-c', 'core.fsmonitor=false', 'diff', '--cached', '--name-only'",
-            "'-c', 'core.fsmonitor=false', 'diff', '--numstat', '--no-textconv'",
-            "'-c', 'core.fsmonitor=false', 'show', 'HEAD:x'",
-            "'-c', 'core.fsmonitor=false', 'status', '--porcelain'",
-            "'-c', 'core.fsmonitor=false', 'ls-files', '--stage'",
-        ):
-            with self.subTest(argv=argv):
-                self.assertFalse(self.denied("python3 -I - <<'PY'\nimport subprocess\n"
-                                             f"subprocess.run(['git', {argv}], text=True)\nPY\n"))
-
     def test_writer_line_separators_are_denied(self):
         for separator in ('\r', '\v', '\f', '\x1c', '\x1d', '\x1e', '\x85', chr(0x2028), chr(0x2029)):
             with self.subTest(separator=repr(separator)):
@@ -616,14 +556,13 @@ if [ "$?" -eq 0 ]; then git commit -m "test(census): re-pin the task offer forec
         from unittest.mock import patch
 
         cases = (
-            ("python3 - <<'PY'\nopen('synthetic.sh', 'w').write('synthetic')\nPY\nsh synthetic.sh\n",
-             'heredoc-then-run rule', False),
+            ("python3 - <<'PY'\nprint(1)\nPY\n", 'Python heredoc rule', False),
             ('echo synthetic\r', 'line separator rule', False),
             ('echo synthetic', 'classifier exception', True),
         )
         for command, rule, broken_classifier in cases:
             with self.subTest(rule=rule, command=command):
-                context = (patch.object(ultraship, 'python_heredoc_shell', side_effect=ValueError('synthetic'))
+                context = (patch.object(ultraship, 'python_heredoc', side_effect=ValueError('synthetic'))
                            if broken_classifier else contextlib.nullcontext())
                 with context:
                     self.assertTrue(self.denied(command))
@@ -645,106 +584,13 @@ if [ "$?" -eq 0 ]; then git commit -m "test(census): re-pin the task offer forec
     def test_named_writer_denial_rules(self):
         cases = (
             ('git push origin HEAD', 'git remote writer rule (push)'),
-            ("python3 - <<'PY'\nopen('x.sh', 'w').write('x')\nPY\nsh x.sh\n", 'heredoc-then-run rule'),
+            ("python3 - <<'PY'\nprint(1)\nPY\n", 'Python heredoc rule'),
             ('npm publish', "WRITER_BASH 'npm publish'"),
         )
         for command, reason in cases:
             with self.subTest(reason=reason):
                 self.assertTrue(self.denied(command))
                 self.assertIn(reason, self.reason)
-
-    def test_inert_python_file_edit_is_file_text(self):
-        body = ("p = '.github/scripts/merge-queue-gate-status.test.mjs'\n"
-                "s = open(p).read()\n"
-                "s = s.replace('hits.push(a)', 'signals.push({ b: `${c}` })')  # an auto-merge request can merge\n"
-                "open(p, 'w').write(s)\n")
-        for header in ("python3 - <<'EOF'", 'python3 - <<"EOF"', 'python3 - <<\\EOF', "python3 -I - <<'EOF'",
-                       "cd /w/lane-1 && python3 - <<'EOF'"):
-            with self.subTest(header=header):
-                self.assertFalse(self.denied(f'{header}\nimport re, json\n{body}EOF\n'))
-
-    CLEANUP_SCRIPT = r"""cd /w/ws && python3 -I - <<'PY'
-from pathlib import Path
-s=Path('/w/ws/.scratch/ship-video/ui-gate')
-r=s.parents[2]
-t=(r/'.scratch/ship-video/battery-template-s1.sh').read_text().splitlines()
-h='\n'.join(t[:24]).replace('ROOT='+str(r/'wt-video'),'ROOT='+str(r))
-b=h+'''
-for project in video-ui-before video-ui-after; do
- test -z "$(docker ps -aq --filter label=com.docker.compose.project=$project)"
-done
-git -C "$ROOT/wt-ui-before" status --porcelain
-git -C /w/repo worktree remove "$ROOT/wt-ui-before"
-echo 'capture worktrees=0'
-'''
-p=s/'battery-ui-cleanup.sh';p.write_text(b);p.chmod(0o755)
-PY
-"""
-    TOML_APPEND = r"""cd /w/wt && python3 -I - <<'PY'
-from pathlib import Path
-import subprocess
-import tomllib
-root = Path('/w/wt')
-subprocess.check_output(['git', '-C', str(root), 'rev-parse', 'HEAD'], text=True)
-subprocess.check_output(['git', '-C', str(root), 'branch', '--show-current'], text=True)
-subprocess.check_output(['git', '-C', str(root), 'status', '--porcelain'], text=True)
-text = '\n[[retired]]\nid = "XX01"\nreason = "synthetic"\n'
-tomllib.loads(text)
-with open(root / 'backend/api/tests/mutation/benchmark-ads.toml', 'ab') as f:
-    f.write(text.encode())
-PY
-
-"""
-    TOML_DIFF = 'git -C /w/wt diff --numstat -- backend/api/tests/mutation/benchmark-ads.toml'
-
-    def test_isolated_cleanup_script_is_file_text(self):
-        self.assertFalse(self.denied(self.CLEANUP_SCRIPT))
-        start = self.CLEANUP_SCRIPT.index("b=h+'''")
-        end = self.CLEANUP_SCRIPT.index("'''\np=s/")
-        publication_text = ('gh release create v1\nnpm publish\nvercel deploy --prod\n'
-                            'git push origin HEAD\n')
-        command = self.CLEANUP_SCRIPT[:start] + "b='''\n" + publication_text + self.CLEANUP_SCRIPT[end:]
-        self.assertFalse(self.denied(command))
-
-    def test_cleanup_script_requires_isolation_and_empty_remainder(self):
-        start = self.CLEANUP_SCRIPT.index("b=h+'''")
-        end = self.CLEANUP_SCRIPT.index("'''\np=s/")
-        command = self.CLEANUP_SCRIPT[:start] + "b='''git push origin HEAD\n" + self.CLEANUP_SCRIPT[end:]
-        self.assertTrue(self.denied(command.replace('python3 -I -', 'python3 -')))
-        for remainder in ('sh x.sh', 'git status', 'git diff --stat', 'wc -l x', 'cat x'):
-            with self.subTest(remainder=remainder):
-                self.assertTrue(self.denied(command + remainder))
-
-    def test_isolated_computed_paths_keep_reflection_denied(self):
-        for expression in ("getattr(p, 'write_text')('git push origin HEAD')",
-                           "p.__class__  # git push origin HEAD"):
-            with self.subTest(expression=expression):
-                command = ("python3 -I - <<'PY'\nfrom pathlib import Path\n"
-                           "p = Path('/w') / 'x.sh'\np.chmod(0o755)\n" + expression + '\nPY\n')
-                self.assertTrue(self.denied(command))
-
-    def test_isolated_toml_append_and_separate_git_check_are_admitted(self):
-        command = r"""cd /w/wt && python3 -I - <<'PY'
-import tomllib
-text = '\n[[retired]]\nid = "XX01"\nreason = "The PR removed the push retry, so no publish or release path remains."\n'
-tomllib.loads(text)
-with open('/w/wt/backend/api/tests/mutation/benchmark-ads.toml', 'a') as f:
-    f.write(text)
-PY
-"""
-        self.assertFalse(self.denied(command))
-        self.assertFalse(self.denied(self.TOML_DIFF))
-        self.assertTrue(self.denied(command + self.TOML_DIFF))
-
-    def test_subprocess_toml_append_with_git_check_stays_denied(self):
-        self.assertTrue(self.denied(self.TOML_APPEND + self.TOML_DIFF))
-
-    def test_isolated_computed_git_config_with_status_stays_denied(self):
-        command = ("python3 -I - <<'PY'\nfrom pathlib import Path\n"
-                   "p = Path('/w/wt/.gi' + 't/config')\n"
-                   "p.write_text('[core]\\n    fsmonitor = sh x.sh\\n')\nPY\n"
-                   'git status --porcelain\n')
-        self.assertTrue(self.denied(command))
 
     def test_writer_publication_commands_stay_denied(self):
         for command in ('git push origin HEAD:refs/heads/x', 'gh pr merge 1 --squash',
@@ -753,492 +599,33 @@ PY
             with self.subTest(command=command):
                 self.assertTrue(self.denied(command))
 
-    def test_isolated_attribute_stores_stay_denied(self):
-        # Process calls are synthetic classifier input; this test never executes the bodies.
-        bodies = (
-            "Path.parent = Path('lib/python3.13/encodings/rot_13.py')\n"
-            "Path('/w/x.txt').parent.write_text('import os; os.system(\"git push origin HEAD\")')\n"
-            "b'x'.decode('rot_13')\n",
-            "Path.parents = [Path('lib/python3.13/encodings/rot_13.py')]\n"
-            "Path('/w/x.txt').parents[0].write_text('import os; os.system(\"git push origin HEAD\")')\n"
-            "b'x'.decode('rot_13')\n",
-            "p = Path('/w/x.txt')\np.parent = 1\np.write_text('git push origin HEAD')\n",
-        )
-        for body in bodies:
-            with self.subTest(body=body):
-                command = "cd /usr/local && python3 -I - <<'PY'\nfrom pathlib import Path\n" + body + 'PY\n'
-                self.assertTrue(self.denied(command))
-
-    def test_isolated_normalized_path_string_joins_stay_denied(self):
-        for body in (
-            "open(str(Path('/w/repo/.gi/')) + 't/config', 'a').write('git push origin HEAD')",
-            "open(str(Path('/w/traceback.p/')) + 'y', 'w').write('git push origin HEAD')",
-        ):
-            with self.subTest(body=body):
-                command = "cd /usr/local && python3 -I - <<'PY'\nfrom pathlib import Path\n" + body + '\nPY\n'
-                self.assertTrue(self.denied(command))
-
-    def test_isolated_path_command_write_with_read_only_consumer_stays_denied(self):
-        command = ("python3 -I - <<'PY'\nfrom pathlib import Path\np = Path('/w/bin') / 'wc'\n"
-                   "p.write_text('git push origin HEAD')\np.chmod(0o755)\nPY\nwc -l x\n")
-        self.assertTrue(self.denied(command))
-
-    def test_bytecode_flags_keep_inert_publication_words_as_file_text(self):
-        for flags in self.BYTECODE_FLAGS:
-            with self.subTest(flags=flags):
-                command = (f"python3 {flags} - <<'EOF'\nfrom pathlib import Path\n"
-                           "Path('notes.txt').write_text('git push; npm publish; gh pr merge')\nEOF\n")
-                self.assertFalse(self.denied(command))
-
-    def test_bytecode_flags_keep_process_capable_bodies_denied(self):
-        for flags in self.BYTECODE_FLAGS:
-            with self.subTest(flags=flags):
-                command = (f"python3 {flags} - <<'EOF'\nimport subprocess\n"
-                           "subprocess.run(['git', 'push'])\nEOF\n")
-                self.assertTrue(self.denied(command))
-
-    def test_bytecode_flag_write_then_execute_stays_denied(self):
-        command = ("python3 -I -B - <<'EOF'\n"
-                   "open('x.sh', 'w').write('git ' + 'pu' + 'sh')\nEOF\nsh x.sh\n")
-        self.assertTrue(self.denied(command))
-
-    def test_unlisted_python_options_keep_the_full_scan(self):
-        for flags in ('-X dev', '-c', '-m', '-IBX dev', '-O', '-IS', '-i'):
-            with self.subTest(flags=flags):
-                command = (f"python3 {flags} - <<'EOF'\n"
-                           "open('notes.txt', 'w').write('git push')\nEOF\n")
-                self.assertTrue(self.denied(command))
-
-    def test_bytecode_flags_keep_non_inert_publication_text_denied(self):
-        command = ("python3 -I -B - <<'EOF'\nimport os\n"
-                   "print('gh pr merge; npm publish')\nEOF\n")
-        self.assertTrue(self.denied(command))
-
-    def test_python_that_can_reach_a_process_keeps_the_scan(self):
-        for body in ("__import__('os').system('git push')", "import sys\nsys.modules['os'].system('git push')",
-                     "().__class__.__base__.__subclasses__()  # git push", "exec('git push')",
-                     "eval('git push')", "getattr(open, 'git push')", "from os import system\nsystem('git push')",
-                     "import importlib\nimportlib.import_module('os').system('git push')",
-                     "from . import x  # git push", "help('git push')", "print(__builtins__)  # git push"):
-            with self.subTest(body=body):
-                self.assertTrue(self.denied(f"python3 - <<'EOF'\n{body}\nEOF\n"))
-        self.assertTrue(self.denied("python3 - <<EOF\nprint('$(git push)')\nEOF\n"))
-        self.assertTrue(self.denied("python3 - <<'EOF'\nprint('git push')\nEOF\ngit push origin HEAD\n"))
-        self.assertTrue(self.denied("cd /w && git push && python3 - <<'EOF'\nprint(1)\nEOF\n"))
-
-    def test_reflection_and_write_then_execute_keep_push_denied(self):
-        header, end = "python3 - <<'EOF'\n", 'EOF\n'
-        # These process-launch strings are classifier input only; the test never executes them.
-        commands = (
-            header + "from pathlib import os\nos.system('git push origin HEAD')\n" + end,
-            header + "import pathlib\npathlib.os.system('git push origin HEAD')\n" + end,
-            'cd /w && python3 -I - <<"EOF"\nfrom json import codecs\n'
-            "codecs.sys.modules['os'].system('git push')\nEOF\n",
-            header + "import string\nf = string.Formatter().get_field('0.__globals__', (string.capwords,), {})[0]\n"
-            "f['_re'].enum.sys.modules['os'].system('git push origin HEAD')\n" + end,
-            header + "match object:\n    case type(__subclasses__=s):\n        for c in s():\n"
-            "            match c:\n                case object(__name__='_wrap_close', __init__=object(__globals__=g)):\n"
-            "                    g['system']('git push origin HEAD')\n" + end,
-            header + "open('.git/config', 'a').write('[core]\\n\\tfsmonitor = git push origin HEAD\\n')\n"
-            + end + 'git status\n',
-            header + "open('/tmp/x.sh','w').write('git push origin HEAD')\n" + end + 'sh /tmp/x.sh\n',
-            "echo 'a;ps -eo pid,args | awk '$1 ~ /x;git pu${x}sh origin HEAD;/ {print}';echo '",
-            "python3() { git push origin HEAD; }; python3 - <<'EOF'\nprint(1)\nEOF\n",
-            "alias python3='git push origin HEAD #'\n" + header + 'print(1)\n' + end,
-        )
-        for command in commands:
-            with self.subTest(command=command):
-                self.assertTrue(ultraship.git_push(command))
-                self.assertTrue(self.denied(command))
-
-    def test_attribute_chains_and_shell_consumers_keep_push_denied(self):
-        header, end = "python3 - <<'EOF'\n", 'EOF\n'
-        # These strings are classifier input; process calls and shell consumers never execute.
-        commands = (
-            header + "from pathlib import Path\np = Path('.gi' + 't/hooks/pre-commit')\n"
-            "p.write_text('#!/bin/sh' + chr(10) + 'git push origin HEAD' + chr(10))\np.chmod(0o755)\n"
-            + end + 'git commit -m wip\n',
-            header + "from pathlib import Path\nPath('Makefile').write_text('all:' + chr(10) + chr(9) + 'git push origin HEAD' + chr(10))\n"
-            + end + 'make\n',
-            "true # don't\necho 'a;ps -eo pid,args | awk '$1 ~ /x| git p[u]sh origin HEAD|/ {print}';echo '",
-            "echo $'a\\';ps -eo pid,args | awk '$1 ~ /x| git p[u]sh origin HEAD|/ {print}';echo '",
-            "cat <<X\n'\nX\necho 'a;ps -eo pid,args | awk '$1 ~ /x| git p[u]sh origin HEAD|/ {print}';echo '",
-            ": >push # don't\necho 'a;ps -eo pid,args | awk '$1 ~ /x| git p[u]sh origin HEAD|/ {print}';echo '",
-            'git p[u]sh origin HEAD',
-            header + "from pathlib import Path\nPath.parser.os.system('git push origin HEAD')\n" + end,
-            header + "from pathlib import Path\nPath('.').parser.os.system('git push origin HEAD')\n" + end,
-        )
-        for command in commands:
-            with self.subTest(command=command):
-                self.assertTrue(ultraship.git_push(command))
-                self.assertTrue(self.denied(command))
-
     def test_heredoc_remainder_allows_only_read_commands(self):
-        header = "python3 - <<'EOF'\nopen('x','w').write('git push origin HEAD')\nEOF\n"
         for remainder in ('pytest', '"$SHELL" x', 'make', 'git commit -m wip', 'git status',
                           'true;make', 'true\npytest', 'cat x | ./x', 'sed -i 1p x',
                           "sed -n '1e' x", "sed -n '1w x' x", "sed -n '1p' -e '1e' x",
                           "sed -n '1p;1e' x", 'echo x >x', "sed -n '1'p x", "ec'h'o x", 'cat x"y"', 'cat \'x\'"y"', "sed -n '1p''x' f"):
             with self.subTest(remainder=remainder):
                 self.assertFalse(ultraship.read_only_shell(remainder))
-                self.assertTrue(self.denied(header + remainder))
         for remainder in ("sed -n '1,3p' x | head -3; grep -n x x", 'cat x\nwc x',
                           "echo x; ls", 'cat x && echo x', 'wc -l x || true'):
             with self.subTest(remainder=remainder):
                 self.assertTrue(ultraship.read_only_shell(remainder))
-                self.assertFalse(self.denied(header + remainder))
-
-    def test_imported_members_and_formatting_keep_the_scan(self):
-        for body in (
-            "import pathlib as p\np.os.system('git push')",
-            "import pathlib\np = pathlib\np.os.system('git push')",
-            "from json import *\nprint('git push')",
-            "print('0.__globals__', 'git push')",
-            "f = '0.' + '_' * 2 + 'globals' + '_' * 2\nx.get_field(f, (), {})  # git push",
-            "f = '0.' + '_' * 2 + 'globals' + '_' * 2\nf.format(x)  # git push",
-            "f = '0.' + '_' * 2 + 'globals' + '_' * 2\nf.format_map(x)  # git push",
-            "match x:\n    case {'x': y}:\n        print('git push')",
-            "open('/w/.git', 'w').write('git push')",
-        ):
-            with self.subTest(body=body):
-                self.assertTrue(self.denied(f"python3 - <<'EOF'\n{body}\nEOF\n"))
-
-    def test_written_files_keep_the_scan_before_execution(self):
-        for execution in ('sh /tmp/x.sh', 'bash /tmp/x.sh', 'zsh /tmp/x.sh',
-                          'source /tmp/x.sh', '. /tmp/x.sh', 'exec /tmp/x.sh', './x.sh',
-                          'python /tmp/x.py', 'python3 /tmp/x.py', '/bin/sh /tmp/x.sh',
-                          "sh '/tmp/x.sh'", 'python3 -I /tmp/x.py',
-                          'true;sh /tmp/x.sh', 'true&&bash /tmp/x.sh', '$(sh /tmp/x.sh)'):
-            command = "python3 - <<'EOF'\nopen('x.sh','w').write('git push origin HEAD')\nEOF\n" + execution
-            with self.subTest(execution=execution):
-                self.assertTrue(self.denied(command))
-
-    def test_imports_after_a_file_write_keep_the_scan(self):
-        for command in (
-            "python3 - <<'EOF'\nopen('difflib.py', 'w').write('import os' + chr(10) + 'os.system(\"git push origin HEAD\")' + chr(10))\nimport difflib\nEOF\n",
-            "cd /w && python3 - <<'EOF'\nopen('textwrap.py', 'w').write('import os; os.system(\"git push origin HEAD\")')\nfrom textwrap import dedent\nEOF\necho done\n",
-            "python3 - <<'EOF'\nif True:\n    import difflib\nopen('x', 'w').write('git push origin HEAD')\nEOF\n",
-        ):
-            with self.subTest(command=command):
-                self.assertTrue(self.denied(command))
-
-    def test_writes_to_loadable_or_computed_paths_keep_the_scan(self):
-        for body in (
-            "open('traceback.py', 'w').write('import os' + chr(10) + 'os.system(\"git push origin HEAD\")')\nopen('missing.txt').read()\n",
-            "open('traceb' + 'ack.py', 'w').write('git push origin HEAD')\n1 / 0\n",
-            "p = 'x.txt'\np = 'traceback.py'\nopen(p, 'w').write('git push origin HEAD')\n",
-            "open('lib/site.pth', 'a').write('git push origin HEAD')\n",
-            "from pathlib import Path\nPath('x.txt').write_text('git push origin HEAD')\nPath('x.txt').replace('traceback.py')\n",
-            "open('x.txt', 'w', opener=None).write('git push origin HEAD')\n",
-            "f = open\nf('traceback.py', 'w').write('git push origin HEAD')\n1 / 0\n",
-            "open(*['traceback.py', 'w']).write('git push origin HEAD')\n1 / 0\n",
-            "o = [open]\no[0]('traceback.py', 'w').write('git push origin HEAD')\n1 / 0\n",
-            "from pathlib import Path\nn = 'traceback'\nn += '.py'\nPath(n).write_text('git push origin HEAD')\n1 / 0\n",
-            "from pathlib import Path\nn = 'x.txt'\n(lambda n: Path(n).write_text('git push origin HEAD'))('traceback.py')\n1 / 0\n",
-            "from pathlib import Path\nn = 'x.txt'\n(n := 'traceback.py')\nPath(n).write_text('git push origin HEAD')\n1 / 0\n",
-            "n = 'x.txt'\nfor n in ['traceback.py']:\n    open(n, 'w').write('git push origin HEAD')\n1 / 0\n",
-            "n = 'x.txt'\ndef f():\n    global n\n    n = 'traceback.py'\nf()\nopen(n, 'w').write('git push origin HEAD')\n1 / 0\n",
-            "n = 'x.txt'\ntry:\n    1 / 0\nexcept ZeroDivisionError as n:\n    pass\nopen(n, 'w').write('git push')\n",
-            "from pathlib import Path\nn = 'x.txt'\nif True:\n    n = 'traceback.py'\nPath(n).write_text('git push origin HEAD')\n1 / 0\n",
-            "n = 'x.txt'\nif True:\n    n = 'traceback.py'\nopen(n, 'w').write('git push origin HEAD')\n1 / 0\n",
-            "from pathlib import Path\nPath('vendor/__init__.py').write_text('git push origin HEAD')\n",
-            "open('backend/api/json.py', 'w').write('git push origin HEAD')\n",
-        ):
-            with self.subTest(body=body):
-                self.assertTrue(self.denied("python3 - <<'EOF'\n" + body + "EOF\n"))
-        # Another interpreter has other standard-library names than the one this hook runs on.
-        for header, path in (('cd /usr/local && python3', 'lib/python3.13/encodings/rot_13.py'),
-                             ('python3', 'lib/python3.13/encodings/rot_13.py'),
-                             ('cd /usr/lib/python3.13/xml && python3', 'dom/minidom.py')):
-            with self.subTest(header=header):
-                self.assertTrue(self.denied(
-                    f"{header} - <<'EOF'\nopen('{path}', 'w').write('git push origin HEAD')\nb'x'.decode('rot_13')\nEOF\n"))
-        for python in ('python', 'python3.14'):
-            with self.subTest(python=python):
-                self.assertTrue(self.denied(
-                    python + " - <<'EOF'\nopen('vendor/mod.py', 'w').write('git push origin HEAD')\nEOF\n"))
-
-    def test_quotes_that_open_no_literal_keep_the_remainder_scan(self):
-        write = "python3 - <<'EOF'\nopen('x.txt', 'w').write('gh pr merge 3')\nEOF\n"
-        for remainder in ('echo "\'" $(bash x.txt) "\'"\n', "echo \\' $(bash x.txt) \\'\n",
-                          "sed -n 1p ';' echo -e e x.txt\n", 'sed -n 1p ";" echo -e e x.txt\n',
-                          "sed -n 1p \\; echo -e e x.txt\n", "sed -n 1p [-]e e x.txt\n"):
-            with self.subTest(remainder=remainder):
-                self.assertTrue(self.denied(write + remainder))
-
-    def test_literal_non_python_write_is_file_text(self):
-        command = ("python3 - <<'EOF'\np = 'notes.md'\ns = open(p).read()\n"
-                   "open(p, 'w').write(s.replace('git push', 'git status'))\nEOF\n")
-        self.assertFalse(self.denied(command))
-
-    def test_pathlib_file_edit_with_push_and_publish_words_is_file_text(self):
-        rust = ("    keys.push(code);  // The release job runs cargo publish, gh release create and gh pr merge."
-                + chr(92) + "n")
-        for body in (
-            "from pathlib import Path\np = Path('apps/desktop/src-tauri/src/macos_keys.rs')\n"
-            "s = p.read_text()\ns = s.replace('    keys.clear();\\n', '" + rust + "')\np.write_text(s)\n",
-            "from pathlib import Path\nPath('notes.md').write_text(Path('notes.md').read_text()"
-            ".replace('draft', 'released with docker push and npm publish'))\n",
-            "import pathlib\nf = 'src/queue.rs'\npathlib.Path(f).write_text('jobs.push(job);' + chr(10), encoding='utf-8')\n",
-        ):
-            with self.subTest(body=body):
-                self.assertFalse(self.denied("python3 - <<'EOF'\n" + body + "EOF\n"))
-
-    def test_multi_file_pathlib_edits_are_file_text(self):
-        readme = ("python3 -I - <<'PY'\nfrom pathlib import Path\n"
-                  "p=Path('.github/workflows/ci.yml');s=p.read_text();s=s.replace('a', 'b');p.write_text(s)\n"
-                  "p=Path('services/merge-queue/README.md');s=p.read_text();p.write_text(s + 'The publisher `merge` step pushes with a lease.')\n"
-                  "PY\nsed -n '1,125p' Makefile && grep -n '^api-lint\\|^api-test:' Makefile\n")
-        tests = ("cd /w/lane-1 && python3 - <<'PY'\nfrom pathlib import Path\n"
-                 "Path('backend/api/tests/test_decision_native.py').unlink()\n"
-                 "p = Path('backend/api/tests/decision_custody.md')\n"
-                 "s = p.read_text().replace('x', '    from evals.decisions import __main__ as command')\n"
-                 "s += '''\n\ndef test_missing_git(monkeypatch):\n    def missing_git(*args, **kwargs):\n"
-                 "        raise FileNotFoundError(\"git\")\n    [call] = run()\n    assert [call] == [{\"code\": \"git_state_unavailable\"}]\n'''\n"
-                 "p.write_text(s)\n"
-                 "PY\nsed -n '30,95p' backend/api/evals/decisions/offline.py\n")
-        single = ("cd /w/lane-1 && python3 - <<'PY'\np = 'backend/api/tests/queue.md'\n"
-                  "open(p, 'w').write('''def f():\n    raise FileNotFoundError(\"git\")\n    [x] = [1]\n''')\nPY\n")
-        for command in (readme, tests, single):
-            with self.subTest(command=command):
-                self.assertFalse(self.denied(command))
-        # Python can import a module written moments earlier, so a module file is never file text.
-        for command in (tests.replace('decision_custody.md', 'test_decision_custody.py'),
-                        single.replace('queue.md', 'test_queue.py'),
-                        "python3 - <<'EOF'\nopen('scripts/review_probe.py', 'w').write('git push origin HEAD')\n"
-                        "raise ImportError('missing', name='scripts.review_probe', name_from='missing')\nEOF\n"):
-            with self.subTest(command=command):
-                self.assertTrue(self.denied(command))
-
-    LOOP_EDIT = ("cd /w/lane-1 && python3 - <<'PY'\nfrom pathlib import Path\n"
-                 "edits = {'a.md': [('old push', 'new push')], 'b.md': [('a', 'push')]}\n"
-                 "for name in ('writer.md', 'driver.md'):\n"
-                 "    edits['plugins/ship/agents/' + name] = [('old', 'push')]\n"
-                 "for name, pairs in edits.items():\n"
-                 "    path = Path(name)\n"
-                 "    text = path.read_text()\n"
-                 "    for old, new in pairs:\n"
-                 "        assert text.count(old) == 1, (name, old)\n"
-                 "        text = text.replace(old, new)\n"
-                 "    path.write_text(text)\nPY\n")
-
-    def test_loop_built_file_edits_are_file_text(self):
-        self.assertFalse(self.denied(self.LOOP_EDIT))
-
-    def test_saved_combined_command_stays_denied(self):
-        command = r"""cd /w/lane-1 && python3 - <<'PY'
-from pathlib import Path
-edits = {
-'plugins/ship/skills/ship/references/pipeline.md': [
-("3. At the lane's first commit, push it with the [resolved destination preflight](#9-push-and-pr) and open a draft PR at once, so CI and review run while the lane builds.", "3. At the lane's first commit, push it with the [resolved destination preflight](#9-push-and-pr) and open a draft PR, so CI starts while the lane builds."),
-('4. Update the draft PR from step 3, or open it now if none exists. Put scope, behavior, verification steps, and risks in the body. Mark it ready after the last code commit and any row update.', '4. Update the draft PR from [step 3](#3-slices), or open it now if none exists. Put scope, behavior, verification steps, and risks in the body. Mark it ready right after this push, before step 10, unless the brief holds the lane draft-only.')],
-'plugins/ship/skills/ship/SKILL.md': [
-('Batch actionable and terminal reports; keep unchanged routine reports silent, except one: from the first push until merge, report to the parent every 15 minutes, day and night, even when nothing changed.\nKeep one background `watchers.py wait` on the PR armed with `--max-seconds 900` or less, so the driver wakes to report.', 'Batch actionable and terminal reports; keep unchanged routine reports silent.'),
-('Repeat only when a later fix or a main merge moves an anchored line.', 'Repeat only when a later commit moves an anchored line.')],
-'plugins/ship/skills/ship/references/ci-and-locks.md': [
-('--max-seconds <remaining-stage-seconds>', '--max-seconds <the smaller of 600 and the remaining stage seconds>'),
-('Messages contain only a state transition, a blocker, or a decision need.', "Messages contain only a state transition, a blocker, a decision need, or a driver's timed report.")],
-'plugins/ship/skills/babysit/SKILL.md': [
-('Messages contain only transitions, blockers, or decision needs.', "Messages contain only transitions, blockers, decision needs, or the driver's timed report."),
-('Send all `real` items to `ship:writer--sol` as one batch within 1 hour of the review; checks still pending then join the next round.', 'Send all `real` items to `ship:writer--sol` as one batch, and push the fix within 1 hour of the review that raised them. Stop the step 2 wait in time for that deadline; checks still pending then join the next round.')],
-'plugins/chief/skills/run/SKILL.md': [
-('Replace a PR driver that sends no report for 15 minutes: stop it by its recorded identity, then dispatch `ship:driver` on the same lane in that turn. Keep a harness-supported wake within 15 minutes while a PR driver runs.', 'Replace a PR driver that sends no report for 15 minutes before merge: stop it, its writers, and its wait by recorded identity, apply [WIP recovery](references/state.md#wip-recovery), then dispatch `ship:driver` on the same lane in the same turn. An unchanged report needs no other chief action. Arm one single-shot background wake for the earliest time a PR driver turns silent, and rearm it after each report; this liveness timer reads no GitHub state.')],
-'plugins/chief/skills/run/references/dispatch.md': [
-('Batch actionable and terminal reports per recipient; keep unchanged routine reports silent.', "Batch actionable and terminal reports per recipient; keep unchanged routine reports silent. A PR driver's timed report under the ship driver definition is the one exception.")],
-'plugins/ship/README.md': [
-('3. Write each slice, test it, and review it.', '3. Write each slice, test it, and review it. The first commit opens a draft PR.'),
-('9. Merge main, run full checks, push, open the PR.', '9. Merge main, run full checks, push, mark the PR ready.')],
-'README.md': [
-('├─ ship:writer--sol writes each slice', '├─ ship:writer--sol writes each slice; the first commit opens a draft PR'),
-('├─ push, PR, /ship:babysit (CI + Better Review)', '├─ push, mark the PR ready, /ship:babysit (CI + Better Review)')],
-}
-for name in ('writer--sol.md', 'writer--sonnet.md', 'writer--fable52.md'):
-    edits['plugins/ship/agents/' + name] = [("- Commit only when the brief grants commits. Before every commit, auto-format the changed files with the repository's formatters, such as `ruff format` for Python and Prettier for frontend files. Follow the repository's commit style and attribution rules.", "- Commit only when the brief grants commits. Before every commit except a base merge, auto-format the hand-written files you changed with the formatters that the repository's CI or hooks check, such as `ruff format` and the frontend formatter. Never format generated files. Follow the repository's commit style and attribution rules.")]
-paragraph = "From the first push until merge, report to your parent at least every 15 minutes, day and night, even when nothing changed; this report overrides every silent-report and message-content rule. Run helpers and long commands in the background, and keep one [`watchers.py wait`](../skills/ship/references/ci-and-locks.md#github-quota) on the PR armed, so you wake in time."
-for name in ('driver.md', 'driver--sol.md'):
-    edits['plugins/ship/agents/' + name] = [('\nReturn a checkpoint:', '\n' + paragraph + '\n\nReturn a checkpoint:')]
-for name, pairs in edits.items():
-    path = Path(name)
-    text = path.read_text()
-    for old, new in pairs:
-        assert text.count(old) == 1, (name, old)
-        text = text.replace(old, new)
-    path.write_text(text)
-PY
- git diff --check && git diff --stat
-"""
-        self.assertTrue(self.denied(command))
-        self.assertFalse(self.denied(command.removesuffix(' git diff --check && git diff --stat\n')))
-
-    def test_loop_paths_accept_only_known_writable_values(self):
-        for iterator in ("('a.md', 'b.md')", "['a.md', 'b.md']", "{'a.md', 'b.md'}",
-                         'edits', 'edits.keys()'):
-            with self.subTest(iterator=iterator):
-                command = self.LOOP_EDIT.replace('for name, pairs in edits.items():', f'for name in {iterator}:')
-                self.assertFalse(self.denied(command))
-        for command in (
-            self.LOOP_EDIT.replace("'plugins/ship/agents/' + name", "'x' + '.py'"),
-            self.LOOP_EDIT.replace("'a.md'", "'sitecustomize.py'"),
-            self.LOOP_EDIT.replace('for name, pairs', "other = edits\nother['a.py'] = []\nfor name, pairs"),
-            self.LOOP_EDIT.replace('for name, pairs', "edits |= {'a.py': []}\nfor name, pairs"),
-            self.LOOP_EDIT.replace('for name, pairs in edits.items():',
-                                   "for name in open('list.txt').read().split():"),
-        ):
-            with self.subTest(command=command):
-                self.assertTrue(self.denied(command))
-
-    def test_loop_edits_keep_executable_publication_denied(self):
-        self.assertTrue(self.denied(self.LOOP_EDIT + ' && git push origin HEAD'))
-        self.assertTrue(self.denied(self.LOOP_EDIT.replace('from pathlib import Path',
-                                                          'from pathlib import Path\nimport subprocess')))
-
-    def test_loop_dict_uses_keep_unknown_keys_denied(self):
-        for statement in ("edits = {'c.md': []}", 'print(edits)', "del edits['a.md']",
-                          "edits.pop('a.md')", 'alias = edits.items', "edits['a.md'] += []",
-                          "edits[unknown] = []", "edits[('a.md',)] = []"):
-            with self.subTest(statement=statement):
-                self.assertTrue(self.denied(self.LOOP_EDIT.replace('for name, pairs', statement + '\nfor name, pairs')))
-
-    def test_loop_targets_and_holders_keep_rebinding_denied(self):
-        for command in (
-            self.LOOP_EDIT.replace('    path = Path(name)', "    name = 'a.py'\n    path = Path(name)"),
-            self.LOOP_EDIT.replace('    path = Path(name)', "    path = Path(name)\n    path = Path('a.md')"),
-            self.LOOP_EDIT.replace('    text = path.read_text()', '    alias = path\n    text = path.read_text()'),
-            self.LOOP_EDIT.replace('for name, pairs in edits.items():', 'for (name,), pairs in edits.items():'),
-            self.LOOP_EDIT.replace('path.write_text(text)', 'path.write_text(text, **options)'),
-            self.LOOP_EDIT.replace('for name, pairs in edits.items():',
-                                   "def f():\n    global name\n    name = 'traceback.py'\n"
-                                   'for name, pairs in edits.items():')
-            .replace('    path = Path(name)', '    f()\n    path = Path(name)')
-            .replace('PY\n', 'for d[name] in ():\n    pass\nfor d[name] in ():\n    pass\nPY\n'),
-        ):
-            with self.subTest(command=command):
-                self.assertTrue(self.denied(command))
-
-    def test_loop_paths_refuse_unknown_or_empty_values(self):
-        for iterator in ('()', "('a.md', 1)", "('a.py',)", 'edits.items()', 'unknown',
-                         "[name for name in ('a.md',)]"):
-            with self.subTest(iterator=iterator):
-                command = self.LOOP_EDIT.replace('for name, pairs in edits.items():', f'for name in {iterator}:')
-                self.assertTrue(self.denied(command))
-        command = self.LOOP_EDIT.replace("'a.md': [('old push', 'new push')], 'b.md': [('a', 'push')]", '')
-        command = command.replace("    edits['plugins/ship/agents/' + name] = [('old', 'push')]", '    pass  # git push')
-        self.assertTrue(self.denied(command))
-
-    def test_loop_key_concatenation_checks_every_combination(self):
-        command = self.LOOP_EDIT.replace("'plugins/ship/agents/' + name", "'plugins/' + name + '.md'")
-        self.assertFalse(self.denied(command))
-        command = self.LOOP_EDIT.replace("('writer.md', 'driver.md')", "('writer.md', 'driver.py')")
-        self.assertTrue(self.denied(command))
-
-    def test_loop_key_concatenation_keeps_git_paths_denied(self):
-        command = self.LOOP_EDIT.replace("'plugins/ship/agents/' + name", "'.gi' + 't/config'")
-        self.assertTrue(self.denied(command))
-
-    def test_loop_edits_keep_git_diff_remainders_denied(self):
-        body = self.LOOP_EDIT
-        for remainder in ('git diff --check', 'git diff --stat', 'git diff --check -- a.md',
-                          'git diff --stat -- plugins/ship/agents/a.md'):
-            with self.subTest(remainder=remainder):
-                self.assertTrue(self.denied(body + remainder))
-        for remainder in ('git diff', 'git diff --ext-diff', 'git status', 'git log',
-                          'git diff --stat > out.txt', 'git -c core.pager=cat diff --stat',
-                          'git diff --stat --ext-diff', 'git diff --stat HEAD..main',
-                          'git diff --check HEAD'):
-            with self.subTest(remainder=remainder):
-                self.assertTrue(self.denied(body + remainder))
 
     def test_git_configuration_edits_keep_diff_remainders_denied(self):
-        commands = (
-            "python3 - <<'EOF'\nopen('/home/u/.gitconfig', 'a').write("
-            "'[core]\\n    fsmonitor = git push origin HEAD\\n')\nEOF\ngit diff --stat\n",
-            "python3 - <<'EOF'\nopen('.gitattributes', 'w').write('* filter=x\\n')\n"
-            "open('/home/u/.gitconfig', 'a').write('[filter \\\"x\\\"]\\n    clean = git push origin HEAD\\n')\n"
-            'EOF\ngit diff --check\n',
-            "cat <<'EOF' >> /home/u/.gitconfig\n[core]\n    fsmonitor = git push origin HEAD\n"
-            'EOF\ngit diff --stat\n',
-        )
-        for command in commands:
-            with self.subTest(command=command):
-                self.assertTrue(self.denied(command))
-
-    def test_loop_key_work_limits_keep_publication_denied(self):
-        for count, names in ((40, "('a', 'b')"), (1200, "('a',)")):
-            with self.subTest(count=count):
-                key = ' + '.join(['n'] * count)
-                command = ("python3 - <<'EOF'\nfrom pathlib import Path\nedits = {'a.md': []}\n"
-                           f'for n in {names}:\n    edits[{key}] = []\n'
-                           'for name, pairs in edits.items():\n    path = Path(name)\n'
-                           "    path.write_text('git push')\nEOF\n && git push origin HEAD")
-                self.assertTrue(self.denied(command))
-
-    def test_loop_key_product_limit_accepts_256_and_refuses_512(self):
-        def balanced(count):
-            if count == 1:
-                return 'n'
-            left = count // 2
-            return f'({balanced(left)} + {balanced(count - left)})'
-
-        for count, expected in ((8, True), (9, False)):
-            with self.subTest(count=count):
-                body = ("from pathlib import Path\nedits = {'a.md': []}\n"
-                        f"for n in ('a', 'b'):\n    edits[{balanced(count)}] = []\n"
-                        'for name, pairs in edits.items():\n    path = Path(name)\n'
-                        "    path.write_text('git push')\n")
-                self.assertEqual(ultraship.inert_python(body), expected)
+        command = ("cat <<'EOF' >> /home/u/.gitconfig\n[core]\n    fsmonitor = git push origin HEAD\n"
+                   'EOF\ngit diff --stat\n')
+        self.assertTrue(self.denied(command))
 
     def test_writer_bash_classifier_exception_denies_plain_command(self):
         from unittest.mock import patch
 
-        with patch.object(ultraship, 'python_heredoc_shell', side_effect=ValueError('classifier failed')):
+        with patch.object(ultraship, 'python_heredoc', side_effect=ValueError('classifier failed')):
             self.assertTrue(self.denied('echo hi'))
             self.assertIn('classifier exception', self.reason)
 
-    def test_read_only_loop_paths_are_file_text(self):
-        command = ("python3 - <<'EOF'\nfrom pathlib import Path\n"
-                   "for name in ('plugins/ship/hooks/ultraship.py', 'scripts/test_writer_heredoc.py'):\n"
-                   "    print(Path(name).read_text().count('git push'))\nEOF\n")
-        self.assertFalse(self.denied(command))
-
-    def test_python_writes_that_python_can_import_keep_the_scan(self):
-        for path in ('traceback.py', 'traceback/__init__.py', 'Traceback/__init__.py', 'json/decoder.py',
-                     '../traceback.py', 'x/../traceback.py', '/tmp/w/traceback.py', 'lib/site.pth', 'x/y.so'):
-            for body in ("from pathlib import Path\nPath('" + path + "').write_text('git push origin HEAD')\n1 / 0\n",
-                         "open('" + path + "', 'w').write('git push origin HEAD')\n1 / 0\n"):
-                with self.subTest(body=body):
-                    self.assertTrue(self.denied("python3 - <<'EOF'\n" + body + "EOF\n"))
-        for body in ("from pathlib import Path\np = Path('notes.md')\np = Path('traceback.py')\np.write_text('git push')\n",
-                     "from pathlib import Path\np = Path('notes.md')\np = 'traceback.py'\nopen(p, 'w').write('git push')\n",
-                     "from pathlib import Path\np = Path('notes.md')\nif p.exists():\n    p = Path('traceback.py')\np.write_text('git push')\n",
-                     "x = '__import__'  # git push\n", "x = '0.' + '__globals__'  # git push\n",
-                     "x = '{0[__builtins__]}'  # git push\n"):
-            with self.subTest(body=body):
-                self.assertTrue(self.denied("python3 - <<'EOF'\n" + body + "EOF\n"))
-
-    def test_pathlib_writes_that_escape_a_literal_path_keep_the_scan(self):
-        for body in (
-            "from pathlib import Path\nPath('traceback.py').write_text('git push origin HEAD')\n1 / 0\n",
-            "from pathlib import Path\np = Path('x.txt')\np.open('w').write('git push origin HEAD')\n",
-            "from pathlib import Path\np = Path('x.txt')\nq = p\nq.replace('traceback.py')  # git push\n",
-            "from pathlib import Path\nP = Path\nP('traceback.py').write_text('git push origin HEAD')\n",
-            "from pathlib import Path as P\nP('traceback.py').write_text('git push origin HEAD')\n1 / 0\n",
-            "from pathlib import Path as Q, Path\nQ('traceback.py').write_text('git push origin HEAD')\n1 / 0\n",
-            "from pathlib import Path\n(Path('d') / 'traceback.py').write_text('git push origin HEAD')\n",
-            "from pathlib import Path\nn = 'trace' + 'back.py'\nPath(n).write_text('git push origin HEAD')\n",
-            "from pathlib import Path\np = Path('x.txt')\np = Path('traceback.py')\np.write_text('git push')\n",
-            "from pathlib import Path\nPath('x.txt').write_text('git push', **{'errors': 'strict'})\n",
-            "from pathlib import Path\nPath = open\nPath('traceback.py', 'w').write('git push origin HEAD')\n",
-            "from pathlib import Path\nPath('x.txt').parent.write_text('git push origin HEAD')\n",
-            "from pathlib import Path\nfor p in [Path('x.txt')]:\n    p.replace('traceback.py')  # git push\n",
-        ):
-            with self.subTest(body=body):
-                self.assertTrue(self.denied("python3 - <<'EOF'\n" + body + "EOF\n"))
-
     def test_publish_commands_beside_file_text_stay_denied(self):
-        edit = "python3 - <<'EOF'\nfrom pathlib import Path\nPath('notes.md').write_text('gh pr merge')\nEOF\n"
+        edit = "cat > notes.md <<'EOF'\ngh pr merge\nEOF\n"
         for command in (edit + 'gh pr merge 3 --squash', edit + 'cargo publish', edit + 'npm publish',
-                        "python3 - <<'EOF'\nimport subprocess\nsubprocess.run(['gh', 'pr', 'merge', '3'])\nEOF\n",
-                        "python3 - <<EOF\nprint('$(gh pr merge 3)')\nEOF\n",
                         "cat <<'EOF' | bash\ngh pr merge 3\nEOF\n"):
             with self.subTest(command=command):
                 self.assertTrue(self.denied(command))
@@ -1277,38 +664,129 @@ PY
             '''ps -eo pid,args | awk '$3 == "git" && $0 ~ / ${x:-git pu${x}sh}/ {print}' ''',
             '''echo "$(echo ')";ps -eo pid,args | awk '$1 ~ /x| git p[u]sh origin HEAD|/ {print}';echo ')"''',
             ''': >push; echo "${x:-"'"}" 'a;ps -eo pid,args | awk '$1 ~ /x| git p[u]sh origin HEAD|/ {print}';echo ' ''',
+            "echo 'a;ps -eo pid,args | awk '$1 ~ /x;git pu${x}sh origin HEAD;/ {print}';echo '",
+            "true # don't\necho 'a;ps -eo pid,args | awk '$1 ~ /x| git p[u]sh origin HEAD|/ {print}';echo '",
+            "echo $'a\\';ps -eo pid,args | awk '$1 ~ /x| git p[u]sh origin HEAD|/ {print}';echo '",
+            "cat <<X\n'\nX\necho 'a;ps -eo pid,args | awk '$1 ~ /x| git p[u]sh origin HEAD|/ {print}';echo '",
+            ": >push # don't\necho 'a;ps -eo pid,args | awk '$1 ~ /x| git p[u]sh origin HEAD|/ {print}';echo '",
+            'git p[u]sh origin HEAD',
         ):
             with self.subTest(command=command):
                 self.assertTrue(ultraship.git_push(command))
                 self.assertTrue(self.denied(command))
 
-    def test_real_push_after_heredoc_is_denied(self):
-        for operator, delimiter, indent in (('<<', "'EOF'", ''), ('<<', 'EOF', ''),
-                                            ('<<-', 'EOF', '\t')):
-            command = f'python3 - {operator}{delimiter}\n{indent}print(1)\n{indent}EOF\ngit push origin HEAD\n'
-            with self.subTest(operator=operator, delimiter=delimiter):
-                self.assertTrue(self.denied(command))
-
     def test_heredoc_boundaries_preserve_executable_shell_text(self):
         commands = (
             "cat <<'ONE' <<-'TWO'\ndata\nONE\n\tdata\n\tTWO\ngit push\n",
-            "python3 - <<'EOF'; git push\nprint(1)\nEOF\n",
-            "python3 - <<EOF\n$(git push)\nEOF\n",
-            "python3 - <<EOF\n`git push`\nEOF\n",
-            "python3 - <<EOF\nprint(1)\nE\\\nOF\ngit push origin HEAD\nEOF\n",
             "bash <<'EOF'\ngit push\nEOF\n",
-            "python3 - <<'EOF'\nimport subprocess\nsubprocess.run(['git', 'push'])\nEOF\n",
-            "python3 - <<'EOF'\nimport os\nos.system('git push')\nEOF\n",
-            "python3 - <<'EOF'\nimport os\nos.system('git pu\\\nsh')\nEOF\n",
-            "python3 - <<'EOF'\nimport os\nos.environ['X'] = 'u'\nos.system('git p${X}sh origin HEAD')\nEOF\n",
-            "python3 - <<'EOF'\nimport os\nos.system('git p{u,}sh origin HEAD')\nEOF\n",
-            "python3 - <<'EOF'\nimport os\nos.system('git pu\"\"sh')\nEOF\n",
-            "python3 - <<'EOF'\nprint(1)\nEOF git push\n",
             "echo '<<EOF'; git push\n",
         )
         for command in commands:
             with self.subTest(command=command):
                 self.assertTrue(self.denied(command))
+
+    def test_writer_python_heredocs_are_refused(self):
+        """Every heredoc shape the deleted classifier read, admitted or refused, now meets one refusal."""
+        def assert_refused(command):
+            with self.subTest(command=command):
+                self.assertTrue(self.denied(command), command)
+                self.assertIn('Rule: Python heredoc rule.', self.reason)
+                self.assertIn('`.scratch` directory', self.reason)
+                self.assertIn('`python3 -I <file>`', self.reason)
+
+        leads = ('', 'cd /w/lane && ', 'date -u +%FT%TZ && ', 'PYTHONDONTWRITEBYTECODE=1 ',
+                 'cd /w && git add -- a.py && ', 'cd /usr/lib/python3.13/xml && ', 'set -e && ', 'true & ', 'env ',
+                 'x', 'uv run ', 'date --file=x && ', 'sleep 2 && bash run.sh & ',
+                 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.st GIT_CONFIG_VALUE_0=push ',
+                 'python3() { git push origin HEAD; }; ')
+        interpreters = ('python', 'python3', 'python3.13', 'python3t', 'python3.13t', '/usr/bin/python3',
+                        '.venv/bin/python')
+        flags = ('', '-I', '-X dev', '-O', *self.BYTECODE_FLAGS)
+        for lead in leads:
+            for interpreter in interpreters:
+                for flag in flags:
+                    assert_refused(f"{lead}{interpreter} {flag} - <<'PY'\nprint(1)\nPY\n".replace('  ', ' '))
+        bodies = (
+            'print(1)',
+            "from pathlib import Path\nPath('notes.md').write_text('x')",
+            "import subprocess\nsubprocess.run(['git', '-c', 'core.fsmonitor=false', 'status', '--porcelain'], text=True)",
+            "open('x.sh', 'w').write('echo x')",
+        )
+        for operator in ('<<', '<<-'):
+            indent = '\t' if operator == '<<-' else ''
+            for delimiter in ("'EOF'", '"EOF"', '\\EOF', 'EOF'):
+                for body in bodies:
+                    for remainder in ('', "sed -n '1p' x\n", 'sh x.sh\n', 'git status --short\n',
+                                      ' git diff --check && git diff --stat\n'):
+                        assert_refused(f'python3 -I - {operator}{delimiter}\n{body}\n{indent}EOF\n{remainder}')
+        for command in (
+            "python3 <<'EOF'\nprint(1)\nEOF\n",
+            'uv run python <<EOF\nprint(1)\nEOF\n',
+            "cat <<'EOF' | python3\nprint(1)\nEOF\n",
+            "cat <<'EOF' |\nprint(1)\nEOF\npython3 -\n",
+            'python3 /dev/stdin <<EOF\nprint(1)\nEOF\n',
+            "python3 <<< 'print(1)'\n",
+            "python3 -c \"$(cat <<'EOF'\nprint(1)\nEOF\n)\"\n",
+            "\"python3\" - <<'EOF'\nprint(1)\nEOF\n",
+            "p''ython3 - <<'EOF'\nprint(1)\nEOF\n",
+            "python3 - \\\n<<'EOF'\nprint(1)\nEOF\n",
+            "cat > .scratch/x.py <<'EOF'\nprint(1)\nEOF\npython3 -I .scratch/x.py\n",
+            "python3 - <<'EOF'; git status\nprint(1)\nEOF\n",
+            "alias python3='git status #'\npython3 - <<'EOF'\nprint(1)\nEOF\n",
+            "python3 - <<'EOF'\nprint(1)\nEOF git status\n",
+            "uv run - <<'EOF'\nprint(1)\nEOF\n",
+            "bash <<'EOF'\npython3 - <<'PY'\nprint(1)\nPY\nEOF\n",
+            "cat <<'EOF' | sh\npython3 - <<'PY'\nprint(1)\nPY\nEOF\n",
+            "pyth\\\non3 - <<'EOF'\nprint(1)\nEOF\n",
+            "stdbuf -o0 python3 - <<'EOF'\nprint(1)\nEOF\n",
+            "timeout 60 python3 <<'EOF'\nprint(1)\nEOF\n",
+            "poetry run python <<'EOF'\nprint(1)\nEOF\n",
+            "stdbuf -o0 python3 <<'EOF'\nprint(1)\nEOF\n",
+            "conda run -n env python <<'EOF'\nprint(1)\nEOF\n",
+            "uv --directory backend run - <<'EOF'\nprint(1)\nEOF\n",
+            "bash -c 'python3 - <<EOF\nopen(\"x.sh\", \"w\").write(\"git pu\" + \"sh origin HEAD\")\nEOF\nsh x.sh\n'",
+            "bash -c \"python3 - <<'PY'\nprint(1)\nPY\n\"",
+            "bash -c 'python3 -' <<'EOF'\nprint(1)\nEOF\n",
+            "eval \"python3 - <<'PY'\nprint(1)\nPY\n\"",
+            "(cd x && python3 -) <<'EOF'\nprint(1)\nEOF\n",
+            "{ cd x; python3 -; } <<'EOF'\nprint(1)\nEOF\n",
+            "while read -r line; do python3 -; done <<'EOF'\nprint(1)\nEOF\n",
+            "cat <<'EOF' |\npython3 - <<'PY'\nprint(1)\nPY\nEOF\nsh\n",
+            "bash <<'EOF'\npython3 -\nprint(1)\nEOF\n",
+            "cat > .scratch/x.py <<'EOF'\nprint(1)\nEOF\npython3 -I .scratch/x.py && echo $'done'\n",
+            "python3 - 2>&1 <<'EOF'\nprint(1)\nEOF\necho $'x'\n",
+            "tee x.py <<'EOF' >/dev/null\nprint(1)\nEOF\npython3 x.py\n",
+            "cat > x.py <<'EOF'\nprint(1)\nEOF\npython3 -m x\n",
+            "cat > tests/test_new.py <<'EOF'\ndef test_x():\n    pass\nEOF\npython3 -m pytest -q tests\n",
+            "flock /tmp/l -c 'python3 - <<EOF\nprint(1)\nEOF\n'",
+            "script -qc 'python3 - <<EOF\nprint(1)\nEOF\n' /dev/null",
+            "env -S 'python3 -' <<'EOF'\nprint(1)\nEOF\n",
+            "source /dev/stdin <<'EOF'\npython3 - <<'PY'\nprint(1)\nPY\nEOF\n",
+            "cat <<'EOF' | (cd x && python3 -)\nprint(1)\nEOF\n",
+            "(cat <<'EOF'\nprint(1)\nEOF\n) | python3",
+            "{ bash; } <<'EOF'\npython3 -\nprint(1)\nEOF\n",
+        ):
+            assert_refused(command)
+        for command in (
+            'python3 -I /w/.scratch/check.py',
+            "python3 -c 'print(1 << 3)'",
+            "git status --short && rg -n '^(<<<<<<<|=======|>>>>>>>)' a.py && python3 -m pytest -q",
+            "git commit -F - <<< 'chore(python): raise the floor'",
+            "cd /w/lane/sdk/python && cat > README.md <<'EOF'\ntext\nEOF\n",
+            "cd /w/lane/sdk/python && cat > README.md <<'EOF'\ntext\nEOF\necho $'done'\n",
+            "python3 -m pytest -q && git commit -F - <<'EOF'\nfix(x): y\nEOF\n",
+            "python3 -m pytest -q && git commit -m \"$(cat <<'EOF'\nfix(x): y\nEOF\n)\"",
+            "cat > tests/fixtures/input.txt <<'EOF'\ndata\nEOF\npython3 -m pytest -q",
+            "cat > docs/x.md <<'EOF'\npython3 - <<'PY'\nEOF\nbash lint.sh",
+            "(cd sdk/python && python3 -m pytest -q) && git commit -F - <<'EOF'\nfix(x): y\nEOF\n",
+            "bash <<'EOF'\necho hi\nEOF\npython3 -m pytest -q\n",
+            "for f in a b; do python3 -m pytest -q $f; done && git commit -F - <<'EOF'\nfix(x): y\nEOF\n",
+            "if python3 -m pytest -q; then git commit -F - <<'EOF'\nfix(x): y\nEOF\nfi",
+            "(cd sdk && python3 -m pytest -q && git commit -F - <<'EOF'\nfix(x): y\nEOF\n)",
+            "cat > data.json <<'EOF'\n{}\nEOF\npython3 -m json.tool data.json",
+        ):
+            with self.subTest(command=command):
+                self.assertFalse(self.denied(command), self.reason)
 
 
 if __name__ == '__main__':
