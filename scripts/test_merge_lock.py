@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import threading
 import time
@@ -143,6 +144,30 @@ class MergeLockTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('names no required check for acme/app', err)
         self.assertEqual((fake.calls, fake.reads), ([], 0))
+
+    def test_a_rate_limit_waits_for_the_reset_and_runs_the_call_again(self):
+        limited = subprocess.CompletedProcess([], 1, '', 'gh: API rate limit exceeded for user ID 1. (HTTP 403)\n')
+        done = subprocess.CompletedProcess([], 0, '3\n', '')
+        with patch.object(merge_lock.subprocess, 'run', side_effect=[limited, done]) as run, \
+                patch.object(merge_lock, 'rate_limit_reset', return_value=120), \
+                patch.object(merge_lock.time, 'sleep') as sleep, redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(merge_lock.gh('api', 'repos/acme/app/compare/main...x'), '3\n')
+        sleep.assert_called_once_with(125)
+        self.assertEqual(run.call_count, 2)
+        self.assertIn('rate limit is reached; waiting 2 min', out.getvalue())
+
+    def test_other_gh_failures_and_a_third_rate_limit_end_the_run(self):
+        failed = subprocess.CompletedProcess([], 1, '', 'gh: Not Found (HTTP 404)\n')
+        limited = subprocess.CompletedProcess([], 1, '', 'gh: API rate limit exceeded (HTTP 403)\n')
+        with patch.object(merge_lock.subprocess, 'run', return_value=failed), \
+                self.assertRaisesRegex(merge_lock.Stop, 'Not Found'):
+            merge_lock.gh('api', 'x')
+        with patch.object(merge_lock.subprocess, 'run', return_value=limited) as run, \
+                patch.object(merge_lock, 'rate_limit_reset', return_value=0), \
+                patch.object(merge_lock.time, 'sleep'), redirect_stdout(io.StringIO()), \
+                self.assertRaisesRegex(merge_lock.Stop, 'rate limit'):
+            merge_lock.gh('api', 'x')
+        self.assertEqual(run.call_count, merge_lock.RATE_LIMIT_WAITS + 1)
 
 
 if __name__ == '__main__':

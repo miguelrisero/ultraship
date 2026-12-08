@@ -26,6 +26,7 @@ PR_STATE = Path(__file__).resolve().parents[1] / 'skills/ship/scripts/pr_state.p
 POLL = 60  # seconds between CI reads and between lock-wait lines
 CI_LIMIT = 75 * 60
 RETRIES = 3  # times the run updates the branch again when the base moves during CI
+RATE_LIMIT_WAITS = 2  # GitHub API rate-limit windows one gh call waits out before the run stops
 
 
 class Stop(Exception):
@@ -54,16 +55,37 @@ def config():
     return repos
 
 
-def gh(*args):
-    """Run one gh command with an argv list and return its stdout; the tests replace this function."""
+def rate_limit_reset():
+    """Seconds until the GitHub REST limit resets, at most 65 minutes; reading it costs no quota."""
     try:
-        result = subprocess.run(['gh', *args], capture_output=True, text=True, timeout=120)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise Stop(f'gh {" ".join(args[:2])} could not run: {error}') from None
-    if result.returncode:
+        reset = subprocess.run(['gh', 'api', 'rate_limit', '--jq', '.resources.core.reset'],
+                               capture_output=True, text=True, timeout=60).stdout
+        return max(0, min(int(reset.strip()) - time.time(), 65 * 60))
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        return 15 * 60
+
+
+def gh(*args):
+    """Run one gh command with an argv list and return its stdout; the tests replace this function.
+
+    A rate-limit refusal waits for the reset and runs the command again: every session on the host shares the
+    owner's API budget, and the run keeps its lock while it waits.
+    """
+    for waited in range(RATE_LIMIT_WAITS + 1):
+        try:
+            result = subprocess.run(['gh', *args], capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise Stop(f'gh {" ".join(args[:2])} could not run: {error}') from None
+        if not result.returncode:
+            return result.stdout
         lines = (result.stderr or result.stdout).strip().splitlines()
-        raise Stop(f'gh {" ".join(args[:2])} failed: {lines[-1] if lines else f"exit {result.returncode}"}')
-    return result.stdout
+        reason = lines[-1] if lines else f'exit {result.returncode}'
+        if 'rate limit' not in (result.stderr or '').lower() or waited == RATE_LIMIT_WAITS:
+            raise Stop(f'gh {" ".join(args[:2])} failed: {reason}')
+        pause = rate_limit_reset() + 5
+        print(f'the GitHub API rate limit is reached; waiting {int(pause // 60)} min for its reset', flush=True)
+        time.sleep(pause)
+    raise AssertionError('unreachable')
 
 
 def snapshot(repo, number):
