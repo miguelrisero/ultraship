@@ -2,7 +2,7 @@
 # Wait for the required checks on a PR. Exit 0 when all pass, 1 on a failure,
 # 2 when no required check starts within the start timeout, 3 on the overall timeout,
 # 4 when the base branch's required contexts cannot be determined, 5 when the PR branch conflicts and a required
-# check is missing or pending, because no run starts on a conflicting PR. A conflicting PR whose required checks
+# check has no report, because no new run starts on a conflicting PR. A conflicting PR whose required checks
 # all pass exits 0 with a conflict line. A base branch that requires no check makes every check reported on the head
 # required; exit 4 when the head then reports none within the start timeout.
 # Polls read pr_state.py snapshots as references/ci-and-locks.md#github-quota describes; PR_STATE_CMD is a test hook.
@@ -61,11 +61,13 @@ known=
 every=
 listed=
 head=
-conflict=
 cache=()
 while :; do # bound: the start and remaining deadlines exit the loop
   rows=
   note=
+  conflict=
+  # Only a poll that judges the checks sets it, so a failed read retries.
+  missing=
   : >"$skips"
   status=0
   snapshot="$("${reader[@]}" snapshot "$pr" ${cache[@]+"${cache[@]}"} 2>"$err")" || status=$?
@@ -160,7 +162,7 @@ while :; do # bound: the start and remaining deadlines exit the loop
         for (i = 1; i <= n; i++)
           if (!(active[i] in visible) || (active[i] in held)) print "pending", "workflow run " active[i], runs active[i]
       }' <<<"$checks")"
-    # A conflicting PR starts no run, so it skips the start wait and judges its missing checks as pending.
+    # A conflicting PR starts no new run, so a required check with no report never arrives: skip the start wait.
     if [ -z "$rows" ] && [ -z "$conflict" ]; then
       if [ "$waited" -ge "$start_timeout" ] && [ -n "$every" ] && [ -n "$shown" ]; then
         judged
@@ -178,10 +180,12 @@ while :; do # bound: the start and remaining deadlines exit the loop
         exit 2
       fi
     else
+      [ -n "$rows" ] || missing=1
       reported="$(cut -f2 <<<"$rows")"
       while IFS= read -r name; do
         if [ -n "$name" ] && ! grep -Fxq -- "$name" <<<"$reported"; then
           rows+=$'\n'"pending"$'\t'"$name"$'\t'
+          missing=1
         fi
       done <<<"$required"
       buckets="$(cut -f1 <<<"$rows")"
@@ -199,7 +203,7 @@ while :; do # bound: the start and remaining deadlines exit the loop
       fi
     fi
   fi
-  if [ -n "$conflict" ]; then
+  if [ -n "$conflict" ] && [ -n "$missing" ]; then
     judged
     echo "$conflict; CI will not start"
     exit 5
