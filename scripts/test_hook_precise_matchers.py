@@ -280,15 +280,26 @@ class PreciseMatcherTests(unittest.TestCase):
             with self.subTest(glob=glob):
                 self.assertEqual(self.reviewer_grep(glob=glob).get('permissionDecision'), 'deny')
 
-    def test_reviewer_row_globs_that_can_reach_rows_deny(self):
+    def test_reviewer_globs_above_rows_get_a_final_exclusion(self):
         rows = self.cwd / 'repo/backend/tests/mutation'
         rows.mkdir(parents=True)
         (rows / 'rows.py').write_text('x')
-        for glob in ('!tests/mutation', 'rows\\.py', '[^x]*', '/backend/**', '/rows.py',
-                     'a/**,backend/tests/mutation/**', '*.toml,*.py', '!**/tests/mutation/**,*.py',
-                     '{!**/tests/mutation/**,x}', '{x,!**/tests/mutation/**}'):
+        # ripgrep applies the last matching glob, so the appended exclusion wins over any earlier positive glob.
+        for glob in ('!tests/mutation', 'rows\\.py', '[^x]*', '*.toml,*.py', '!**/tests/mutation/**,*.py',
+                     'backend/** *.py'):
+            with self.subTest(glob=glob):
+                result = self.reviewer_grep(glob=glob)
+                self.assertEqual(result.get('permissionDecision'), 'allow', result)
+                self.assertEqual(result['updatedInput']['glob'],
+                                 ' '.join(ultraship.glob_pieces([glob]) + [ultraship.ROW_EXCLUSION]))
+        for glob in ('/backend/**', 'a/**,backend/tests/mutation/**', '{!**/tests/mutation/**,x}',
+                     '{x,!**/tests/mutation/**}'):
             with self.subTest(glob=glob):
                 self.assertEqual(self.reviewer_grep(glob=glob).get('permissionDecision'), 'deny')
+        glob_call = self.decide(agent_type='ship:reviewer--sol', tool='Glob',
+                                tool_input={'pattern': '**/*.py', 'path': str(self.cwd / 'repo')})
+        self.assertEqual(glob_call.get('permissionDecision'), 'deny')
+        self.assertIn('files_with_matches', glob_call['permissionDecisionReason'])
 
     def reviewer_grep(self, **fields):
         return self.decide(agent_type='ship:reviewer--sol', tool='Grep',
@@ -303,8 +314,10 @@ class PreciseMatcherTests(unittest.TestCase):
         self.assertEqual(result['updatedInput']['glob'], ultraship.ROW_EXCLUSION)
         self.assertEqual(result['updatedInput']['path'], str(self.cwd / 'repo'))
         self.assertNotIn('permissionDecision', self.reviewer_grep(glob=ultraship.ROW_EXCLUSION))
-        self.assertNotIn('permissionDecision', self.reviewer_grep(glob='*.toml'))
-        self.assertEqual(self.reviewer_grep(glob='*.py').get('permissionDecision'), 'deny')
+        self.assertNotIn('permissionDecision', self.reviewer_grep(glob='*.py ' + ultraship.ROW_EXCLUSION))
+        result = self.reviewer_grep(glob='*.py')
+        self.assertEqual(result.get('permissionDecision'), 'allow', result)
+        self.assertEqual(result['updatedInput']['glob'], '*.py ' + ultraship.ROW_EXCLUSION)
         self.assertEqual(self.decide(agent_type='ship:reviewer--sol', tool='Read', tool_input={
             'file_path': str(rows / 'rows.py')}).get('permissionDecision'), 'deny')
 

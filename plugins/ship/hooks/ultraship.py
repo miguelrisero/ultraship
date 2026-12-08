@@ -3635,7 +3635,7 @@ def checks(data):
                         elif entry.is_dir(follow_symlinks=False):
                             roots.append(entry.path)
                 if row_folders:
-                    reviewer_row_folders(tin, tool, globs, row_folders, blocked, deadline)
+                    reviewer_row_folders(tin, tool, globs, row_folders, blocked)
         except Exception:
             deny('Reviewers cannot proceed when search scope validation fails. Report the blocked scope to the coordinator.')
 
@@ -3648,8 +3648,8 @@ def glob_pieces(globs):
     return [part for part in re.split(r'[\s,]+', ' '.join(globs)) if part]
 
 
-def reviewer_row_folders(tin, tool, globs, row_folders, blocked, deadline):
-    """Admit a search above row folders only when no row file can match it."""
+def reviewer_row_folders(tin, tool, globs, row_folders, blocked):
+    """Keep row folders out of a reviewer Grep above them with a final exclusion glob; refuse other tools there."""
     # The Grep tool splits braces and whitespace by rules this check cannot mirror exactly, so above row folders
     # any brace or character outside printable ASCII is refused before the split.
     if any(re.search(r'[{}]|[^\x20-\x7e]', glob) for glob in globs):
@@ -3658,43 +3658,16 @@ def reviewer_row_folders(tin, tool, globs, row_folders, blocked, deadline):
     # The exclusion glob is case-sensitive and relative to the search path, so it covers only plain, exact folders.
     exact = all(folder.startswith(root + '/') and os.path.realpath(folder) == folder
                 and re.search(r'(?:^|/)tests/mutation$', folder[len(root):]) for folder in row_folders)
+    if tool != 'Grep' or not exact:
+        deny(blocked + ' Above row folders, search with Grep and an explicit path; the hook appends the exclusion '
+             'glob. Grep with output_mode files_with_matches lists file names.')
     tokens = glob_pieces(globs)
-    # A leading `/` anchors a ripgrep glob to the search root; fnmatch compares the rest.
-    positives = [token.lstrip('/') for token in tokens if not token.startswith('!')]
-    if tool == 'Grep' and not positives and exact:
-        if not tokens:
-            UPDATED_INPUT['glob'] = ROW_EXCLUSION
-            warn('S3', f'the search path holds protected mutation rows, so the hook added the glob `{ROW_EXCLUSION}`.')
-            return
-        # A glob with a slash anchors to the search root, so only the `**/` form excludes nested row folders.
-        if any(re.fullmatch(r'!\*\*/tests/mutation(?:/\*\*)?/?', token) for token in tokens):
-            return
-        deny(blocked + f' Add `{ROW_EXCLUSION}` to the glob.')
-    # fnmatch reads braces, backslashes and `[^` differently from ripgrep, so any of them counts as a match.
-    if not positives or any(char in token for token in positives for char in '{\\['):
-        deny(blocked)
-    for folder in row_folders:
-        # A glob whose folder part lines up with a row folder can reach rows created later, so it matches.
-        parts = posixpath.relpath(folder, root).split('/')
-        for token in positives:
-            segments = token.split('/')
-            prefix = segments[:segments.index('**')] if '**' in segments else segments
-            reaches = '**' in segments or len(segments) > len(parts)
-            if len(segments) > 1 and reaches and all(
-                    fnmatch.fnmatchcase(part, segment) for part, segment in zip(parts, prefix)):
-                deny(blocked)
-    count = 0
-    for folder in row_folders:
-        names = [(posixpath.dirname(folder), [posixpath.basename(folder)])]
-        names += [(current, folders + files) for current, folders, files in os.walk(folder)]
-        for current, entries in names:
-            for name in entries:
-                count += 1
-                if count > 5000 or time.monotonic() > deadline:
-                    deny(blocked)
-                relative = posixpath.relpath(posixpath.join(current, name), root)
-                if any(fnmatch.fnmatch(name, token) or fnmatch.fnmatch(relative, token) for token in positives):
-                    deny(blocked)
+    # ripgrep applies the last glob that matches a file, so a final exclusion keeps every row file out.
+    # A glob with a slash anchors to the search root, so only the `**/` form excludes nested row folders.
+    if tokens and re.fullmatch(r'!\*\*/tests/mutation(?:/\*\*)?/?', tokens[-1]):
+        return
+    UPDATED_INPUT['glob'] = ' '.join(tokens + [ROW_EXCLUSION])
+    warn('S3', f'the search path holds protected mutation rows, so the hook appended the glob `{ROW_EXCLUSION}`.')
 
 
 def guarded_pre(data):
