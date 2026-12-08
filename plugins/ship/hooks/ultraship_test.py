@@ -1733,6 +1733,16 @@ class OwnerDataGuardTests(unittest.TestCase):
                              f'A="/tmp/x {self.home}/.claude/pro*"; rm -rf $A'))
         self.assert_passed(('D=/tmp/x; rm -rf "$D"', 'A="/tmp/x /tmp/y"; rm -rf $A'))
 
+    def test_the_literal_start_uses_the_command_values(self):
+        self.assert_refused((f'D={self.home}; rm -rf "$D/$X"',))
+
+    def test_a_command_that_names_ifs_leaves_unquoted_expansions_unresolved(self):
+        self.assert_refused((f'IFS=:; A="/tmp/x:{self.home}/.claude/projects"; rm -rf $A',))
+
+    def test_names_resolve_until_their_values_stop_changing(self):
+        self.assert_refused(('X=/tmp; for i in 1 2; do D=$X; rm -rf "$D/projects"; X=~/.claude; done',
+                             '; '.join(f'A=/tmp/{n}' for n in range(65)) + '; rm -rf "$A"'))
+
     def test_claude_config_dir_names_the_folder(self):
         config = self.home / 'config'
         (config / 'projects/-repo').mkdir(parents=True)

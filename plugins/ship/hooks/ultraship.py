@@ -1368,8 +1368,8 @@ OWNER_DATA_USE = re.compile(r'\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})')
 
 
 def owner_data_pieces(raw):
-    """Split one shell word into literal characters and `(name, double_quoted)` uses of `$NAME` or `${NAME}`; None
-    for any other expansion, an escape outside single quotes, or an open quote."""
+    """Split one shell word into literal characters and `(name, double_quoted)` uses of `$NAME` or `${NAME}`, up to
+    the first other expansion, escape outside single quotes, or open quote; the flag says whether all was read."""
     pieces, index, quote = [], 0, ''
     while index < len(raw):
         use = quote != "'" and OWNER_DATA_USE.match(raw, index)
@@ -1378,35 +1378,37 @@ def owner_data_pieces(raw):
             index = use.end()
             continue
         if quote != "'" and raw[index] in '$`\\':
-            return None
+            return pieces, False
         if raw[index] in '\'"' and quote in ('', raw[index]):
             quote = '' if quote else raw[index]
         else:
             pieces.append(raw[index])
         index += 1
-    return None if quote else pieces
+    return pieces, not quote
 
 
-def owner_data_fields(raw, names, pwd, split=True):
-    """List the fields one shell word expands to, once for each combination of the values its names may hold. With
-    `split`, an expansion outside double quotes splits on spaces, tabs and newlines. None when a name cannot be
-    resolved or the word has more than 64 combinations.
-    shortcut: a name set by read, for, select or a command substitution stays unresolved, so a path split through
-    such a name passes when the command never names the config folder; upgrade with a read-only sandbox mount."""
-    pieces = owner_data_pieces(raw)
-    if pieces is None:
+def owner_data_values(name, names, pwd):
+    """The values a name may hold, or None when the hook cannot resolve it."""
+    if name in names:
+        return names[name]
+    if name == 'PWD':
+        return {pwd} if pwd else None
+    return {os.environ[name]} if name in os.environ else None
+
+
+def owner_data_fields(pieces, names, pwd, split=True, ifs=False):
+    """List the fields the pieces expand to, once for each combination of the values their names may hold. With
+    `split`, an expansion outside double quotes splits on spaces, tabs and newlines; `ifs` leaves it unresolved.
+    None when a name cannot be resolved; OverflowError above 64 combinations."""
+    if split and ifs and any(isinstance(piece, tuple) and not piece[1] for piece in pieces):
         return None
     uses = sorted({piece[0] for piece in pieces if isinstance(piece, tuple)})
-    choices = []
-    for name in uses:
-        values = names[name] if name in names else ({pwd} if pwd else None) if name == 'PWD' else (
-            {os.environ[name]} if name in os.environ else None)
-        if values is None:
-            return None
-        choices.append(sorted(values))
-    combinations = list(itertools.islice(itertools.product(*choices), 65))
-    if len(combinations) > 64:
+    choices = [owner_data_values(name, names, pwd) for name in uses]
+    if None in choices:
         return None
+    combinations = list(itertools.islice(itertools.product(*map(sorted, choices)), 65))
+    if len(combinations) > 64:
+        raise OverflowError('owner data value limit')
     results = []
     for combination in combinations:
         value_of, fields, splits = dict(zip(uses, combination)), [''], False
@@ -1426,9 +1428,12 @@ def owner_data_fields(raw, names, pwd, split=True):
 
 def owner_data_names(command, pwd):
     """Map each name the command assigns anywhere (any scope, any position, `VAR=x cmd` prefixes included) to every
-    value it may hold, with its environment value. None marks a value with an unresolved expansion, `+=`, and a
-    `for`, `select` or `read` name. A value uses the values its names hold at that point in the text."""
-    names, previous, reader = {}, ';', False
+    value it may hold, with its environment value. None marks a value with an unresolved expansion, `+=`, a name
+    with no value, and a `for`, `select` or `read` name. Passes repeat until the value sets stop changing, so loop
+    and function order cannot hide a value; OverflowError above 64 values for a name.
+    shortcut: the guard stops accidental deletes; deliberate obfuscation through eval, read, IFS, command
+    substitution or similar is out of scope, and only a read-only sandbox mount of the folder stops it."""
+    assignments, names, previous, reader = [], {}, ';', False
     separators = {';', '&', '|', '(', ')', '`', '\n'}
     for raw, value, _, _ in shell_without_redirections(shell_raw_words(shell_without_heredoc_bodies(command))):
         assignment = SHELL_ASSIGNMENT.match(raw)
@@ -1437,23 +1442,36 @@ def owner_data_names(command, pwd):
         elif assignment and (previous in separators | SHELL_COMMAND_PREFIXES | OWNER_DATA_ASSIGNERS
                              or SHELL_ASSIGNMENT.match(previous)):
             name = assignment[0].rstrip('+=')
-            results = None if assignment[0].endswith('+=') else owner_data_fields(
-                raw[assignment.end():], names, pwd, split=False)
-            known = names.get(name, {os.environ[name]} if name in os.environ else set())
-            names[name] = None if known is None or results is None else known | {fields[0] for fields in results}
+            assignments.append((name, None if assignment[0].endswith('+=') else raw[assignment.end():]))
+            names.setdefault(name, {os.environ[name]} if name in os.environ else set())
         elif previous in {'for', 'select'} or reader and re.fullmatch(r'[A-Za-z_]\w*', raw):
             names[raw] = None
         reader = reader or value == 'read'
         previous = raw
-    return names
+    changed = True
+    while changed:  # bound: value sets only grow, and each stops at 64 values
+        changed = False
+        for name, raw in assignments:
+            if names[name] is None:
+                continue
+            pieces, complete = owner_data_pieces(raw) if raw is not None else ([], False)
+            results = owner_data_fields(pieces, names, pwd, split=False) if complete else None
+            grown = None if results is None else names[name] | {fields[0] for fields in results}
+            if grown is not None and len(grown) > 64:
+                raise OverflowError('owner data value limit')
+            changed = changed or grown != names[name]
+            names[name] = grown
+    return {name: values or None for name, values in names.items()}
 
 
 def owner_data_denial(command, cwd):
     """Name the owner data rule when a Bash command writes, truncates, moves away or deletes a path in the projects
-    folder. shortcut: matches the parsed programs and redirections only, so an interpreter, rsync, dd, git clean,
-    an unlisted wrapper or a variable set in an earlier call can still reach the folder; upgrade with a sandbox that
+    folder. A value set above the 64 limit refuses the command.
+    shortcut: matches the parsed programs and redirections only, so an interpreter, rsync, dd, git clean, an
+    unlisted wrapper or a variable set in an earlier call can still reach the folder; upgrade with a sandbox that
     mounts it read-only for agents."""
     mentioned = owner_data_mentioned(command)
+    ifs = re.search(r'\bIFS\b', command) is not None
     # A `cd` inside the command moves every relative target and `$PWD` away from the event cwd.
     cd_inside = re.search(r'(?:^|[;&|({\n])\s*(?:cd|pushd)(?:\s|$)', command)
     pwd = None if cd_inside else cwd
@@ -1462,21 +1480,36 @@ def owner_data_denial(command, cwd):
         names = owner_data_names(command, pwd)
     except ValueError:
         return OWNER_DATA_RULE if mentioned else None
+    except OverflowError:
+        return OWNER_DATA_RULE
     for raw, value, removes in targets:
         bare = expansion_text(raw)
         expanded = '$' in bare or '`' in bare
-        combinations = owner_data_fields(raw, names, pwd) if expanded else [[os.path.expanduser(value)]]
-        fields = None if combinations is None else [field for fields in combinations for field in fields]
-        if fields is None or cd_inside and not all(field.startswith('/') for field in fields):
-            # An expansion the hook cannot resolve can hold any path, so only the literal start bounds the word.
-            start = os.path.expanduser(os.path.expandvars(value))
-            rule = OWNER_DATA_RULE if mentioned or not cd_inside and not start.startswith(('$', '`')) and (
-                owner_data_path_rule(re.split(r'[$`*?[{]', start, maxsplit=1)[0], cwd, partial=True)) else None
-        else:
-            rule = next(filter(None, (
-                glob_write_rule(field, cwd, lambda path, cwd: owner_data_path_rule(path, cwd, removes), lambda _: None)
-                if (re.search(r'[*?[{]', field) if expanded else unresolved_shell_word(bare))
-                else owner_data_path_rule(field, cwd, removes) for field in fields)), None)
+        pieces, complete = owner_data_pieces(raw) if expanded else ([], False)
+        try:
+            if expanded:
+                combinations = owner_data_fields(pieces, names, pwd, ifs=ifs) if complete else None
+                fields = None if combinations is None else [field for fields in combinations for field in fields]
+            else:
+                fields = [os.path.expanduser(value)]
+            if fields is None or cd_inside and not all(field.startswith('/') for field in fields):
+                # An unresolved expansion can hold any path, so each literal start that a resolvable value builds
+                # bounds the word: cut at the first unresolved name, glob character, or (with IFS) unquoted use.
+                cut = next((index for index, piece in enumerate(pieces) if piece in ('*', '?', '[', '{')
+                            or isinstance(piece, tuple) and (owner_data_values(piece[0], names, pwd) is None
+                                                             or ifs and not piece[1])), len(pieces))
+                starts = [field for fields in owner_data_fields(pieces[:cut], names, pwd) for field in fields]
+                rule = OWNER_DATA_RULE if mentioned or any(
+                    start and (not cd_inside or start.startswith('/'))
+                    and owner_data_path_rule(start, cwd, partial=True) for start in starts) else None
+            else:
+                rule = next(filter(None, (
+                    glob_write_rule(field, cwd, lambda path, cwd: owner_data_path_rule(path, cwd, removes),
+                                    lambda _: None)
+                    if (re.search(r'[*?[{]', field) if expanded else unresolved_shell_word(bare))
+                    else owner_data_path_rule(field, cwd, removes) for field in fields)), None)
+        except OverflowError:
+            return OWNER_DATA_RULE
         if rule:
             return rule
     return None
