@@ -41,24 +41,31 @@ The driver runs one slice at a time in the slice's assigned worktree. Review, te
 2. Write the writer brief to a file in the run scratch, under 128 KiB. agy reads only inside the worktree, so put the slice spec and every input the slice needs in the brief. Add these rules to it:
    - Run no shell command. Return a summary of each changed file.
    - Change only the files of the slice. Never delete, skip or weaken a test.
+   - Leave dot files and folders and agent instruction files to the driver.
 
    The brief grants no commit, test run or push.
 3. Confirm that `git status --porcelain` in the worktree is empty. Copy every `.env*` file in the worktree, subfolders included, to the run scratch; keep each relative path and symbolic link. Delete these copies when the attempt ends, after any step 4 cleanup. Start the writer with Bash `run_in_background: true`:
 
    ```bash
-   AGY_SEAT_WRITE=1 AGY_SEAT_TIMEOUT=1800 bash <wrapper> <workspace-root> <worktree-root> gemini-4-neon-xhigh "$(cat <brief-file>)"
+   AGY_SEAT_WRITE=1 AGY_SEAT_TIMEOUT=1800 bash <wrapper> <workspace-root> <worktree-root> gemini-4-neon-xhigh "$(cat <brief-file>)" <slice-path>...
    ```
 
-   `<workspace-root>` is the workspace folder that holds the worktree. The wrapper runs agy in Bubblewrap in `accept-edits` mode. agy writes only inside the worktree, and every `.git`, `tests/mutation` and `.env*` path in it stays hidden and read-only, whatever the host agy settings allow.
+   `<workspace-root>` is the workspace folder that holds the worktree. Each `<slice-path>` is a file the slice changes or a folder where it adds, deletes or renames files, as a resolved absolute path inside the worktree.
+   After the `git status` check, create each new file of the slice empty and pass the file. Pass the parent folder of a file the slice deletes or renames.
+   Pass a folder for several new files, and create a missing folder first. The wrapper refuses the worktree root (exit 65).
+   The wrapper refuses a slice path in or below a dot file or folder or an agent instruction file (exit 65). Pass agy only the other slice paths; the driver makes those edits in step 5, such as a version bump in `.claude-plugin/plugin.json`.
+   Pass no slice path inside another. The wrapper also refuses a link at or below a dot or instruction path, or an `@path` import of an instruction file,
+   that leads into a slice path (exit 65), so that slice stays pending.
+   The wrapper runs agy in Bubblewrap in `accept-edits` mode. agy writes only the slice paths. The rest of the worktree, each `.git`, `tests/mutation` and `.env*` path, and each dot file or folder and agent instruction file (such as `.claude/`, `.eslintrc.json` or `CLAUDE.md`) stay read-only, whatever the host agy settings allow.
    Never add `--dangerously-skip-permissions`, `--add-dir`, a `--settings` permission rule or a saved allow rule.
 4. Check the run before you use any edit. Exit 124 or 137 is the time limit. Any non-zero exit, or output that contains `jetski: no output produced` (a refused tool; agy still exits 0), stops the attempt.
    Choose the cleanup from the exit code alone:
-   - Exit 64 to 69: agy never started. Change nothing.
-   - Exit 70: the run left a new link, a protected name or a changed ignored file, or the wrapper could not check. Remove the worktree with `git worktree remove --force`, add it again on the same branch, and copy the step 3 copies back.
+   - Exit 64 to 69: agy never started. Delete the empty files and folders you created and change nothing else.
+   - Exit 70: the run left a new link, a protected name or a changed ignored file in a slice path, or changed a dot or instruction file in a slice path, or the wrapper could not check. Remove the worktree with `git worktree remove --force`, add it again on the same branch, and copy the step 3 copies back.
    - Any other stop: restore each tracked path that `git status --porcelain --untracked-files=all` lists to `HEAD`, and delete each untracked file it lists.
 
    Record `Neon writer stopped (<reason>)` on the run board. Start a new attempt only with a brief that removes the cause; otherwise retain the slice as pending.
-5. After a clean run, the driver runs the format target and the slice's tests, reads `git status` and `git diff`, and commits. A fix round is a new agy run with a findings brief.
+5. After a clean run, the driver makes the slice's edits to dot and instruction files, runs the format target and the slice's tests, reads `git status` and `git diff`, and commits. A fix round is a new agy run with a findings brief.
 
 ## Skip
 
