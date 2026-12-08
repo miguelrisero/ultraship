@@ -1351,24 +1351,68 @@ def owner_data_path_rule(path, cwd, removes=False, partial=False):
     return None
 
 
-def owner_data_text_rule(text):
-    """Fail closed for a target the hook cannot resolve when the command mentions the config folder, unless the rest
-    of each mention's word is a literal path below it outside the projects folder, such as `/plugins/cache`."""
+def owner_data_mentioned(command):
+    """Whether the command names the config folder in any form: the configured path, `CLAUDE_CONFIG_DIR`, or a
+    `.claude` path segment such as `~/.claude` or `$HOME/.claude`."""
     config = os.path.dirname(owner_data_root())
-    folders = (re.escape(config), re.escape(os.path.realpath(config)), r'\.claude', r'CLAUDE_CONFIG_DIR\}?')
-    # Quoted and escaped whitespace stays inside its word once the quotes are gone.
-    plain = re.sub(r'''"[^"]*"|'[^']*'|\\.''', lambda part: re.sub(r'\s', '\0', part[0]), text)
-    plain = plain.translate(str.maketrans('', '', "'\"\\"))
-    for mention in re.finditer(rf'(?:{"|".join(folders)})(?![\w.-])', plain):
-        rest = re.split(r'[\s;&|<>()]', plain[mention.end():], maxsplit=1)[0]
-        while re.search(r'//|/\./|/\.$', rest):
-            rest = re.sub(r'//|/\./|/\.$', '/', rest)
-        if (not re.fullmatch(r'/[^*?[\]{}$`]+', rest) or rest.split('/')[1] == 'projects'
-                or re.search(r'(?:^|/)\.\.(?:/|$)', rest)
-                or any(owner_data_path_rule((base + rest).replace('\0', ' '), '/')
-                       for base in {config, os.path.expanduser('~/.claude')})):
-            return OWNER_DATA_RULE
-    return None
+    plain = command.translate(str.maketrans('', '', "'\"\\"))
+    return re.search(rf'(?<![\w.-])\.claude(?![\w.-])|CLAUDE_CONFIG_DIR|{re.escape(config)}'
+                     rf'|{re.escape(os.path.realpath(config))}', plain) is not None
+
+
+OWNER_DATA_ASSIGNERS = {'export', 'local', 'declare', 'typeset', 'readonly'}
+
+
+def owner_data_expand(raw, names, pwd):
+    """Expand `~`, `$PWD`, set variables and the command's own resolved names in one shell word; return the word
+    and whether every expansion resolved. Unresolved expansions stay in the word as text."""
+    spans = single_quoted_spans(raw)
+    if spans is None:
+        return raw, False
+    found, missing = [], []
+
+    def expand(use):
+        name = use[1] or use[2]
+        value = pwd if name == 'PWD' else names[name] if name in names else os.environ.get(name)
+        if value is None:
+            missing.append(name)
+            return use[0]
+        found.append(value)
+        return f'\x01{len(found) - 1}\x01'
+    parts = [(span, True) if quoted else (re.sub(r'\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})', expand, span), False)
+             for span, quoted in spans]
+    # An escape outside single quotes can hide an expansion or a quote, so the word stays unresolved.
+    complete = not missing and not any(re.search(r'[$`\\]', part) for part, quoted in parts if not quoted)
+    try:
+        words = shlex.split(''.join(part for part, _ in parts))
+    except ValueError:
+        return raw, False
+    if len(words) > 1:
+        return raw, False
+    word = re.sub('\x01(\\d+)\x01', lambda index: found[int(index[1])], words[0] if words else '')
+    return os.path.expanduser(word), complete
+
+
+def owner_data_names(command, pwd):
+    """Map each name the command assigns, in order, to its resolved value. None marks a value with an unresolved
+    expansion, `+=`, a second different value, and a `for`, `select` or `read` name."""
+    names, previous, reader = {}, ';', False
+    separators = {';', '&', '|', '(', ')', '`', '\n'}
+    for raw, value, _, _ in shell_without_redirections(shell_raw_words(shell_without_heredoc_bodies(command))):
+        assignment = SHELL_ASSIGNMENT.match(raw)
+        if raw in separators:
+            reader = False
+        elif assignment and (previous in separators | SHELL_COMMAND_PREFIXES | OWNER_DATA_ASSIGNERS
+                             or SHELL_ASSIGNMENT.match(previous)):
+            word, complete = owner_data_expand(raw[assignment.end():], names, pwd)
+            name = assignment[0].rstrip('+=')
+            resolved = word if complete and not assignment[0].endswith('+=') else None
+            names[name] = resolved if names.get(name, resolved) == resolved else None
+        elif previous in {'for', 'select'} or reader and re.fullmatch(r'[A-Za-z_]\w*', raw):
+            names[raw] = None
+        reader = reader or value == 'read'
+        previous = raw
+    return names
 
 
 def owner_data_denial(command, cwd):
@@ -1376,31 +1420,29 @@ def owner_data_denial(command, cwd):
     folder. shortcut: matches the parsed programs and redirections only, so an interpreter, rsync, dd, git clean,
     an unlisted wrapper or a variable set in an earlier call can still reach the folder; upgrade with a sandbox that
     mounts it read-only for agents."""
+    mentioned = owner_data_mentioned(command)
+    # A `cd` inside the command moves every relative target and `$PWD` away from the event cwd.
+    cd_inside = re.search(r'(?:^|[;&|({\n])\s*(?:cd|pushd)(?:\s|$)', command)
+    pwd = None if cd_inside else cwd
     try:
         targets = list(writer_write_targets(command, owner=True))
+        names = owner_data_names(command, pwd)
     except ValueError:
-        return owner_data_text_rule(command)
-    # A `cd` inside the command moves every relative target away from the event cwd.
-    cd_inside = re.search(r'(?:^|[;&|({\n])\s*(?:cd|pushd)(?:\s|$)', command)
+        return OWNER_DATA_RULE if mentioned else None
     for raw, value, removes in targets:
         bare = expansion_text(raw)
-        literal = None
-        if cd_inside and not value.startswith(('/', '~')):
-            literal = ''
-        elif '$' in bare or '`' in bare:
-            value = os.path.expanduser(os.path.expandvars(re.sub(r'\$\{?PWD\}?(?!\w)', lambda _: cwd, value)))
-            if re.search('[$`]', value):
-                literal = re.split(r'[$`]', value, maxsplit=1)[0]
-        if literal == '':
-            rule = owner_data_text_rule(command)
-        elif literal:
+        word, complete = (owner_data_expand(raw, names, pwd) if '$' in bare or '`' in bare
+                          else (os.path.expanduser(value), True))
+        if not complete or cd_inside and not word.startswith('/'):
             # An expansion the hook cannot resolve can hold any path, so only the literal start bounds the word.
-            rule = owner_data_path_rule(re.split(r'[*?[{]', literal, maxsplit=1)[0], cwd, partial=True)
+            literal = re.split(r'[$`*?[{]', word, maxsplit=1)[0]
+            rule = OWNER_DATA_RULE if mentioned or not cd_inside and not word.startswith(('$', '`')) and (
+                owner_data_path_rule(literal, cwd, partial=True)) else None
         elif unresolved_shell_word(bare):
-            rule = glob_write_rule(value, cwd, lambda path, cwd: owner_data_path_rule(path, cwd, removes),
+            rule = glob_write_rule(word, cwd, lambda path, cwd: owner_data_path_rule(path, cwd, removes),
                                    lambda _: None)
         else:
-            rule = owner_data_path_rule(value, cwd, removes)
+            rule = owner_data_path_rule(word, cwd, removes)
         if rule:
             return rule
     return None
