@@ -1631,6 +1631,117 @@ class WriterGuardedWriteTests(unittest.TestCase):
                     self.assertFalse(denied(self.pre(command, agent_type)))
 
 
+class OwnerDataGuardTests(unittest.TestCase):
+    """Bash never deletes, moves or overwrites session transcripts and tool results, for any caller."""
+    rule = ('Files under ~/.claude/projects are owner data: never delete, move or overwrite them, '
+            'also after a remote copy. Read them, or copy them out.')
+    callers = ('', 'ship:driver', 'ship:writer--sol', 'general-purpose')
+    forms = ('rm {p}', 'rm -f -- {p}', 'unlink {p}', 'shred -u {p}', 'truncate -s 0 {p}', 'find {p} -delete',
+             'find {p} -name x -exec rm -f {{}} \\;', 'mv {p} {repo}/moved', 'cp new.txt {p}',
+             'install -m 644 new.txt {p}', 'ln -sf new.txt {p}', 'echo x | tee -a {p}', 'sed -i s/x/y/ {p}',
+             'perl -pi -e s/x/y/ {p}', 'echo x > {p}', 'printf x >> {p}')
+
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.results = self.home / '.claude/projects/-repo/session/tool-results'
+        self.results.mkdir(parents=True)
+        self.output = self.results / 'out.txt'
+        self.output.write_text('x')
+        self.repo = self.home / 'repo'
+        self.repo.mkdir()
+        self.link = self.home / 'outside'
+        self.link.symlink_to(self.results, target_is_directory=True)
+        env = {key: value for key, value in os.environ.items() if key != 'CLAUDE_CONFIG_DIR'}
+        self.enterContext(patch.dict(os.environ, {**env, 'HOME': str(self.home)}, clear=True))
+
+    def decision(self, command, cwd=None, caller='', tool='Bash'):
+        output = io.StringIO()
+        tool_input = {'command': command} if tool == 'Bash' else command
+        with redirect_stdout(output), redirect_stderr(io.StringIO()):
+            try:
+                ultraship.guarded_pre({'cwd': str(cwd or self.repo), 'agent_type': caller, 'tool_name': tool,
+                                       'tool_input': tool_input})
+            except SystemExit:
+                pass
+        return json.loads(output.getvalue())['hookSpecificOutput'] if output.getvalue() else {}
+
+    def assert_refused(self, commands, cwd=None):
+        for command in commands:
+            for caller in self.callers:
+                with self.subTest(command=command, caller=caller):
+                    result = self.decision(command, cwd, caller)
+                    self.assertEqual(result.get('permissionDecision'), 'deny')
+                    self.assertEqual(result['permissionDecisionReason'].split('\n'),
+                                     [self.rule, 'Retry in a form that meets the rule above, or continue independent '
+                                      'work. If the step stays blocked, send one line to the role named above, else '
+                                      'to your superior.'])
+
+    def assert_passed(self, commands, cwd=None):
+        for command in commands:
+            for caller in ('', 'ship:driver', 'general-purpose'):
+                with self.subTest(command=command, caller=caller):
+                    self.assertNotEqual(self.decision(command, cwd, caller).get('permissionDecision'), 'deny')
+
+    def test_every_form_is_refused_for_an_absolute_path(self):
+        self.assert_refused([form.format(p=self.output, repo=self.repo) for form in self.forms])
+
+    def test_every_form_is_refused_for_a_home_path(self):
+        home_path = '~/.claude/projects/-repo/session/tool-results/out.txt'
+        self.assert_refused([form.format(p=home_path, repo=self.repo) for form in self.forms])
+
+    def test_every_form_is_refused_for_a_relative_path_from_a_cwd_inside_the_folder(self):
+        self.assert_refused([form.format(p='out.txt', repo=self.repo) for form in self.forms], cwd=self.results)
+
+    def test_every_form_is_refused_through_a_symlink_outside_the_folder(self):
+        self.assert_refused([form.format(p=self.link / 'out.txt', repo=self.repo) for form in self.forms])
+
+    def test_a_folder_that_holds_the_projects_folder_is_refused_for_deletes_and_moves(self):
+        self.assert_refused(('rm -rf ~/.claude', f'rm -rf {self.home}/.claude/projects', 'mv ~/.claude /tmp/old',
+                             "find ~ -name '*.txt' -delete", 'find ~/.claude -type f -exec rm {} +'))
+        self.assert_refused(('find -delete', 'rm -r ../..'), cwd=self.results)
+
+    def test_unresolved_words_that_could_reach_the_folder_are_refused(self):
+        self.assert_refused((
+            'rm -f ~/.claude/projects/*/session/tool-results/*', 'rm -rf ~/.c*', 'rm -rf ~/.claude/proj{a,e}cts',
+            'rm -f "$HOME/.claude/projects/-repo/session/tool-results/out.txt"',
+            'rm -f "${HOME}"/.claude/projects/-repo/session/tool-results/*',
+            'rm -rf "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/-repo"',
+            'f=~/.claude/projects/-repo/session/tool-results/out.txt; rm -f "$f"',
+            'rm -f $(ls -d ~/.claude/projects/*/session/tool-results/*)',
+            'ls ~/.claude/projects/-repo/session/tool-results/* | xargs rm -f', 'rm -rf ~/.claude/$NAME',
+            'cd ~/.claude/projects/-repo/session && rm -rf tool-results', 'echo x > ~/.claude/projects/$NAME'))
+
+    def test_claude_config_dir_names_the_folder(self):
+        config = self.home / 'config'
+        (config / 'projects/-repo').mkdir(parents=True)
+        with patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': str(config)}):
+            self.assert_refused((f'rm -rf {config}/projects/-repo', 'rm -rf "$CLAUDE_CONFIG_DIR/projects/-repo"',
+                                 f'find {config} -name x -delete'))
+
+    def test_reads_and_copies_out_pass(self):
+        reads = [command.format(p=self.output, projects=self.home / '.claude/projects', repo=self.repo) for command in (
+            'cat {p}', 'head -n 5 {p}', 'tail -n 5 {p}', 'less {p}', 'grep -n x {p}', 'rg x {projects}',
+            'ls -la {projects}', "find {projects} -name '*.txt'", 'find ~/.claude/projects -type f -print',
+            'cp {p} {repo}/copy.txt', 'cp -r ~/.claude/projects/-repo {repo}/backup', 'cat {p} > {repo}/copy.txt',
+            "python3 -c \"print(open('{p}').read())\"", 'python3 {repo}/read.py {p}', 'wc -l {p}',
+            'find {projects} -exec cat {{}} \\;', 'ln -s {p} {repo}/link', 'mv {repo}/a {repo}/b')]
+        self.assert_passed(reads)
+        self.assert_passed(('cat out.txt', 'ls 2>&1', 'grep -r x . >&2'), cwd=self.results)
+
+    def test_ordinary_writes_outside_the_folder_pass(self):
+        self.assert_passed(('rm -rf build', 'rm -f "$out"', 'echo x > "$out"', 'make test 2>&1 | tail -5',
+                            'rm -rf ~/.claude/plugins/cache/m/ship/$VERSION', "find . -name '*.pyc' -delete",
+                            'rm -rf "$TMPDIR/x"', 'cp x ~/', 'mv x ~/.claude/', 'cd /tmp && rm -rf build'))
+
+    def test_write_and_edit_tools_are_not_changed(self):
+        memory = str(self.home / '.claude/projects/-repo/memory/MEMORY.md')
+        for caller in ('', 'ship:driver'):
+            with self.subTest(caller=caller):
+                self.assertEqual(self.decision({'file_path': memory, 'content': 'x'}, caller=caller, tool='Write'), {})
+                self.assertEqual(self.decision({'file_path': memory, 'old_string': 'x', 'new_string': 'y'},
+                                               caller=caller, tool='Edit'), {})
+
+
 class WriterRowMergeTests(unittest.TestCase):
     conflict = 'tests/mutation/conflict.toml'
     pr_only = 'tests/mutation/pr-only.toml'

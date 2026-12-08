@@ -66,6 +66,7 @@ Verify the caller started each target process group and recheck its boot/start i
 Send TERM first. Allow the existing TERM grace period before SIGKILL to a surviving caller-owned process group.
 Never signal another caller's process or a reused PID/PGID.
 Apply this boundary to cleanup commands and repository process helpers; preserve their existing grace periods and runtime caps.
+Persisted tool output and transcripts under `~/.claude/projects` are owner data; never clean them.
 
 Never return while a background command you started still runs; the harness keeps your agent open until that command ends.
 Your return is your final report to the agent that started you.

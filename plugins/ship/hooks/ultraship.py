@@ -235,7 +235,7 @@ def python_heredoc(command, depth=0, stdin=False):
         elif operator:
             try:
                 loadable = loadable or any(os.path.splitext(value)[1] in {'.py', '.pth', '.so'}
-                                           for _, value in writer_write_targets(kept[start:end]))
+                                           for _, value, _ in writer_write_targets(kept[start:end]))
             except ValueError:
                 # A heredoc inside a quoted substitution (`-m "$(cat <<'EOF'`) splits the word; it writes no file.
                 pass
@@ -1114,6 +1114,9 @@ WRITE_PROGRAMS = {'cp': {'-S', '--suffix'}, 'mv': {'-S', '--suffix'}, 'ln': {'-S
                   'install': {'-S', '--suffix', '-m', '--mode', '-o', '--owner', '-g', '--group'},
                   'chmod': set(), 'truncate': {'-s', '--size', '-r', '--reference'}, 'tee': set(),
                   'sed': set(), 'perl': set()}
+# The owner data guard also reads these programs, `find -delete` and the commands that find runs.
+OWNER_WRITE_PROGRAMS = {**WRITE_PROGRAMS, 'unlink': set(), 'shred': {'-n', '--iterations', '-s', '--size'}}
+FIND_RUNNERS = {'-exec', '-execdir', '-ok', '-okdir'}
 GUARDED_WRITE_TEXT = re.compile(r'(CLAUDE_PLUGIN_ROOT|ship/[^\s/]+/hooks|plugins/cache/[^\s/]+/ship(?![\w-]))'
                                 r'|(?<![\w-])\.git(?:config)?(?![\w-])|--(?:absolute-)?git-(?:dir|common-dir|path)\b'
                                 r'|\bGIT_(?:COMMON_)?DIR\b', re.I)
@@ -1151,7 +1154,7 @@ def guarded_text_rule(text):
     return None
 
 
-def glob_write_rule(value, cwd):
+def glob_write_rule(value, cwd, path_rule=guarded_write_rule, text_rule=guarded_text_rule):
     """Expand braces, then match each word as the shell would; a word that could reach a guarded path fails closed."""
     words, expanded = [value], []
     while words:
@@ -1175,14 +1178,16 @@ def glob_write_rule(value, cwd):
             if len(probes) > 256:
                 return 'write target brace limit rule'
         for path in (glob_paths(pattern) or [pattern]) + [probe[1:] for probe in probes if probe]:
-            rule = guarded_text_rule(word) or guarded_write_rule(path, cwd)
+            rule = text_rule(word) or path_rule(path, cwd)
             if rule:
                 return rule
     return None
 
 
-def writer_write_targets(command, depth=0):
-    """Yield (raw, value) for redirection targets and the operands that file-writing programs write."""
+def writer_write_targets(command, depth=0, owner=False):
+    """Yield (raw, value, removes) for redirection targets and the operands that file-writing programs write;
+    `removes` marks an operand that rm deletes or mv moves away. `owner` adds the owner data forms: unlink, shred,
+    `find -delete` and find runners, and it skips descriptor copies such as `2>&1`."""
     if depth > 3:
         raise ValueError('nested shell text')
     separators = {';', '&', '|', '(', ')', '`', '\n'}
@@ -1193,8 +1198,9 @@ def writer_write_targets(command, depth=0):
             while (cursor < len(tokens) and tokens[cursor][0] in {'>', '|', '&'}
                    and tokens[cursor - 1][3] == tokens[cursor][2]):
                 cursor += 1
-            if cursor < len(tokens) and tokens[cursor][0] not in separators:
-                yield tokens[cursor][:2]
+            if cursor < len(tokens) and tokens[cursor][0] not in separators and not (
+                    owner and tokens[cursor - 1][0] == '&' and re.fullmatch(r'\d+-?|-', tokens[cursor][1])):
+                yield (*tokens[cursor][:2], False)
     words, positions = list(shell_without_redirections(tokens)), shell_command_positions(tokens)
     for index, word in enumerate(words):
         if word[2] in positions:
@@ -1203,10 +1209,32 @@ def writer_write_targets(command, depth=0):
                 if raw in separators:
                     break
                 args.append((raw, value))
-            yield from command_write_targets(args, depth)
+            yield from command_write_targets(args, depth, owner)
 
 
-def command_write_targets(args, depth):
+def find_write_targets(operands, depth):
+    """Yield the starting points that `-delete` or a runner's `{}` reaches as removals, and each runner's targets."""
+    words = list(operands)
+    while words and re.fullmatch(r'-[HLP]+|-O\d*|-D', words[0][1]):
+        words = words[2:] if words[0][1] == '-D' else words[1:]
+    starts = []
+    while words and not re.match(r'[-(!),]', words[0][1]):
+        starts.append((*words.pop(0), True))
+    starts = starts or [('.', '.', True)]
+    index = 0
+    while index < len(words):
+        if words[index][1] == '-delete':
+            yield from starts
+        elif words[index][1] in FIND_RUNNERS:
+            end = next((cursor for cursor in range(index + 1, len(words)) if words[cursor][1] in {';', '+'}),
+                       len(words))
+            for target in command_write_targets(words[index + 1:end], depth, owner=True):
+                yield from starts if '{}' in target[1] else [target]
+            index = end
+        index += 1
+
+
+def command_write_targets(args, depth, owner=False):
     """Yield the operands one simple command writes after its wrappers; `sh -c` and `eval` text is parsed again."""
     stdin, chdir = False, None
     while args and os.path.basename(args[0][1]) in WRAPPERS:
@@ -1222,11 +1250,15 @@ def command_write_targets(args, depth):
             args = args[2:] if args[0][1] in WRAPPERS[program] or folder and not attached else args[1:]
     program, operands = (os.path.basename(args[0][1]) if args else ''), args[1:]
     if program == 'eval':
-        yield from writer_write_targets(' '.join(value for _, value in operands), depth + 1)
+        yield from writer_write_targets(' '.join(value for _, value in operands), depth + 1, owner)
     for option, (_, value) in zip(operands, operands[1:]):
         if program in SHELL_INTERPRETERS and re.fullmatch(r'-[A-Za-z]*c[A-Za-z]*', option[1]):
-            yield from writer_write_targets(value, depth + 1)
-    if program not in WRITE_PROGRAMS or program in {'sed', 'perl'} and not any(
+            yield from writer_write_targets(value, depth + 1, owner)
+    if owner and program == 'find':
+        yield from find_write_targets(operands, depth)
+        return
+    programs = OWNER_WRITE_PROGRAMS if owner else WRITE_PROGRAMS
+    if program not in programs or program in {'sed', 'perl'} and not any(
             re.match(r'-[^-]*i|--in-place', value) for _, value in operands):
         return
     files, named, pending, options = [], [], None, True
@@ -1248,17 +1280,26 @@ def command_write_targets(args, depth):
             elif long_target or group and not group[2]:
                 pending = '-t' if long_target or group[1] == 't' else 'value'
             else:
-                pending = value if value in WRITE_PROGRAMS[program] else None
+                pending = value if value in programs[program] else None
         else:
             files.append((raw, value))
+    moved = files if named else files[:-1]
     # cp, install and ln write only their last operand or the `-t` folder; xargs adds operands from standard input.
     for raw, value in named + (([] if named else files[-1:]) if program in {'cp', 'install', 'ln'} and not stdin
                                else files):
+        removes = program == 'rm' or program == 'mv' and (raw, value) in moved
         # A relative target sits in the wrapper's folder; an unresolved folder keeps the target unresolved.
-        yield (chdir[0] + '/' + raw, os.path.join(chdir[1], value)) if chdir and not value.startswith(('/', '~')) \
-            else (raw, value)
+        yield (chdir[0] + '/' + raw, os.path.join(chdir[1], value), removes) \
+            if chdir and not value.startswith(('/', '~')) else (raw, value, removes)
     if stdin:
-        yield '$unresolved', '$unresolved'
+        yield '$unresolved', '$unresolved', True
+
+
+def expansion_text(raw):
+    """Blank single-quoted spans, where `$` and backticks are text; an escaped quote outside them keeps the word."""
+    spans = single_quoted_spans(raw)
+    return raw if spans is None or any('\\' in span for span, quoted in spans if not quoted) else ''.join(
+        "''" if quoted else span for span, quoted in spans)
 
 
 def writer_write_denial(command, cwd):
@@ -1275,11 +1316,8 @@ def writer_write_denial(command, cwd):
         targets = list(writer_write_targets(command))
     except ValueError:
         return guarded_text_rule(text)
-    for raw, value in targets:
-        spans = single_quoted_spans(raw)
-        # `$` and backticks inside single quotes are text; an escaped quote outside them keeps the whole word.
-        bare = raw if spans is None or any('\\' in span for span, quoted in spans if not quoted) else ''.join(
-            "''" if quoted else span for span, quoted in spans)
+    for raw, value, _ in targets:
+        bare = expansion_text(raw)
         if '$' in bare or '`' in bare:
             value = os.path.expandvars(re.sub(r'\$\{?PWD\}?(?!\w)', lambda _: cwd, value))
             rule = glob_write_rule(value, cwd) or guarded_text_rule(text)
@@ -1287,6 +1325,72 @@ def writer_write_denial(command, cwd):
             rule = glob_write_rule(value, cwd)
         else:
             rule = guarded_write_rule(value, cwd)
+        if rule:
+            return rule
+    return None
+
+
+OWNER_DATA_RULE = ('Files under ~/.claude/projects are owner data: never delete, move or overwrite them, '
+                   'also after a remote copy. Read them, or copy them out.')
+
+
+def owner_data_root():
+    """Session transcripts and persisted tool output live here, and the owner has no restore path for them."""
+    return os.path.join(os.path.expanduser(os.environ.get('CLAUDE_CONFIG_DIR') or '~/.claude'), 'projects')
+
+
+def owner_data_path_rule(path, cwd, removes=False, partial=False):
+    """Name the owner data rule when a path is in the projects folder, or holds it and `removes` deletes or moves
+    it. `partial` marks the literal start of a word that an unresolved expansion continues."""
+    root, path = owner_data_root(), os.path.join(cwd, os.path.expanduser(path))
+    for top in {os.path.abspath(root), os.path.realpath(root)}:
+        for candidate in (os.path.abspath(path), os.path.realpath(path)):
+            if ((candidate + '/').startswith(top + '/') or removes and top.startswith(candidate.rstrip('/') + '/')
+                    or partial and top.startswith(candidate)):
+                return OWNER_DATA_RULE
+    return None
+
+
+def owner_data_text_rule(text):
+    """Fail closed for a target the hook cannot resolve when the command names the projects folder or a folder
+    that holds it."""
+    config = os.path.dirname(owner_data_root())
+    names = (re.escape(config), re.escape(os.path.realpath(config)), r'(?:~|\$\{?HOME\}?)/\.claude',
+             r'\.claude/projects', 'CLAUDE_CONFIG_DIR')
+    plain = text.translate(str.maketrans('', '', "'\"\\"))
+    return OWNER_DATA_RULE if re.search(rf'(?:{"|".join(names)})(?![\w.-])', plain) else None
+
+
+def owner_data_denial(command, cwd):
+    """Name the owner data rule when a Bash command writes, truncates, moves away or deletes a path in the projects
+    folder. shortcut: matches the parsed programs and redirections only, so an interpreter, rsync, dd, git clean,
+    an unlisted wrapper or a variable set in an earlier call can still reach the folder; upgrade with a sandbox that
+    mounts it read-only for agents."""
+    try:
+        targets = list(writer_write_targets(command, owner=True))
+    except ValueError:
+        return owner_data_text_rule(command)
+    # A `cd` inside the command moves every relative target away from the event cwd.
+    cd_inside = re.search(r'(?:^|[;&|({\n])\s*(?:cd|pushd)(?:\s|$)', command)
+    for raw, value, removes in targets:
+        bare = expansion_text(raw)
+        literal = None
+        if cd_inside and not value.startswith(('/', '~')):
+            literal = ''
+        elif '$' in bare or '`' in bare:
+            value = os.path.expanduser(os.path.expandvars(re.sub(r'\$\{?PWD\}?(?!\w)', lambda _: cwd, value)))
+            if re.search('[$`]', value):
+                literal = re.split(r'[$`]', value, maxsplit=1)[0]
+        if literal == '':
+            rule = owner_data_text_rule(command)
+        elif literal:
+            # An expansion the hook cannot resolve can hold any path, so only the literal start bounds the word.
+            rule = owner_data_path_rule(re.split(r'[*?[{]', literal, maxsplit=1)[0], cwd, partial=True)
+        elif unresolved_shell_word(bare):
+            rule = glob_write_rule(value, cwd, lambda path, cwd: owner_data_path_rule(path, cwd, removes),
+                                   lambda _: None)
+        else:
+            rule = owner_data_path_rule(value, cwd, removes)
         if rule:
             return rule
     return None
@@ -2965,6 +3069,8 @@ def checks(data):
                          'Report the blocked scope to the driver.')
     if tool == 'Bash':
         command = str(tin.get('command', ''))
+        if owner_data_denial(command, data.get('cwd') or os.getcwd()):
+            deny(OWNER_DATA_RULE)
         # shortcut: substitutions or variables can build option names; upgrade to driver-only record folders and a tool-side record check.
         trigger = command.translate(str.maketrans('', '', "'\"\\")).casefold()
         if '--row-file' in trigger or '--row-id' in trigger or 'row_reanchor' in trigger and '--row-' in trigger:
