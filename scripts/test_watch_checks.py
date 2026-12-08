@@ -279,13 +279,21 @@ class WatchChecksTests(unittest.TestCase):
         self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
         self.assertIn('WATCH_CHECKS_IGNORE removed every required context', result.stdout)
 
-    def test_conflicted_pr_stops_the_wait(self):
+    def test_conflicted_pr_stops_the_wait_unless_its_required_checks_are_green(self):
         for mergeable, state, conflicted in (('CONFLICTING', 'DIRTY', True), ('MERGEABLE', 'DIRTY', True),
                                              ('CONFLICTING', 'UNKNOWN', True), ('UNKNOWN', 'UNKNOWN', False)):
             with self.subTest(mergeable=mergeable, state=state):
-                result = self.watch([snapshot(mergeable=mergeable, state=state)])
-                self.assertEqual(result.returncode == 5, conflicted, result.stdout + result.stderr)
-                self.assertEqual('branch conflicts with main; CI will not start' in result.stdout, conflicted)
+                # A missing or pending required check exits 5 at once, even before the start timeout.
+                for checks in ([], [check('pending', 'build')]):
+                    result = self.watch([snapshot(checks, mergeable=mergeable, state=state)], start='600')
+                    self.assertEqual(result.returncode == 5, conflicted, result.stdout + result.stderr)
+                    self.assertEqual('branch conflicts with main; CI will not start' in result.stdout, conflicted)
+                result = self.watch([snapshot([check('pass', 'build')], mergeable=mergeable, state=state)])
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(result.stdout, 'head abc123\npass\tbuild\turl\n' + (
+                    'branch conflicts with main; the merge path must resolve it\n' if conflicted else ''))
+                result = self.watch([snapshot([check('fail', 'build')], mergeable=mergeable, state=state)])
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
 
     def test_no_required_check_started_exits_2(self):
         result = self.watch([snapshot([check('pass', 'other', required=False)])])

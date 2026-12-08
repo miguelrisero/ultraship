@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Wait for the required checks on a PR. Exit 0 when all pass, 1 on a failure,
 # 2 when no required check starts within the start timeout, 3 on the overall timeout,
-# 4 when the base branch's required contexts cannot be determined, 5 when the PR branch conflicts,
-# so CI cannot start. A base branch that requires no check makes every check reported on the head required;
-# exit 4 when the head then reports none within the start timeout.
+# 4 when the base branch's required contexts cannot be determined, 5 when the PR branch conflicts and a required
+# check is missing or pending, because no run starts on a conflicting PR. A conflicting PR whose required checks
+# all pass exits 0 with a conflict line. A base branch that requires no check makes every check reported on the head
+# required; exit 4 when the head then reports none within the start timeout.
 # Polls read pr_state.py snapshots as references/ci-and-locks.md#github-quota describes; PR_STATE_CMD is a test hook.
 # After a good read, the output starts with `head <SHA>`, the head that the result judges.
 # Usage: watch-checks.sh <PR URL or number> [start-timeout-seconds] [timeout-seconds]
@@ -60,6 +61,7 @@ known=
 every=
 listed=
 head=
+conflict=
 cache=()
 while :; do # bound: the start and remaining deadlines exit the loop
   rows=
@@ -81,11 +83,7 @@ while :; do # bound: the start and remaining deadlines exit the loop
     IFS=$'\x1f' read -r repo base head draft mergeable merge_state ready startup unfinished \
       <<<"$(head -n 1 <<<"$parsed")"
     checks="$(tail -n +2 <<<"$parsed")"
-    if [ "$mergeable" = CONFLICTING ] || [ "$merge_state" = DIRTY ]; then
-      judged
-      echo "branch conflicts with $base; CI will not start"
-      exit 5
-    fi
+    if [ "$mergeable" = CONFLICTING ] || [ "$merge_state" = DIRTY ]; then conflict="branch conflicts with $base"; fi
     # The required list comes from classic protection and branch rules, read once per run through a one-hour cache.
     if [ -z "$known" ]; then
       status=0
@@ -162,7 +160,8 @@ while :; do # bound: the start and remaining deadlines exit the loop
         for (i = 1; i <= n; i++)
           if (!(active[i] in visible) || (active[i] in held)) print "pending", "workflow run " active[i], runs active[i]
       }' <<<"$checks")"
-    if [ -z "$rows" ]; then
+    # A conflicting PR starts no run, so it skips the start wait and judges its missing checks as pending.
+    if [ -z "$rows" ] && [ -z "$conflict" ]; then
       if [ "$waited" -ge "$start_timeout" ] && [ -n "$every" ] && [ -n "$shown" ]; then
         judged
         echo "cannot determine required contexts for $repo base $base: WATCH_CHECKS_IGNORE removed every required context"
@@ -195,9 +194,15 @@ while :; do # bound: the start and remaining deadlines exit the loop
       if ! grep -qvxE 'pass|skipping' <<<"$buckets"; then
         judged
         printf '%s\n' "$rows"
+        [ -z "$conflict" ] || echo "$conflict; the merge path must resolve it"
         exit 0
       fi
     fi
+  fi
+  if [ -n "$conflict" ]; then
+    judged
+    echo "$conflict; CI will not start"
+    exit 5
   fi
   if [ "$waited" -ge "$timeout" ]; then
     judged
