@@ -1,0 +1,133 @@
+"""merge_lock.py merges to a busy main through one host lock; fake gh and pr_state functions stand in for GitHub."""
+from contextlib import redirect_stderr, redirect_stdout
+import fcntl
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location('merge_lock', ROOT / 'plugins/ship/scripts/merge_lock.py')
+merge_lock = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(merge_lock)
+REPO, OLD, NEW, MERGED = 'acme/app', 'a' * 40, 'b' * 40, 'c' * 40
+GREEN = [('result', 'pass'), ('build', 'skipping')]
+
+
+class FakeGitHub:
+    """Answers each gh call and pr_state.py read that merge_lock.py makes, and records the gh calls."""
+
+    def __init__(self, behind=(), checks=(GREEN,), conflict=False):
+        self.head, self.behind, self.conflict, self.calls, self.merged = OLD, list(behind), conflict, [], False
+        self.checks, self.reads = list(checks), 0  # each read takes the next check list; the last one repeats
+
+    def snapshot(self, repo, number):
+        self.reads += 1
+        checks = self.checks.pop(0) if len(self.checks) > 1 else self.checks[0]
+        return {'state': 'MERGED' if self.merged else 'OPEN', 'isDraft': False, 'headRefOid': self.head,
+                'baseRefName': 'main', 'mergeCommitOid': MERGED if self.merged else None,
+                'checks': [{'name': name, 'bucket': bucket, 'status': 'COMPLETED', 'conclusion': bucket.upper()}
+                           for name, bucket in checks]}
+
+    def gh(self, *args):
+        self.calls.append(args)
+        joined = ' '.join(args)
+        if '/compare/' in joined:
+            return f'{self.behind.pop(0) if self.behind else 0}\n'
+        if 'update-branch' in joined:
+            if self.conflict:
+                raise merge_lock.Stop('gh api -X failed: gh: merge conflict between base and head (HTTP 422)')
+            self.head = NEW
+            return '{}'
+        if args[:2] == ('pr', 'merge'):
+            self.merged = True
+            return ''
+        raise AssertionError(f'unexpected gh call {args}')
+
+
+class MergeLockTests(unittest.TestCase):
+    def setUp(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.lock = folder / 'locks/acme_app.lock'
+        self.config = folder / 'merge-lock'
+        self.config.write_text('# busy repositories\n\nACME/app result  # the one required check\n')
+        self.enterContext(patch.dict(os.environ, {'SHIP_MERGE_LOCK_DIR': str(self.lock.parent),
+                                                  'SHIP_MERGE_LOCK_CONFIG': str(self.config)}))
+
+    def run_main(self, fake, *argv):
+        with patch.object(merge_lock, 'gh', fake.gh), patch.object(merge_lock, 'snapshot', fake.snapshot), \
+                patch.object(merge_lock.time, 'sleep'), \
+                redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
+            code = merge_lock.main(list(argv))
+        return code, out.getvalue(), err.getvalue()
+
+    def test_config_reads_repositories_and_required_checks(self):
+        self.assertEqual(merge_lock.config(), {'acme/app': ['result']})
+        self.config.unlink()
+        self.assertEqual(merge_lock.config(), {})
+
+    def test_second_run_waits_while_the_lock_is_held_and_continues_after_release(self):
+        fake, result, out = FakeGitHub(), {}, io.StringIO()
+        self.lock.parent.mkdir()
+        holder = open(self.lock, 'a')
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        Path(f'{self.lock}.holder').write_text(json.dumps(
+            {'pr': 65, 'repo': REPO, 'pid': 4242, 'started': '2026-01-01T10:00:00Z'}))
+        with patch.object(merge_lock, 'gh', fake.gh), patch.object(merge_lock, 'snapshot', fake.snapshot), \
+                redirect_stdout(out):
+            thread = threading.Thread(target=lambda: result.update(code=merge_lock.main(['66', '--repo', REPO])))
+            thread.start()
+            deadline = time.monotonic() + 10
+            while 'waiting' not in out.getvalue() and time.monotonic() < deadline:  # bound: 10 s deadline
+                time.sleep(0.05)
+            time.sleep(1.5)
+            self.assertIn('held by PR 65 (pid 4242, since 2026-01-01T10:00:00Z)', out.getvalue())
+            self.assertTrue(thread.is_alive())
+            self.assertEqual(fake.calls, [])
+            holder.close()
+            thread.join(30)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(result, {'code': 0})
+        self.assertIn(f'merged 66 {MERGED}', out.getvalue())
+        self.assertEqual(json.loads(Path(f'{self.lock}.holder').read_text())['pr'], 66)
+
+    def test_behind_pr_is_updated_and_merged_at_the_new_head(self):
+        fake = FakeGitHub(behind=[2])
+        code, out, err = self.run_main(fake, '66', '--repo', REPO, '--', '--admin')
+        self.assertEqual((code, err), (0, ''))
+        self.assertIn(('api', '-X', 'PUT', f'repos/{REPO}/pulls/66/update-branch', '-f', f'expected_head_sha={OLD}'),
+                      fake.calls)
+        self.assertIn(('pr', 'merge', '66', '-R', REPO, '--merge', '--match-head-commit', NEW, '--admin'), fake.calls)
+        self.assertTrue(out.endswith(f'merged 66 {MERGED}\n'), out)
+
+    def test_a_required_check_that_has_not_started_keeps_the_wait_open(self):
+        build = [('build', 'pass')]
+        fake = FakeGitHub(checks=[build, build, build + [('result', 'pending')], GREEN])
+        code, _, err = self.run_main(fake, '66', '--repo', REPO)
+        self.assertEqual((code, err), (0, ''))
+        # One read before CI, three CI reads (absent, pending, green) and one merge commit read.
+        self.assertEqual(fake.reads, 5)
+
+    def test_failed_result_stops_before_the_merge(self):
+        fake = FakeGitHub(checks=[[('result', 'fail'), ('build', 'pass')]])
+        code, _, err = self.run_main(fake, '66', '--repo', REPO)
+        self.assertEqual(code, 1)
+        self.assertEqual(err, f'merge_lock: CI failed at {OLD}: result (fail)\n')
+        self.assertFalse([call for call in fake.calls if call[:2] == ('pr', 'merge')])
+
+    def test_conflict_ends_the_run_and_releases_the_lock(self):
+        code, _, err = self.run_main(FakeGitHub(behind=[1], conflict=True), '66', '--repo', REPO)
+        self.assertEqual(code, 1)
+        self.assertIn('conflicts with its base; merge the base into the branch', err)
+        with open(self.lock, 'a') as handle:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+
+if __name__ == '__main__':
+    unittest.main()

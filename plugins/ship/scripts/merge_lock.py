@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""Merge one pull request to a busy main through one host merge lock per repository.
+
+Usage: python3 merge_lock.py <PR number> --repo <owner/repo> [-- <extra gh pr merge flags, e.g. --admin>]
+
+When main requires green checks on an up-to-date branch, each merge makes the running final CI run of the next PR
+stale. Every merge on this host therefore waits for the lock, brings its PR up to date, waits for green CI at the
+head and merges with `--match-head-commit`. The host config names the repositories and their required checks:
+`${SHIP_MERGE_LOCK_CONFIG:-${XDG_STATE_HOME:-$HOME/.local/state}/ship/merge-lock}`, one line per repository,
+`<owner>/<repo> [required-check-name ...]`, with blank lines and `#` comments allowed.
+"""
+import argparse
+import contextlib
+import datetime
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+import time
+
+PR_STATE = Path(__file__).resolve().parents[1] / 'skills/ship/scripts/pr_state.py'
+POLL = 60  # seconds between CI reads and between lock-wait lines
+CI_LIMIT = 75 * 60
+RETRIES = 3  # times the run updates the branch again when the base moves during CI
+
+
+class Stop(Exception):
+    """Ends the run with one plain line that says why."""
+
+
+def state_dir():
+    return Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'ship'
+
+
+def config():
+    """Return {owner/repo in lower case: [required check names]} from the host config; {} without the file."""
+    path = Path(os.environ.get('SHIP_MERGE_LOCK_CONFIG') or state_dir() / 'merge-lock')
+    try:
+        lines = path.read_text().splitlines()
+    except OSError:
+        return {}
+    repos = {}
+    for number, line in enumerate(lines, 1):
+        try:
+            words = shlex.split(line, comments=True)
+        except ValueError as error:
+            raise ValueError(f'{path} line {number}: {error}') from None
+        if words:
+            repos[words[0].casefold()] = words[1:]
+    return repos
+
+
+def gh(*args):
+    """Run one gh command with an argv list and return its stdout; the tests replace this function."""
+    try:
+        result = subprocess.run(['gh', *args], capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        raise Stop(f'gh {" ".join(args[:2])} could not run: {error}') from None
+    if result.returncode:
+        lines = (result.stderr or result.stdout).strip().splitlines()
+        raise Stop(f'gh {" ".join(args[:2])} failed: {lines[-1] if lines else f"exit {result.returncode}"}')
+    return result.stdout
+
+
+def snapshot(repo, number):
+    """Read the PR and its checks live through pr_state.py; None after a temporary error. The tests replace it."""
+    env = {**os.environ, 'PR_STATE_SOURCE': 'github'}
+    try:
+        done = subprocess.run([sys.executable, str(PR_STATE), 'snapshot', f'https://github.com/{repo}/pull/{number}'],
+                              capture_output=True, text=True, timeout=120, env=env)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if done.returncode == 75:
+        return None
+    if done.returncode:
+        lines = done.stderr.strip().splitlines()
+        raise Stop(lines[0] if lines else f'pr_state.py exited {done.returncode}')
+    return json.loads(done.stdout)
+
+
+def read(repo, number):
+    pr = snapshot(repo, number)
+    if pr is None:
+        raise Stop(f'the read of {repo}#{number} failed for a temporary reason; run merge_lock.py again')
+    return pr
+
+
+def lock_path(repo):
+    folder = Path(os.environ.get('SHIP_MERGE_LOCK_DIR') or state_dir() / 'merge-lock.d')
+    return folder / (repo.casefold().replace('/', '_') + '.lock')
+
+
+@contextlib.contextmanager
+def host_lock(repo, number):
+    """Hold the exclusive lock of the repository; the OS drops it when this process ends, also after a crash."""
+    path = lock_path(repo)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    holder = Path(f'{path}.holder')
+    with open(path, 'a') as handle:
+        started, report = time.monotonic(), 0
+        while True:  # bound: waits for the holder, which ends within its own CI limit or dies
+            try:
+                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                waited = time.monotonic() - started
+                if waited >= report:
+                    try:
+                        who = json.loads(holder.read_text())
+                        who = f"PR {who['pr']} (pid {who['pid']}, since {who['started']})"
+                    except (OSError, ValueError, KeyError, TypeError):
+                        who = 'an unknown run'
+                    print(f'waiting {int(waited // 60)} min for the merge lock {path}; held by {who}', flush=True)
+                    report += POLL
+                time.sleep(1)
+        now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+        holder.write_text(json.dumps({'pr': number, 'repo': repo, 'pid': os.getpid(), 'started': now}))
+        yield
+
+
+def behind(repo, base, head):
+    return int(gh('api', f'repos/{repo}/compare/{base}...{head}', '--jq', '.behind_by').strip() or 0)
+
+
+def update_branch(repo, number, head):
+    """Merge the base into the PR on GitHub and return the new head."""
+    try:
+        gh('api', '-X', 'PUT', f'repos/{repo}/pulls/{number}/update-branch', '-f', f'expected_head_sha={head}')
+    except Stop as error:
+        if 'conflict' in str(error).lower():
+            raise Stop(f'{repo}#{number} conflicts with its base; merge the base into the branch, push, '
+                       'and run merge_lock.py again') from None
+        raise
+    for _ in range(30):  # bound: GitHub applies the update within seconds; stop after 5 minutes
+        time.sleep(10)
+        new = (snapshot(repo, number) or {}).get('headRefOid', head)
+        if new != head:
+            print(f'updated {repo}#{number} to {new}', flush=True)
+            return new
+    raise Stop(f'GitHub accepted the update of {repo}#{number}, but its head stayed {head} for 5 minutes')
+
+
+def prepare(repo, number):
+    """Make the PR open, ready and up to date with its base; return the base name and head SHA."""
+    pr = read(repo, number)
+    if pr['state'] != 'OPEN':
+        raise Stop(f'{repo}#{number} is {pr["state"].lower()}, not open')
+    if pr['isDraft']:
+        gh('pr', 'ready', number, '-R', repo)
+    head = pr['headRefOid']
+    if behind(repo, pr['baseRefName'], head):
+        head = update_branch(repo, number, head)
+    return pr['baseRefName'], head
+
+
+def wait_ci(repo, number, head, required):
+    """Return when every check at the head passed and every required check exists; raise on a failure."""
+    deadline, missing = time.monotonic() + CI_LIMIT, required
+    while True:  # bound: the 75-minute deadline below
+        pr = snapshot(repo, number)
+        if pr is None:
+            print('retrying the CI read after a temporary error', flush=True)
+        else:
+            if pr['headRefOid'] != head:
+                raise Stop(f'the head of {repo}#{number} moved from {head} to {pr["headRefOid"]} during CI')
+            checks = pr['checks']
+            failed = [f"{check['name']} ({(check['conclusion'] or check['status']).lower()})"
+                      for check in checks if check['bucket'] in ('fail', 'cancel')]
+            if failed:
+                raise Stop(f'CI failed at {head}: {", ".join(failed)}')
+            # A required check that has not started yet is absent, so a late workflow keeps the wait open.
+            missing = [name for name in required if name not in {check['name'] for check in checks}]
+            if checks and not missing and all(check['bucket'] in ('pass', 'skipping') for check in checks):
+                return
+        if time.monotonic() > deadline:
+            raise Stop(f'CI at {head} did not finish within 75 minutes'
+                       + (f'; missing required checks: {", ".join(missing)}' if missing else ''))
+        time.sleep(POLL)
+
+
+def merge(repo, number, extra, required):
+    """Run the merge steps under the lock and return the merge commit SHA."""
+    for _ in range(RETRIES + 1):
+        base, head = prepare(repo, number)
+        print(f'waiting for CI at {head}', flush=True)
+        wait_ci(repo, number, head, required)
+        if not behind(repo, base, head):
+            gh('pr', 'merge', number, '-R', repo, '--merge', '--match-head-commit', head, *extra)
+            commit = (snapshot(repo, number) or {}).get('mergeCommitOid')
+            if not commit:
+                raise Stop(f'gh pr merge exited 0, but no merge commit of {repo}#{number} could be read; check the PR')
+            return commit
+        print(f'{base} moved while CI ran; updating {repo}#{number} again', flush=True)
+    raise Stop(f'{base} moved {RETRIES + 1} times while CI ran; run merge_lock.py again')
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else argv
+    split = argv.index('--') if '--' in argv else len(argv)
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument('pr', type=int, help='pull request number')
+    parser.add_argument('--repo', required=True, help='owner/repo')
+    args = parser.parse_args(argv[:split])
+    if not re.fullmatch(r'[\w.-]+/[\w.-]+', args.repo):
+        parser.error('--repo needs the form owner/repo')
+    try:
+        required = config().get(args.repo.casefold(), [])
+        with host_lock(args.repo, args.pr):
+            commit = merge(args.repo, str(args.pr), argv[split + 1:], required)
+    except Exception as error:  # every failure ends with one plain line
+        print(f'merge_lock: {error}' if isinstance(error, Stop) else f'merge_lock: {type(error).__name__}: {error}',
+              file=sys.stderr, flush=True)
+        return 1
+    print(f'merged {args.pr} {commit}', flush=True)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())
