@@ -558,6 +558,82 @@ class MergeCommentGateTests(unittest.TestCase):
         self.assertEqual(self.pre(self.command), {})
 
 
+class MergeLockRouteTests(unittest.TestCase):
+    """A merge to a repository in the merge lock config runs only through merge_lock.py; others pass."""
+
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.config = self.home / 'merge-lock'
+        self.config.write_text('# repositories with a busy main\nacme/app result\n')
+        self.enterContext(patch.dict(os.environ, {'XDG_STATE_HOME': str(self.home / 'state'),
+                                                  'SHIP_MERGE_LOCK_CONFIG': str(self.config),
+                                                  'CLAUDE_PLUGIN_ROOT': '/plugins/ship'}))
+        self.enterContext(patch.object(ultraship, 'STATE', self.home / 'state/ultraship'))
+        self.repos = {}
+        for name, remotes in (('app', {'origin': 'git@github.com:acme/app.git'}),
+                              ('other', {'origin': 'https://github.com/o/r.git'}),
+                              ('fork', {'origin': 'https://github.com/me/app.git',
+                                        'upstream': 'git@github.com-work:acme/app.git'})):
+            self.repos[name] = self.home / name
+            subprocess.run(['git', 'init', '-q', str(self.repos[name])], check=True)
+            for remote, url in remotes.items():
+                subprocess.run(['git', '-C', str(self.repos[name]), 'remote', 'add', remote, url], check=True)
+        self.enterContext(patch.dict(os.environ)).pop('GH_REPO', None)
+
+    def pre(self, command, cwd, agent_type=None):
+        event = {'tool_name': 'Bash', 'cwd': str(self.repos[cwd]), 'tool_input': {'command': command}}
+        if agent_type:
+            event['agent_type'] = agent_type
+        with redirect_stdout(io.StringIO()) as output:
+            try:
+                ultraship.guarded_pre(event)
+            except SystemExit as error:
+                self.assertEqual(error.code, 0)
+        return json.loads(output.getvalue() or '{}').get('hookSpecificOutput', {})
+
+    def test_direct_merges_to_a_locked_repository_are_refused(self):
+        for command, cwd in (
+                ('gh pr merge 66 -R acme/app --merge --admin', 'other'),
+                ('gh pr merge https://github.com/acme/app/pull/66 --merge', 'other'),
+                ('gh pr merge 66 --merge --admin', 'app'),
+                ('gh pr merge 66 --merge', 'fork'),
+                ('gh pr merge 66 --repo=acme/app --merge', 'other'),
+                ('GH_REPO=acme/app gh pr merge 66 --merge', 'other'),
+                ('git fetch -q && gh pr merge 66 -R acme/app --merge', 'other'),
+                (f"cd {self.repos['app']} && gh pr merge 66 --merge", 'other'),
+                ('gh api -X PUT repos/acme/app/pulls/66/merge -f merge_method=merge', 'other')):
+            for agent_type in (None, 'ship:driver'):
+                with self.subTest(command=command, agent_type=agent_type):
+                    result = self.pre(command, cwd, agent_type)
+                    self.assertEqual(result.get('permissionDecision'), 'deny', result)
+                    text = result['permissionDecisionReason']
+                    self.assertIn('Run `python3 /plugins/ship/scripts/merge_lock.py 66 --repo acme/app` in the '
+                                  'background', text)
+                    self.assertIn('Rule: merge lock rule.', text)
+
+    def test_repositories_outside_the_config_and_merge_lock_runs_pass(self):
+        for command, cwd in (
+                ('gh pr merge 66 -R o/r --merge --admin', 'app'),
+                ('gh pr merge 66 --merge', 'other'),
+                ('python3 /plugins/ship/scripts/merge_lock.py 66 --repo acme/app', 'app'),
+                ('python3 /plugins/ship/scripts/merge_lock.py 66 --repo acme/app -- --admin', 'app'),
+                ("grep -n 'gh pr merge' README.md", 'app')):
+            with self.subTest(command=command):
+                self.assertEqual(self.pre(command, cwd, 'ship:driver'), {})
+        with patch.dict(os.environ, {'GH_REPO': 'acme/app'}):
+            self.assertEqual(self.pre('gh pr merge 66 -R o/r --merge', 'app', 'ship:driver'), {})
+            self.assertEqual(self.pre('gh pr merge 66 --merge', 'other', 'ship:driver').get('permissionDecision'),
+                             'deny')
+        self.config.unlink()
+        self.assertEqual(self.pre('gh pr merge 66 -R acme/app --merge', 'other', 'ship:driver'), {})
+
+    def test_a_bad_config_line_refuses_the_merge(self):
+        self.config.write_text("acme/app 'result\n")
+        result = self.pre('gh pr merge 66 -R acme/app --merge', 'other', 'ship:driver')
+        self.assertEqual(result.get('permissionDecision'), 'deny', result)
+        self.assertIn('the merge lock config cannot be read', result['permissionDecisionReason'])
+
+
 class PreGuardTests(unittest.TestCase):
     def setUp(self):
         temporary = self.enterContext(tempfile.TemporaryDirectory())
