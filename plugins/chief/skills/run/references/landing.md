@@ -39,7 +39,7 @@ A CoC GO grants zero additional publication authority.
 Check remote main against the board's last-seen SHA before advancing a lane or at a deadline.
 For each observed foreign merge, record the SHA, URL, attribution, and whether main CI stayed green after the merge.
 Require positive evidence that main CI is green.
-Notify overlapping or dependent lanes. Merge main into already-pushed lane branches and rerun affected evidence. Preserve published history unless the user explicitly authorizes a rewrite.
+Notify overlapping or dependent lanes. Each lane applies Ship Babysit's Merge main rule to its pushed branch and reruns the evidence that a main merge affects. Preserve published history unless the user explicitly authorizes a rewrite.
 
 Use the repository's serial merge queue when it validates the speculative merged result. Otherwise test the combined result after integrating current main. When a migration lands, notify other migration lanes immediately and chain their migration parent onto the new head. Preserve a single migration head.
 
