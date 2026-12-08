@@ -3419,7 +3419,8 @@ def record_loaded_version(data):
         folder = STATE / 'sessions'
         target = folder / (session + '.json')
         try:
-            # O_NONBLOCK keeps a named pipe from hanging the hook; a link or other non-regular file gets replaced.
+            # O_NONBLOCK keeps a named pipe from hanging the hook. A link, pipe or other non-directory file gets
+            # replaced; a directory at the record path stays, and the record is skipped.
             with os.fdopen(os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as handle:
                 if stat.S_ISREG(os.fstat(handle.fileno()).st_mode) and json.loads(handle.read(4096)) == record:
                     return
