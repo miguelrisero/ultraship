@@ -1781,7 +1781,7 @@ class OwnerDataGuardTests(unittest.TestCase):
                              'if [ -n "$CI" ]; then make; D=/tmp/ci; fi; rm -rf "$D"/*',
                              '`D=/tmp/build`; rm -rf "$D"/*', "if 'true'; then D=/tmp/x; fi; rm -rf \"$D\"/*",
                              "if true; then 'fi'; D=/tmp/x; fi; rm -rf \"$D\"/*",
-                             'f() { local D=/tmp/x; }; rm -rf "$D"/*', 'f(){ local D=/tmp/x; }; rm -rf "$D"/*', 'f( ) { D=/tmp/x; }; rm -rf "$D"/*', 'function f(){ D=/tmp/x; }; rm -rf "$D"/*', 'function f { :; D=/tmp/x; }; rm -rf "$D"/*',
+                             'f() { local D=/tmp/x; }; rm -rf "$D"/*', 'f(){ local D=/tmp/x; }; rm -rf "$D"/*', "python3 - <<'EOF'\nmain()\nEOF\nrm -rf ~/.claude/projects/x", 'f( ) { D=/tmp/x; }; rm -rf "$D"/*', 'function f(){ D=/tmp/x; }; rm -rf "$D"/*', 'function f { :; D=/tmp/x; }; rm -rf "$D"/*',
                              'local D=/tmp/x; rm -rf "$D"/*'))
 
     def test_claude_config_dir_names_the_folder(self):

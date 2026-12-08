@@ -1539,7 +1539,7 @@ def owner_data_denial(command, cwd):
     - an interpreter, rsync, dd, git clean, or a variable set in an earlier call;
     - deliberate obfuscation through eval, read, IFS or command substitution."""
     # `f()`, `f( )` and `f(){` define a function; the tokenizer reads only the form `f () {`.
-    command = re.sub(r'(?<=\w)\s*\(\s*\)\s*', ' () ', command)
+    command = re.sub(r'(?<=\w)[ \t]*\([ \t]*\)[ \t]*', ' () ', command)
     mentioned = owner_data_mentioned(command)
     ifs = re.search(r'\bIFS\b', command) is not None
     # A `cd` inside the command moves every relative target and `$PWD` away from the event cwd.
