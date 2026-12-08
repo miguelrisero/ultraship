@@ -552,6 +552,10 @@ class MergeLockRouteTests(unittest.TestCase):
                 ("grep -n 'gh pr merge' README.md", 'app')):
             with self.subTest(command=command):
                 self.assertEqual(self.pre(command, cwd, 'ship:driver'), {})
+        with patch.dict(os.environ, {'GH_REPO': 'acme/app'}):
+            self.assertEqual(self.pre('gh pr merge 66 -R o/r --merge', 'app', 'ship:driver'), {})
+            self.assertEqual(self.pre('gh pr merge 66 --merge', 'other', 'ship:driver').get('permissionDecision'),
+                             'deny')
         self.config.unlink()
         self.assertEqual(self.pre('gh pr merge 66 -R acme/app --merge', 'other', 'ship:driver'), {})
 

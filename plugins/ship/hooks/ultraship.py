@@ -2671,8 +2671,7 @@ def merge_lock_denial(command, cwd):
         words = [value for _, value, _, _ in shell_raw_words(shell_without_heredoc_bodies(text))]
     except (ValueError, IndexError):
         words = re.findall(r'[^\s;&|()`]+|[;&|()`\n]', re.sub(r'''['"\\]''', '', text))
-    named = [word.split('=', 1)[1] for word in words if word.startswith('GH_REPO=')] + (
-        [os.environ['GH_REPO']] if os.environ.get('GH_REPO') else [])
+    named = [word.split('=', 1)[1] for word in words if word.startswith('GH_REPO=')]
     for index, word in enumerate(words):
         if os.path.basename(word) != 'gh':
             continue
@@ -2684,6 +2683,8 @@ def merge_lock_denial(command, cwd):
             continue
         repos = named + re.findall(r'(?:^| )(?:-R ?|--repo[ =])(\S+)', args) + re.findall(
             r'github\.com/([\w.-]+/[\w.-]+)/pull/\d', args) + re.findall(r'repos/([\w.-]+/[\w.-]+)/pulls/', args)
+        if not repos and os.environ.get('GH_REPO'):  # gh prefers -R and a PR URL to the GH_REPO of the process
+            repos = [os.environ['GH_REPO']]
         if not repos:
             folder = cwd or os.getcwd()
             for at in range(index - 1):  # A literal `cd <dir>` before gh decides the folder whose origin counts.

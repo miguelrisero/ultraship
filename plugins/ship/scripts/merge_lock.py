@@ -192,9 +192,10 @@ def merge(repo, number, extra, required):
         if not behind(repo, base, head):
             gh('pr', 'merge', number, '-R', repo, '--merge', '--match-head-commit', head, *extra)
             for _ in range(5):  # bound: GitHub sets the merge commit within seconds of the merge
-                commit = (snapshot(repo, number) or {}).get('mergeCommitOid')
-                if commit:
-                    return commit
+                with contextlib.suppress(Stop):  # the merge succeeded; a failed read must not report a failure
+                    commit = (snapshot(repo, number) or {}).get('mergeCommitOid')
+                    if commit:
+                        return commit
                 time.sleep(5)
             return 'with an unread merge commit; read it on the PR'
         print(f'{base} moved while CI ran; updating {repo}#{number} again', flush=True)
