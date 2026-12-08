@@ -1365,6 +1365,8 @@ OWNER_DATA_ASSIGNERS = {'export', 'local', 'declare', 'typeset', 'readonly'}
 
 
 OWNER_DATA_USE = re.compile(r'\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})')
+# Marks a name with more than 64 possible values; a write target that uses it is refused.
+OWNER_DATA_OVERFLOW = 'over 64 values'
 
 
 def owner_data_pieces(raw):
@@ -1399,13 +1401,15 @@ def owner_data_values(name, names, pwd):
 def owner_data_fields(pieces, names, pwd, split=True, ifs=False):
     """List the fields the pieces expand to, once for each combination of the values their names may hold. With
     `split`, an expansion outside double quotes splits on spaces, tabs and newlines; `ifs` leaves it unresolved.
-    None when a name cannot be resolved; OverflowError above 64 combinations."""
+    None when a name cannot be resolved; OverflowError above 64 combinations or for a name over 64 values."""
     if split and ifs and any(isinstance(piece, tuple) and not piece[1] for piece in pieces):
         return None
     uses = sorted({piece[0] for piece in pieces if isinstance(piece, tuple)})
     choices = [owner_data_values(name, names, pwd) for name in uses]
     if None in choices:
         return None
+    if OWNER_DATA_OVERFLOW in choices:
+        raise OverflowError('owner data value limit')
     combinations = list(itertools.islice(itertools.product(*map(sorted, choices)), 65))
     if len(combinations) > 64:
         raise OverflowError('owner data value limit')
@@ -1430,7 +1434,7 @@ def owner_data_names(command, pwd):
     """Map each name the command assigns anywhere (any scope, any position, `VAR=x cmd` prefixes included) to every
     value it may hold, with its environment value. None marks a value with an unresolved expansion, `+=`, a name
     with no value, and a `for`, `select` or `read` name. Passes repeat until the value sets stop changing, so loop
-    and function order cannot hide a value; OverflowError above 64 values for a name.
+    and function order cannot hide a value; a name over 64 values, such as `PATH=x:$PATH`, maps to the overflow mark.
     shortcut: the guard stops accidental deletes; deliberate obfuscation through eval, read, IFS, command
     substitution or similar is out of scope, and only a read-only sandbox mount of the folder stops it."""
     assignments, names, previous, reader = [], {}, ';', False
@@ -1443,7 +1447,8 @@ def owner_data_names(command, pwd):
                              or SHELL_ASSIGNMENT.match(previous)):
             name = assignment[0].rstrip('+=')
             assignments.append((name, None if assignment[0].endswith('+=') else raw[assignment.end():]))
-            names.setdefault(name, {os.environ[name]} if name in os.environ else set())
+            # A name missing from the environment is unset, and empty, until its assignment runs.
+            names.setdefault(name, {os.environ.get(name, '')})
         elif previous in {'for', 'select'} or reader and re.fullmatch(r'[A-Za-z_]\w*', raw):
             names[raw] = None
         reader = reader or value == 'read'
@@ -1452,13 +1457,16 @@ def owner_data_names(command, pwd):
     while changed:  # bound: value sets only grow, and each stops at 64 values
         changed = False
         for name, raw in assignments:
-            if names[name] is None:
+            if names[name] in (None, OWNER_DATA_OVERFLOW):
                 continue
             pieces, complete = owner_data_pieces(raw) if raw is not None else ([], False)
-            results = owner_data_fields(pieces, names, pwd, split=False) if complete else None
-            grown = None if results is None else names[name] | {fields[0] for fields in results}
-            if grown is not None and len(grown) > 64:
-                raise OverflowError('owner data value limit')
+            try:
+                results = owner_data_fields(pieces, names, pwd, split=False) if complete else None
+                grown = None if results is None else names[name] | {fields[0] for fields in results}
+            except OverflowError:
+                grown = OWNER_DATA_OVERFLOW
+            if grown not in (None, OWNER_DATA_OVERFLOW) and len(grown) > 64:
+                grown = OWNER_DATA_OVERFLOW
             changed = changed or grown != names[name]
             names[name] = grown
     return {name: values or None for name, values in names.items()}
@@ -1466,7 +1474,7 @@ def owner_data_names(command, pwd):
 
 def owner_data_denial(command, cwd):
     """Name the owner data rule when a Bash command writes, truncates, moves away or deletes a path in the projects
-    folder. A value set above the 64 limit refuses the command.
+    folder. A target whose names hold more than 64 values or combinations is refused.
     shortcut: matches the parsed programs and redirections only, so an interpreter, rsync, dd, git clean, an
     unlisted wrapper or a variable set in an earlier call can still reach the folder; upgrade with a sandbox that
     mounts it read-only for agents."""
@@ -1507,7 +1515,7 @@ def owner_data_denial(command, cwd):
                     glob_write_rule(field, cwd, lambda path, cwd: owner_data_path_rule(path, cwd, removes),
                                     lambda _: None)
                     if (re.search(r'[*?[{]', field) if expanded else unresolved_shell_word(bare))
-                    else owner_data_path_rule(field, cwd, removes) for field in fields)), None)
+                    else owner_data_path_rule(field, cwd, removes) for field in fields if field)), None)
         except OverflowError:
             return OWNER_DATA_RULE
         if rule:

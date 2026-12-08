@@ -1740,6 +1740,8 @@ class OwnerDataGuardTests(unittest.TestCase):
         self.assert_refused((f'IFS=:; A="/tmp/x:{self.home}/.claude/projects"; rm -rf $A',))
 
     def test_names_resolve_until_their_values_stop_changing(self):
+        # An unset name expands to nothing before its assignment runs.
+        self.assert_refused(('rm -rf ~/.claude/projects/$X; X=foo', 'rm -rf ~/.claude/$X; X=plugins'))
         self.assert_refused(('X=/tmp; for i in 1 2; do D=$X; rm -rf "$D/projects"; X=~/.claude; done',
                              '; '.join(f'A=/tmp/{n}' for n in range(65)) + '; rm -rf "$A"'))
 
