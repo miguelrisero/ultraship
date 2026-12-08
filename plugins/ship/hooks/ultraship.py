@@ -1352,14 +1352,23 @@ def owner_data_path_rule(path, cwd, removes=False, partial=False):
 
 
 def owner_data_text_rule(text):
-    """Fail closed for a target the hook cannot resolve when the command names the projects folder or the config
-    folder alone; a path below the config folder elsewhere, such as `~/.claude/plugins/cache`, names neither."""
+    """Fail closed for a target the hook cannot resolve when the command mentions the config folder, unless the rest
+    of each mention's word is a literal path below it outside the projects folder, such as `/plugins/cache`."""
     config = os.path.dirname(owner_data_root())
-    folders = (re.escape(config), re.escape(os.path.realpath(config)), r'(?:~|\$\{?HOME\}?)/\.claude',
-               r'CLAUDE_CONFIG_DIR\}?')
-    plain = text.translate(str.maketrans('', '', "'\"\\"))
-    return OWNER_DATA_RULE if re.search(rf'(?:{"|".join(folders)})(?:/projects(?![\w.-])|/?(?![\w./-]))'
-                                        r'|\.claude/projects(?![\w.-])', plain) else None
+    folders = (re.escape(config), re.escape(os.path.realpath(config)), r'\.claude', r'CLAUDE_CONFIG_DIR\}?')
+    # Quoted and escaped whitespace stays inside its word once the quotes are gone.
+    plain = re.sub(r'''"[^"]*"|'[^']*'|\\.''', lambda part: re.sub(r'\s', '\0', part[0]), text)
+    plain = plain.translate(str.maketrans('', '', "'\"\\"))
+    for mention in re.finditer(rf'(?:{"|".join(folders)})(?![\w.-])', plain):
+        rest = re.split(r'[\s;&|<>()]', plain[mention.end():], maxsplit=1)[0]
+        while re.search(r'//|/\./|/\.$', rest):
+            rest = re.sub(r'//|/\./|/\.$', '/', rest)
+        if (not re.fullmatch(r'/[^*?[\]{}$`]+', rest) or rest.split('/')[1] == 'projects'
+                or re.search(r'(?:^|/)\.\.(?:/|$)', rest)
+                or any(owner_data_path_rule((base + rest).replace('\0', ' '), '/')
+                       for base in {config, os.path.expanduser('~/.claude')})):
+            return OWNER_DATA_RULE
+    return None
 
 
 def owner_data_denial(command, cwd):

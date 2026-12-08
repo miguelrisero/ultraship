@@ -1713,6 +1713,16 @@ class OwnerDataGuardTests(unittest.TestCase):
             'D=~/.claude; rm -rf "$D"/projects', f'D={self.home}/.claude/; rm -rf "$D"*',
             'rm -rf "$D" "${CLAUDE_CONFIG_DIR}/projects"'))
 
+    def test_a_config_folder_mention_beside_an_unresolved_target_fails_closed(self):
+        # Only a literal path below the config folder, outside the projects folder, keeps the mention harmless.
+        suffixes = ('//projects', '/./projects', '/pro*', '/p?ojects', '/[p]rojects', '/{projects,x}', '/$X',
+                    '/plugins/../projects', '', '/')
+        for folder in ('~/.claude', '$HOME/.claude', f'{self.home}/.claude'):
+            self.assert_refused([f'D={folder}{suffix}; rm -rf "$D"' for suffix in suffixes])
+        self.assert_refused(('cd ~ && rm -rf .claude//projects', 'cd ~ && D=.claude//projects && rm -rf "$D"'))
+        self.assert_passed(('echo x > "$D"; cat ~/.claude/settings.json',
+                            f'echo x > "$D"; cat {self.home}/.claude/plugins/cache/m/x.md'))
+
     def test_claude_config_dir_names_the_folder(self):
         config = self.home / 'config'
         (config / 'projects/-repo').mkdir(parents=True)
