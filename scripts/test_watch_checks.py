@@ -279,13 +279,36 @@ class WatchChecksTests(unittest.TestCase):
         self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
         self.assertIn('WATCH_CHECKS_IGNORE removed every required context', result.stdout)
 
-    def test_conflicted_pr_stops_the_wait(self):
+    def test_conflicted_pr_stops_the_wait_only_for_a_required_check_with_no_report(self):
+        outage = {'exit': 75, 'err': 'pr_state.py: gh: Server Error (HTTP 502)\n'}
         for mergeable, state, conflicted in (('CONFLICTING', 'DIRTY', True), ('MERGEABLE', 'DIRTY', True),
                                              ('CONFLICTING', 'UNKNOWN', True), ('UNKNOWN', 'UNKNOWN', False)):
+            def watch(snapshots, listed=(required('build'),), ready=None, **bounds):
+                return self.watch([snapshot(checks, draft=ready is None, ready=ready, mergeable=mergeable, state=state)
+                                   for checks in snapshots], listed, **bounds)
             with self.subTest(mergeable=mergeable, state=state):
-                result = self.watch([snapshot(mergeable=mergeable, state=state)])
-                self.assertEqual(result.returncode == 5, conflicted, result.stdout + result.stderr)
-                self.assertEqual('branch conflicts with main; CI will not start' in result.stdout, conflicted)
+                # No new run starts on a conflicting PR, so a check with no report exits 5 before the start timeout.
+                # So does a ready PR whose only run started as a draft and skipped a job.
+                draft_run = [check('pass', 'ci-gate', run=111),
+                             check('skipping', 'integration', run=111, required=False)]
+                for snapshots, listed, start, ready in (
+                        ([[]], [required('build')], '0', None), ([[]], [required('build')], '600', None),
+                        ([[check('pass', 'build')]], [required('build', 'lint')], '600', None),
+                        ([[]], [required()], '600', None), ([draft_run], [required('ci-gate')], '600', READY)):
+                    result = watch(snapshots, listed, ready=ready, start=start)
+                    self.assertEqual(result.returncode == 5, conflicted, result.stdout + result.stderr)
+                    self.assertEqual('branch conflicts with main; CI will not start' in result.stdout, conflicted)
+                # A reported pending check belongs to a run that still finishes, and a temporary read error retries.
+                green = 'head abc123\npass\tbuild\turl\n' + (
+                    'branch conflicts with main; the merge path must resolve it\n' if conflicted else '')
+                for snapshots, listed in (
+                        ([[check('pending', 'build')], [check('pass', 'build')]], [required('build')]),
+                        ([[check('pass', 'build')]], [outage, required('build')])):
+                    result = watch(snapshots, listed, start='600', timeout='600')
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                    self.assertEqual(result.stdout, green)
+                result = watch([[check('fail', 'build')]])
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
 
     def test_no_required_check_started_exits_2(self):
         result = self.watch([snapshot([check('pass', 'other', required=False)])])
