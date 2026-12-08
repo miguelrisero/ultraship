@@ -1769,9 +1769,12 @@ class OwnerDataGuardTests(unittest.TestCase):
         self.assert_refused(('X=/tmp; for i in 1 2; do D=$X; rm -rf "$D/projects"; X=~/.claude; done',
                              '; '.join(f'A=/tmp/{n}' for n in range(65)) + '; rm -rf "$A"',
                              '; '.join(f'A=/tmp/{n}; B={n}' for n in range(9)) + '; rm -rf "$A/$B"'))
-        # A name assigned before its first use holds only the assigned values.
+        # An unset name assigned before its first use holds only the assigned values.
         self.assert_passed(('D=/tmp/x; for f in a b; do rm -rf "$D/$f"; done',
                             'OUT=.scratch/logs; pytest > "$OUT/$(date +%s).log"'))
+        # A `VAR=x cmd` prefix leaves the environment value in cmd's own words.
+        self.assert_refused(('HOME=/tmp rm -rf "$HOME/.claude/projects"', 'HOME=/tmp rm -rf "$HOME"',
+                             'D=/tmp/x rm -rf "$D" "$HOME/.claude/projects"'))
 
     def test_claude_config_dir_names_the_folder(self):
         config = self.home / 'config'

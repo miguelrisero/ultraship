@@ -1446,7 +1446,7 @@ def owner_data_fields(pieces, names, pwd, split=True, ifs=False):
 
 def owner_data_names(command, pwd):
     """Map each name the command assigns anywhere (any scope, any position, `VAR=x cmd` prefixes included) to every
-    value it may hold; a use before the first assignment adds the environment value, or nothing when unset. None
+    value it may hold, with its environment value; an unset name is empty only for a use before its first. None
     marks a value with an unresolved expansion, `+=`, a name with no value, and a `for`, `select` or `read` name.
     Passes repeat until the value sets stop changing, so loop and function order cannot hide a value; a name over
     64 values or 4096 characters, such as `PATH=x:$PATH`, maps to the overflow mark.
@@ -1463,9 +1463,10 @@ def owner_data_names(command, pwd):
                              or SHELL_ASSIGNMENT.match(previous)):
             name = assignment[0].rstrip('+=')
             assignments.append((name, None if assignment[0].endswith('+=') else raw[assignment.end():]))
-            # A use before the first assignment runs sees the environment value, or nothing when unset.
-            names.setdefault(name, {os.environ.get(name, '')} if re.search(rf'\$\{{?{name}(?!\w)', text[:end])
-                             else set())
+            # A `VAR=x cmd` prefix leaves the environment value in cmd's own words; an unset name is empty only
+            # for a use before its first assignment.
+            names.setdefault(name, {os.environ[name]} if name in os.environ
+                             else {''} if re.search(rf'\$\{{?{name}(?!\w)', text[:end]) else set())
         elif previous in {'for', 'select'} or reader and re.fullmatch(r'[A-Za-z_]\w*', raw):
             names[raw] = None
         reader = reader or value == 'read'
