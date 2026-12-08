@@ -69,7 +69,7 @@ class ReviewerSearchTests(unittest.TestCase):
 
     def test_triage_and_verifiers_share_the_reviewer_search_boundary(self):
         cases = (
-            ('Grep', {'path': self.root + '/backend', 'glob': '!tests/mutation/**',
+            ('Grep', {'path': self.root + '/backend', 'glob': 'api/tests/mutation/**',
                       'pattern': 'identifier'}, 'cannot access explicit tests/mutation/'),
             ('Read', {'file_path': self.root + '/tests/mutation/x.txt'},
              'cannot access explicit tests/mutation/'),
@@ -260,23 +260,19 @@ class ReviewerSearchTests(unittest.TestCase):
                         self.assert_rule(tool, arguments, 'scope searches to an explicit path',
                                          cwd=self.root + '/src')
 
-    def test_a_search_root_with_a_protected_directory_is_denied_when_the_glob_can_reach_it(self):
-        for glob in ('tests/m*tion/**', 'tests/mut?tion/**', 'tests/[m]utation/**',
-                     'tests/**/x.py', 'tests/{mutation,unit}/**', 'tests/m*', '**'):
-            for tool, arguments in (
-                ('Grep', {'path': self.root + '/backend', 'glob': glob, 'pattern': 'identifier'}),
-                ('Glob', {'path': self.root + '/backend', 'pattern': glob}),
-            ):
-                with self.subTest(tool=tool, arguments=arguments):
-                    self.assert_protected(tool, arguments)
-        # A glob that cannot match any path under a row folder proceeds.
-        for glob in ('tests/test_search.py', 'backend/**/*.py'):
-            for tool, arguments in (
-                ('Grep', {'path': self.root + '/backend', 'glob': glob, 'pattern': 'identifier'}),
-                ('Glob', {'path': self.root + '/backend', 'pattern': glob}),
-            ):
-                with self.subTest(tool=tool, arguments=arguments):
-                    self.assertNotEqual(self.decision(tool, arguments).get('permissionDecision'), 'deny')
+    def test_a_search_root_with_a_protected_directory_excludes_it_from_grep_and_denies_glob(self):
+        # ripgrep applies the last matching glob, so the appended exclusion keeps row files out of any reviewer Grep.
+        for glob in ('tests/m*tion/**', 'tests/mut?tion/**', 'tests/[m]utation/**', 'tests/**/x.py', 'tests/m*', '**',
+                     'tests/test_search.py', 'backend/**/*.py'):
+            with self.subTest(tool='Grep', glob=glob):
+                decision = self.decision('Grep', {'path': self.root + '/backend', 'glob': glob, 'pattern': 'identifier'})
+                self.assertEqual(decision.get('permissionDecision'), 'allow', decision)
+                self.assertEqual(decision['updatedInput']['glob'], glob + ' ' + ultraship.ROW_EXCLUSION)
+            with self.subTest(tool='Glob', glob=glob):
+                self.assert_protected('Glob', {'path': self.root + '/backend', 'pattern': glob})
+        self.assert_protected('Grep', {'path': self.root + '/backend', 'glob': 'tests/{mutation,unit}/**',
+                                       'pattern': 'identifier'})
+        # From the tests folder itself the exclusion glob cannot name the row folder, so every search there is refused.
         for tool, arguments in (
             ('Grep', {'path': self.root + '/backend/api/tests', 'glob': '**/*.py', 'pattern': 'identifier'}),
             ('Grep', {'path': self.root + '/backend/api/tests', 'pattern': 'identifier'}),
@@ -342,14 +338,11 @@ class ReviewerSearchTests(unittest.TestCase):
         self.assertIn(self.root + '/src/node_modules/unit', visited)
         self.assertFalse(any('/.git' in path for path in visited))
 
-    def test_node_modules_protected_directory_denies_the_search(self):
+    def test_node_modules_rows_get_the_final_exclusion_and_deny_glob(self):
         Path(self.root, 'src/node_modules/vendor/tests/mutation').mkdir(parents=True)
-        for tool, arguments in (
-            ('Grep', {'path': self.root + '/src', 'glob': '**/*.py', 'pattern': 'identifier'}),
-            ('Glob', {'path': self.root + '/src', 'pattern': '**/*.py'}),
-        ):
-            with self.subTest(tool=tool, arguments=arguments):
-                self.assert_denied(tool, arguments)
+        decision = self.decision('Grep', {'path': self.root + '/src', 'glob': '**/*.py', 'pattern': 'identifier'})
+        self.assertEqual(decision['updatedInput']['glob'], '**/*.py ' + ultraship.ROW_EXCLUSION)
+        self.assert_denied('Glob', {'path': self.root + '/src', 'pattern': '**/*.py'})
 
     def test_exclusion_globs_check_the_actual_path_scope(self):
         for tool, arguments in (
@@ -470,9 +463,10 @@ class ReviewerSearchTests(unittest.TestCase):
                 self.assertEqual(decision.get('permissionDecision'), 'deny')
                 self.assertIn('cannot access explicit tests/mutation/', decision['permissionDecisionReason'])
 
-    def test_a_walk_that_finds_tests_mutation_denies_an_escaped_glob(self):
-        self.assert_protected('Grep', {'path': self.root + '/backend/api', 'glob': r'tests/mut\ation/**',
-                                       'pattern': 'identifier'})
+    def test_an_escaped_glob_above_rows_gets_the_final_exclusion(self):
+        decision = self.decision('Grep', {'path': self.root + '/backend/api', 'glob': r'tests/mut\ation/**',
+                                          'pattern': 'identifier'})
+        self.assertEqual(decision['updatedInput']['glob'], r'tests/mut\ation/** ' + ultraship.ROW_EXCLUSION)
 
     def test_a_link_named_tests_mutation_is_denied_by_its_typed_name(self):
         Path(self.root, 'linked/tests').mkdir(parents=True)
