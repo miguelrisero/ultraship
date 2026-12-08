@@ -27,11 +27,14 @@ class FakeGitHub:
     def __init__(self, behind=(), checks=(GREEN,), conflict=False, draft=False):
         self.head, self.behind, self.conflict, self.calls, self.merged = OLD, list(behind), conflict, [], False
         self.draft = draft
-        self.merge_limits, self.lands_before_limit = 0, False
+        self.merge_limits, self.lands_before_limit, self.failed_reads = 0, False, 0
         self.checks, self.reads = list(checks), 0  # each read takes the next check list; the last one repeats
 
     def snapshot(self, repo, number):
         self.reads += 1
+        if self.failed_reads:
+            self.failed_reads -= 1
+            return None
         checks = self.checks.pop(0) if len(self.checks) > 1 else self.checks[0]
         return {'state': 'MERGED' if self.merged else 'OPEN', 'isDraft': self.draft, 'headRefOid': self.head,
                 'baseRefName': 'main', 'mergeCommitOid': MERGED if self.merged else None,
@@ -197,10 +200,19 @@ class MergeLockTests(unittest.TestCase):
     def test_a_merge_that_landed_before_a_rate_limit_is_not_merged_again(self):
         fake = FakeGitHub()
         fake.merge_limits, fake.lands_before_limit = 1, True
-        code, out, err = self.run_main(fake, '66', '--repo', REPO)
+        with patch.object(merge_lock, 'rate_limit_reset', return_value=60):
+            code, out, err = self.run_main(fake, '66', '--repo', REPO)
         self.assertEqual((code, err), (0, ''))
         self.assertEqual(len([call for call in fake.calls if call[:2] == ('pr', 'merge')]), 1)
         self.assertIn(f'merged 66 {MERGED}', out)
+
+    def test_the_state_read_after_a_limit_retries_a_failed_read(self):
+        fake = FakeGitHub()
+        fake.merged, fake.failed_reads = True, 2
+        with patch.object(merge_lock, 'snapshot', fake.snapshot), patch.object(merge_lock.time, 'sleep'):
+            self.assertEqual(merge_lock.pr_state_after_limit(REPO, 66), 'MERGED')
+            fake.failed_reads = 5
+            self.assertIsNone(merge_lock.pr_state_after_limit(REPO, 66))
 
     def test_a_merge_refused_on_a_rate_limit_runs_again_after_the_reset(self):
         fake = FakeGitHub()

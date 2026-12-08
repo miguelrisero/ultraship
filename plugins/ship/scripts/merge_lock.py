@@ -200,6 +200,17 @@ def prepare(repo, number):
     return pr['baseRefName'], head
 
 
+def pr_state_after_limit(repo, number):
+    """The PR state, read up to 5 times a minute apart; None when no read succeeds."""
+    for attempt in range(5):  # bound: 5 reads
+        pr = snapshot(repo, number)
+        if pr is not None:
+            return pr['state']
+        if attempt < 4:
+            time.sleep(POLL)
+    return None
+
+
 def wait_ci(repo, number, head, required):
     """Return when every check at the head passed and every required check exists; raise on a failure."""
     deadline, missing = time.monotonic() + CI_LIMIT, required
@@ -242,11 +253,13 @@ def merge(repo, number, extra, required):
                     break
                 except RateLimited:
                     # gh pr merge makes several calls; the merge may have landed before a later one hit the limit.
-                    if (snapshot(repo, number) or {}).get('state') == 'MERGED':
-                        break
-                    if waited == RATE_LIMIT_WAITS:
-                        raise
+                    # The state read uses the same budget, so it runs after the reset wait.
                     wait_for_rate_limit()
+                    state = pr_state_after_limit(repo, number)
+                    if state == 'MERGED':
+                        break
+                    if state != 'OPEN' or waited == RATE_LIMIT_WAITS:
+                        raise
             for _ in range(5):  # bound: GitHub sets the merge commit within seconds of the merge
                 with contextlib.suppress(Stop):  # the merge succeeded; a failed read must not report a failure
                     commit = (snapshot(repo, number) or {}).get('mergeCommitOid')
