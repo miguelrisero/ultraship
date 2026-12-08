@@ -3,6 +3,7 @@
 import calendar
 import fnmatch
 from glob import escape as glob_escape, glob as glob_paths
+import itertools
 import json
 import os
 import posixpath
@@ -1363,39 +1364,70 @@ def owner_data_mentioned(command):
 OWNER_DATA_ASSIGNERS = {'export', 'local', 'declare', 'typeset', 'readonly'}
 
 
-def owner_data_expand(raw, names, pwd):
-    """Expand `~`, `$PWD`, set variables and the command's own resolved names in one shell word; return the word
-    and whether every expansion resolved. Unresolved expansions stay in the word as text."""
-    spans = single_quoted_spans(raw)
-    if spans is None:
-        return raw, False
-    found, missing = [], []
+OWNER_DATA_USE = re.compile(r'\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})')
 
-    def expand(use):
-        name = use[1] or use[2]
-        value = pwd if name == 'PWD' else names[name] if name in names else os.environ.get(name)
-        if value is None:
-            missing.append(name)
-            return use[0]
-        found.append(value)
-        return f'\x01{len(found) - 1}\x01'
-    parts = [(span, True) if quoted else (re.sub(r'\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})', expand, span), False)
-             for span, quoted in spans]
-    # An escape outside single quotes can hide an expansion or a quote, so the word stays unresolved.
-    complete = not missing and not any(re.search(r'[$`\\]', part) for part, quoted in parts if not quoted)
-    try:
-        words = shlex.split(''.join(part for part, _ in parts))
-    except ValueError:
-        return raw, False
-    if len(words) > 1:
-        return raw, False
-    word = re.sub('\x01(\\d+)\x01', lambda index: found[int(index[1])], words[0] if words else '')
-    return os.path.expanduser(word), complete
+
+def owner_data_pieces(raw):
+    """Split one shell word into literal characters and `(name, double_quoted)` uses of `$NAME` or `${NAME}`; None
+    for any other expansion, an escape outside single quotes, or an open quote."""
+    pieces, index, quote = [], 0, ''
+    while index < len(raw):
+        use = quote != "'" and OWNER_DATA_USE.match(raw, index)
+        if use:
+            pieces.append((use[1] or use[2], quote == '"'))
+            index = use.end()
+            continue
+        if quote != "'" and raw[index] in '$`\\':
+            return None
+        if raw[index] in '\'"' and quote in ('', raw[index]):
+            quote = '' if quote else raw[index]
+        else:
+            pieces.append(raw[index])
+        index += 1
+    return None if quote else pieces
+
+
+def owner_data_fields(raw, names, pwd, split=True):
+    """List the fields one shell word expands to, once for each combination of the values its names may hold. With
+    `split`, an expansion outside double quotes splits on spaces, tabs and newlines. None when a name cannot be
+    resolved or the word has more than 64 combinations.
+    shortcut: a name set by read, for, select or a command substitution stays unresolved, so a path split through
+    such a name passes when the command never names the config folder; upgrade with a read-only sandbox mount."""
+    pieces = owner_data_pieces(raw)
+    if pieces is None:
+        return None
+    uses = sorted({piece[0] for piece in pieces if isinstance(piece, tuple)})
+    choices = []
+    for name in uses:
+        values = names[name] if name in names else ({pwd} if pwd else None) if name == 'PWD' else (
+            {os.environ[name]} if name in os.environ else None)
+        if values is None:
+            return None
+        choices.append(sorted(values))
+    combinations = list(itertools.islice(itertools.product(*choices), 65))
+    if len(combinations) > 64:
+        return None
+    results = []
+    for combination in combinations:
+        value_of, fields, splits = dict(zip(uses, combination)), [''], False
+        for piece in pieces:
+            if isinstance(piece, str):
+                fields[-1] += piece
+            elif piece[1] or not split:
+                fields[-1] += value_of[piece[0]]
+            else:
+                first, *rest = re.split(r'[ \t\n]+', value_of[piece[0]])
+                fields[-1] += first
+                fields += rest
+                splits = True
+        results.append([os.path.expanduser(field) for field in fields if field or not splits])
+    return results
 
 
 def owner_data_names(command, pwd):
-    """Map each name the command assigns, in order, to its resolved value. None marks a value with an unresolved
-    expansion, `+=`, a second different value, and a `for`, `select` or `read` name."""
+    """Map each name the command assigns anywhere (any scope, any position, `VAR=x cmd` prefixes included) to every
+    value it may hold, with its environment value. None marks a value with an unresolved expansion, `+=`, and a
+    `for`, `select` or `read` name. A value uses the values its names hold at that point in the text."""
     names, previous, reader = {}, ';', False
     separators = {';', '&', '|', '(', ')', '`', '\n'}
     for raw, value, _, _ in shell_without_redirections(shell_raw_words(shell_without_heredoc_bodies(command))):
@@ -1404,10 +1436,11 @@ def owner_data_names(command, pwd):
             reader = False
         elif assignment and (previous in separators | SHELL_COMMAND_PREFIXES | OWNER_DATA_ASSIGNERS
                              or SHELL_ASSIGNMENT.match(previous)):
-            word, complete = owner_data_expand(raw[assignment.end():], names, pwd)
             name = assignment[0].rstrip('+=')
-            resolved = word if complete and not assignment[0].endswith('+=') else None
-            names[name] = resolved if names.get(name, resolved) == resolved else None
+            results = None if assignment[0].endswith('+=') else owner_data_fields(
+                raw[assignment.end():], names, pwd, split=False)
+            known = names.get(name, {os.environ[name]} if name in os.environ else set())
+            names[name] = None if known is None or results is None else known | {fields[0] for fields in results}
         elif previous in {'for', 'select'} or reader and re.fullmatch(r'[A-Za-z_]\w*', raw):
             names[raw] = None
         reader = reader or value == 'read'
@@ -1431,18 +1464,19 @@ def owner_data_denial(command, cwd):
         return OWNER_DATA_RULE if mentioned else None
     for raw, value, removes in targets:
         bare = expansion_text(raw)
-        word, complete = (owner_data_expand(raw, names, pwd) if '$' in bare or '`' in bare
-                          else (os.path.expanduser(value), True))
-        if not complete or cd_inside and not word.startswith('/'):
+        expanded = '$' in bare or '`' in bare
+        combinations = owner_data_fields(raw, names, pwd) if expanded else [[os.path.expanduser(value)]]
+        fields = None if combinations is None else [field for fields in combinations for field in fields]
+        if fields is None or cd_inside and not all(field.startswith('/') for field in fields):
             # An expansion the hook cannot resolve can hold any path, so only the literal start bounds the word.
-            literal = re.split(r'[$`*?[{]', word, maxsplit=1)[0]
-            rule = OWNER_DATA_RULE if mentioned or not cd_inside and not word.startswith(('$', '`')) and (
-                owner_data_path_rule(literal, cwd, partial=True)) else None
-        elif unresolved_shell_word(bare):
-            rule = glob_write_rule(word, cwd, lambda path, cwd: owner_data_path_rule(path, cwd, removes),
-                                   lambda _: None)
+            start = os.path.expanduser(os.path.expandvars(value))
+            rule = OWNER_DATA_RULE if mentioned or not cd_inside and not start.startswith(('$', '`')) and (
+                owner_data_path_rule(re.split(r'[$`*?[{]', start, maxsplit=1)[0], cwd, partial=True)) else None
         else:
-            rule = owner_data_path_rule(word, cwd, removes)
+            rule = next(filter(None, (
+                glob_write_rule(field, cwd, lambda path, cwd: owner_data_path_rule(path, cwd, removes), lambda _: None)
+                if (re.search(r'[*?[{]', field) if expanded else unresolved_shell_word(bare))
+                else owner_data_path_rule(field, cwd, removes) for field in fields)), None)
         if rule:
             return rule
     return None

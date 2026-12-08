@@ -1726,6 +1726,13 @@ class OwnerDataGuardTests(unittest.TestCase):
                              'rm -rf ~/.claude/plugins/cache/m/ship/$VERSION', 'echo x > "$out"; ls ~/.claude'))
         self.assert_passed(('cat ~/.claude/settings.json > /tmp/out', 'cp ~/.claude/settings.json /tmp/settings.json'))
 
+    def test_every_value_a_name_may_hold_and_every_split_field_is_checked(self):
+        self.assert_refused(('A=~/.claude/projects; ( A=/tmp/x ); rm -rf "$A"',
+                             'A=/tmp/x; A=~/.claude/projects true; rm -rf "$A"',
+                             f'A="/tmp/x {self.home}/.cla"; B="ude/projects"; rm -rf $A$B',
+                             f'A="/tmp/x {self.home}/.claude/pro*"; rm -rf $A'))
+        self.assert_passed(('D=/tmp/x; rm -rf "$D"', 'A="/tmp/x /tmp/y"; rm -rf $A'))
+
     def test_claude_config_dir_names_the_folder(self):
         config = self.home / 'config'
         (config / 'projects/-repo').mkdir(parents=True)
