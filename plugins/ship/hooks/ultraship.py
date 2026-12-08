@@ -1352,13 +1352,14 @@ def owner_data_path_rule(path, cwd, removes=False, partial=False):
 
 
 def owner_data_text_rule(text):
-    """Fail closed for a target the hook cannot resolve when the command names the projects folder or a folder
-    that holds it."""
+    """Fail closed for a target the hook cannot resolve when the command names the projects folder or the config
+    folder alone; a path below the config folder elsewhere, such as `~/.claude/plugins/cache`, names neither."""
     config = os.path.dirname(owner_data_root())
-    names = (re.escape(config), re.escape(os.path.realpath(config)), r'(?:~|\$\{?HOME\}?)/\.claude',
-             r'\.claude/projects', 'CLAUDE_CONFIG_DIR')
+    folders = (re.escape(config), re.escape(os.path.realpath(config)), r'(?:~|\$\{?HOME\}?)/\.claude',
+               r'CLAUDE_CONFIG_DIR\}?')
     plain = text.translate(str.maketrans('', '', "'\"\\"))
-    return OWNER_DATA_RULE if re.search(rf'(?:{"|".join(names)})(?![\w.-])', plain) else None
+    return OWNER_DATA_RULE if re.search(rf'(?:{"|".join(folders)})(?:/projects(?![\w.-])|/?(?![\w./-]))'
+                                        r'|\.claude/projects(?![\w.-])', plain) else None
 
 
 def owner_data_denial(command, cwd):

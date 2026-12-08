@@ -1709,7 +1709,9 @@ class OwnerDataGuardTests(unittest.TestCase):
             'f=~/.claude/projects/-repo/session/tool-results/out.txt; rm -f "$f"',
             'rm -f $(ls -d ~/.claude/projects/*/session/tool-results/*)',
             'ls ~/.claude/projects/-repo/session/tool-results/* | xargs rm -f', 'rm -rf ~/.claude/$NAME',
-            'cd ~/.claude/projects/-repo/session && rm -rf tool-results', 'echo x > ~/.claude/projects/$NAME'))
+            'cd ~/.claude/projects/-repo/session && rm -rf tool-results', 'echo x > ~/.claude/projects/$NAME',
+            'D=~/.claude; rm -rf "$D"/projects', f'D={self.home}/.claude/; rm -rf "$D"*',
+            'rm -rf "$D" "${CLAUDE_CONFIG_DIR}/projects"'))
 
     def test_claude_config_dir_names_the_folder(self):
         config = self.home / 'config'
@@ -1732,6 +1734,14 @@ class OwnerDataGuardTests(unittest.TestCase):
         self.assert_passed(('rm -rf build', 'rm -f "$out"', 'echo x > "$out"', 'make test 2>&1 | tail -5',
                             'rm -rf ~/.claude/plugins/cache/m/ship/$VERSION', "find . -name '*.pyc' -delete",
                             'rm -rf "$TMPDIR/x"', 'cp x ~/', 'mv x ~/.claude/', 'cd /tmp && rm -rf build'))
+        # A live Slack reply: an unresolved `$D` target beside a plugin cache path below the config folder.
+        reply = ('D=/tmp/bc-b8fed386cf1140feb14f425e6331ee41; mkdir -p $D; printf \'%s\\n\' "good call!" '
+                 '> $D/khuong-ci-wait.txt; S=/home/miguel/.claude/plugins/cache/better-plugin/chief-of-chiefs/2.1.23/'
+                 'skills/run/scripts; COC_CONFIG=/home/miguel/.vk-worktrees/.bettercoding-workspaces/'
+                 'b8fe-chief-coc-27-oct/.scratch/coc/config.json python3 $S/slack_post.py --channel C0AJ7696W1F '
+                 '--thread-ts 1796441543.479069 --text-file $D/khuong-ci-wait.txt')
+        self.assert_passed((reply, reply.replace('/home/miguel', str(self.home)),
+                            reply.replace('/home/miguel', '~'), 'echo x > "$out"; ls "$CLAUDE_CONFIG_DIR"/plugins'))
 
     def test_write_and_edit_tools_are_not_changed(self):
         memory = str(self.home / '.claude/projects/-repo/memory/MEMORY.md')
