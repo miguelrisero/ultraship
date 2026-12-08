@@ -1434,7 +1434,8 @@ def owner_data_names(command, pwd):
     """Map each name the command assigns anywhere (any scope, any position, `VAR=x cmd` prefixes included) to every
     value it may hold, with its environment value. None marks a value with an unresolved expansion, `+=`, a name
     with no value, and a `for`, `select` or `read` name. Passes repeat until the value sets stop changing, so loop
-    and function order cannot hide a value; a name over 64 values, such as `PATH=x:$PATH`, maps to the overflow mark.
+    and function order cannot hide a value; a name over 64 values or 4096 characters, such as `PATH=x:$PATH`, maps
+    to the overflow mark.
     shortcut: the guard stops accidental deletes; deliberate obfuscation through eval, read, IFS, command
     substitution or similar is out of scope, and only a read-only sandbox mount of the folder stops it."""
     assignments, names, previous, reader = [], {}, ';', False
@@ -1465,7 +1466,8 @@ def owner_data_names(command, pwd):
                 grown = None if results is None else names[name] | {fields[0] for fields in results}
             except OverflowError:
                 grown = OWNER_DATA_OVERFLOW
-            if grown not in (None, OWNER_DATA_OVERFLOW) and len(grown) > 64:
+            # `PATH=$PATH:$PATH` doubles each pass; past Linux PATH_MAX (4096) a value names no path anyway.
+            if grown not in (None, OWNER_DATA_OVERFLOW) and (len(grown) > 64 or any(len(v) > 4096 for v in grown)):
                 grown = OWNER_DATA_OVERFLOW
             changed = changed or grown != names[name]
             names[name] = grown

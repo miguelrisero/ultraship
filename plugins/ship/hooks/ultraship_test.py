@@ -1766,7 +1766,7 @@ class OwnerDataGuardTests(unittest.TestCase):
         self.assert_passed(('rm -rf build', 'rm -f "$out"', 'echo x > "$out"', 'make test 2>&1 | tail -5',
                             "find . -name '*.pyc' -delete", 'rm -rf "$TMPDIR/x"', 'cp x ~/', 'mv x ~/.claude/',
                             'cd /tmp && rm -rf build', 'D=/tmp/x; rm -rf "$D/y"', 'export D=/tmp/x && rm -rf "$D"/y',
-                            'cd /tmp && D=/tmp/x && rm -rf "$D"'))
+                            'cd /tmp && D=/tmp/x && rm -rf "$D"', 'PATH="$HOME:$PATH:${PATH}:/x" make -e x > /tmp/log'))
         # A live Slack reply: an unresolved `$D` target beside a plugin cache path below the config folder.
         reply = ('D=/tmp/bc-b8fed386cf1140feb14f425e6331ee41; mkdir -p $D; printf \'%s\\n\' "good call!" '
                  '> $D/khuong-ci-wait.txt; S=/home/miguel/.claude/plugins/cache/better-plugin/chief-of-chiefs/2.1.23/'
