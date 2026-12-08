@@ -1714,14 +1714,17 @@ class OwnerDataGuardTests(unittest.TestCase):
             'rm -rf "$D" "${CLAUDE_CONFIG_DIR}/projects"'))
 
     def test_a_config_folder_mention_beside_an_unresolved_target_fails_closed(self):
-        # Only a literal path below the config folder, outside the projects folder, keeps the mention harmless.
+        # The hook resolves `D=...` through to the projects folder, or refuses the target it cannot resolve.
         suffixes = ('//projects', '/./projects', '/pro*', '/p?ojects', '/[p]rojects', '/{projects,x}', '/$X',
                     '/plugins/../projects', '', '/')
         for folder in ('~/.claude', '$HOME/.claude', f'{self.home}/.claude'):
             self.assert_refused([f'D={folder}{suffix}; rm -rf "$D"' for suffix in suffixes])
         self.assert_refused(('cd ~ && rm -rf .claude//projects', 'cd ~ && D=.claude//projects && rm -rf "$D"'))
-        self.assert_passed(('echo x > "$D"; cat ~/.claude/settings.json',
-                            f'echo x > "$D"; cat {self.home}/.claude/plugins/cache/m/x.md'))
+        self.assert_refused(('D=~/.claude/plugins; rm -rf "$D/../projects"', 'rm -rf "$(echo ~/.claude)/projects"',
+                             'rm -rf $(echo ~/.claude)/projects', 'for d in ~/.claude/*; do rm -rf "$d"; done',
+                             'ls ~/.claude | while read -r d; do rm -rf "$d"; done',
+                             'rm -rf ~/.claude/plugins/cache/m/ship/$VERSION', 'echo x > "$out"; ls ~/.claude'))
+        self.assert_passed(('cat ~/.claude/settings.json > /tmp/out', 'cp ~/.claude/settings.json /tmp/settings.json'))
 
     def test_claude_config_dir_names_the_folder(self):
         config = self.home / 'config'
@@ -1742,16 +1745,16 @@ class OwnerDataGuardTests(unittest.TestCase):
 
     def test_ordinary_writes_outside_the_folder_pass(self):
         self.assert_passed(('rm -rf build', 'rm -f "$out"', 'echo x > "$out"', 'make test 2>&1 | tail -5',
-                            'rm -rf ~/.claude/plugins/cache/m/ship/$VERSION', "find . -name '*.pyc' -delete",
-                            'rm -rf "$TMPDIR/x"', 'cp x ~/', 'mv x ~/.claude/', 'cd /tmp && rm -rf build'))
+                            "find . -name '*.pyc' -delete", 'rm -rf "$TMPDIR/x"', 'cp x ~/', 'mv x ~/.claude/',
+                            'cd /tmp && rm -rf build', 'D=/tmp/x; rm -rf "$D/y"', 'export D=/tmp/x && rm -rf "$D"/y',
+                            'cd /tmp && D=/tmp/x && rm -rf "$D"'))
         # A live Slack reply: an unresolved `$D` target beside a plugin cache path below the config folder.
         reply = ('D=/tmp/bc-b8fed386cf1140feb14f425e6331ee41; mkdir -p $D; printf \'%s\\n\' "good call!" '
                  '> $D/khuong-ci-wait.txt; S=/home/miguel/.claude/plugins/cache/better-plugin/chief-of-chiefs/2.1.23/'
                  'skills/run/scripts; COC_CONFIG=/home/miguel/.vk-worktrees/.bettercoding-workspaces/'
                  'b8fe-chief-coc-27-oct/.scratch/coc/config.json python3 $S/slack_post.py --channel C0AJ7696W1F '
                  '--thread-ts 1796441543.479069 --text-file $D/khuong-ci-wait.txt')
-        self.assert_passed((reply, reply.replace('/home/miguel', str(self.home)),
-                            reply.replace('/home/miguel', '~'), 'echo x > "$out"; ls "$CLAUDE_CONFIG_DIR"/plugins'))
+        self.assert_passed((reply, reply.replace('/home/miguel', str(self.home)), reply.replace('/home/miguel', '~')))
 
     def test_write_and_edit_tools_are_not_changed(self):
         memory = str(self.home / '.claude/projects/-repo/memory/MEMORY.md')
