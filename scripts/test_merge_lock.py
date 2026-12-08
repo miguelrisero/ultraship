@@ -27,6 +27,7 @@ class FakeGitHub:
     def __init__(self, behind=(), checks=(GREEN,), conflict=False, draft=False):
         self.head, self.behind, self.conflict, self.calls, self.merged = OLD, list(behind), conflict, [], False
         self.draft = draft
+        self.merge_limits, self.lands_before_limit = 0, False
         self.checks, self.reads = list(checks), 0  # each read takes the next check list; the last one repeats
 
     def snapshot(self, repo, number):
@@ -37,7 +38,7 @@ class FakeGitHub:
                 'checks': [{'name': name, 'bucket': bucket, 'status': 'COMPLETED', 'conclusion': bucket.upper()}
                            for name, bucket in checks]}
 
-    def gh(self, *args):
+    def gh(self, *args, retry=True):
         self.calls.append(args)
         joined = ' '.join(args)
         if '/compare/' in joined:
@@ -48,6 +49,10 @@ class FakeGitHub:
             self.head = NEW
             return '{}'
         if args[:2] == ('pr', 'merge'):
+            if self.merge_limits:
+                self.merge_limits -= 1
+                self.merged = self.merged or self.lands_before_limit
+                raise merge_lock.RateLimited('gh pr merge failed: GraphQL: API rate limit exceeded')
             self.merged = True
             return ''
         raise AssertionError(f'unexpected gh call {args}')
@@ -165,9 +170,46 @@ class MergeLockTests(unittest.TestCase):
         with patch.object(merge_lock.subprocess, 'run', return_value=limited) as run, \
                 patch.object(merge_lock, 'rate_limit_reset', return_value=0), \
                 patch.object(merge_lock.time, 'sleep'), redirect_stdout(io.StringIO()), \
-                self.assertRaisesRegex(merge_lock.Stop, 'rate limit'):
+                self.assertRaisesRegex(merge_lock.RateLimited, 'rate limit'):
             merge_lock.gh('api', 'x')
         self.assertEqual(run.call_count, merge_lock.RATE_LIMIT_WAITS + 1)
+        # A check named after rate limits is not a limit.
+        named = subprocess.CompletedProcess([], 1, '', 'gh: required check "rate limit tests" failed\n')
+        with patch.object(merge_lock.subprocess, 'run', return_value=named) as run, \
+                self.assertRaises(merge_lock.Stop) as stop:
+            merge_lock.gh('api', 'x')
+        self.assertNotIsInstance(stop.exception, merge_lock.RateLimited)
+        self.assertEqual(run.call_count, 1)
+
+    def test_the_reset_wait_follows_the_spent_budget(self):
+        def answer(reset):
+            return patch.object(merge_lock.subprocess, 'run',
+                                return_value=subprocess.CompletedProcess([], 0, reset, ''))
+        with answer(''):  # no budget spent: a secondary limit
+            self.assertEqual(merge_lock.rate_limit_reset(), 60)
+        with answer(f'{int(time.time()) + 600}\n'):
+            self.assertAlmostEqual(merge_lock.rate_limit_reset(), 600, delta=5)
+        with answer(f'{int(time.time()) + 9 * 3600}\n'):
+            self.assertEqual(merge_lock.rate_limit_reset(), 65 * 60)
+        with answer(f'{int(time.time()) - 30}\n'):
+            self.assertEqual(merge_lock.rate_limit_reset(), 60)
+
+    def test_a_merge_that_landed_before_a_rate_limit_is_not_merged_again(self):
+        fake = FakeGitHub()
+        fake.merge_limits, fake.lands_before_limit = 1, True
+        code, out, err = self.run_main(fake, '66', '--repo', REPO)
+        self.assertEqual((code, err), (0, ''))
+        self.assertEqual(len([call for call in fake.calls if call[:2] == ('pr', 'merge')]), 1)
+        self.assertIn(f'merged 66 {MERGED}', out)
+
+    def test_a_merge_refused_on_a_rate_limit_runs_again_after_the_reset(self):
+        fake = FakeGitHub()
+        fake.merge_limits = 1
+        with patch.object(merge_lock, 'rate_limit_reset', return_value=60):
+            code, out, err = self.run_main(fake, '66', '--repo', REPO)
+        self.assertEqual((code, err), (0, ''))
+        self.assertEqual(len([call for call in fake.calls if call[:2] == ('pr', 'merge')]), 2)
+        self.assertIn('rate limit is reached', out)
 
 
 if __name__ == '__main__':

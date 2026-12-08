@@ -33,6 +33,13 @@ class Stop(Exception):
     """Ends the run with one plain line that says why."""
 
 
+class RateLimited(Stop):
+    """GitHub refused a gh call on its API rate limit."""
+
+
+RATE_LIMIT = re.compile(r'(?:secondary|API) rate limit', re.I)
+
+
 def state_dir():
     return Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'ship'
 
@@ -56,20 +63,33 @@ def config():
 
 
 def rate_limit_reset():
-    """Seconds until the GitHub REST limit resets, at most 65 minutes; reading it costs no quota."""
+    """Seconds to wait for the GitHub API: until the reset of a spent REST or GraphQL budget, at most 65 minutes,
+    or 60 seconds for a secondary limit, which leaves both budgets unspent. Reading the limits costs no quota."""
     try:
-        reset = subprocess.run(['gh', 'api', 'rate_limit', '--jq', '.resources.core.reset'],
-                               capture_output=True, text=True, timeout=60).stdout
-        return max(0, min(int(reset.strip()) - time.time(), 65 * 60))
-    except (OSError, subprocess.TimeoutExpired, ValueError):
-        return 15 * 60
+        reset = subprocess.run(
+            ['gh', 'api', 'rate_limit', '--jq',
+             '[.resources.core, .resources.graphql] | map(select(.remaining == 0) | .reset) | max // empty'],
+            capture_output=True, text=True, timeout=60).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return 60
+    try:
+        return max(60, min(int(reset) - time.time(), 65 * 60)) if reset else 60
+    except ValueError:
+        return 60
 
 
-def gh(*args):
+def wait_for_rate_limit():
+    pause = rate_limit_reset() + 5
+    print(f'the GitHub API rate limit is reached; waiting {int(pause // 60)} min for its reset', flush=True)
+    time.sleep(pause)
+    return pause
+
+
+def gh(*args, retry=True):
     """Run one gh command with an argv list and return its stdout; the tests replace this function.
 
     A rate-limit refusal waits for the reset and runs the command again: every session on the host shares the
-    owner's API budget, and the run keeps its lock while it waits.
+    owner's API budget, and the run keeps its lock while it waits. `retry=False` raises RateLimited at once.
     """
     for waited in range(RATE_LIMIT_WAITS + 1):
         try:
@@ -80,11 +100,11 @@ def gh(*args):
             return result.stdout
         lines = (result.stderr or result.stdout).strip().splitlines()
         reason = lines[-1] if lines else f'exit {result.returncode}'
-        if 'rate limit' not in (result.stderr or '').lower() or waited == RATE_LIMIT_WAITS:
+        if not RATE_LIMIT.search(result.stderr or ''):
             raise Stop(f'gh {" ".join(args[:2])} failed: {reason}')
-        pause = rate_limit_reset() + 5
-        print(f'the GitHub API rate limit is reached; waiting {int(pause // 60)} min for its reset', flush=True)
-        time.sleep(pause)
+        if not retry or waited == RATE_LIMIT_WAITS:
+            raise RateLimited(f'gh {" ".join(args[:2])} failed: {reason}')
+        wait_for_rate_limit()
     raise AssertionError('unreachable')
 
 
@@ -124,7 +144,7 @@ def host_lock(repo, number):
     holder = Path(f'{path}.holder')
     with open(path, 'a') as handle:
         started, report = time.monotonic(), 0
-        while True:  # bound: waits for the holder, which ends after at most 4 CI waits of 75 minutes or dies
+        while True:  # bound: waits for the holder, which ends after its CI and rate-limit waits, or dies
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
@@ -183,9 +203,13 @@ def prepare(repo, number):
 def wait_ci(repo, number, head, required):
     """Return when every check at the head passed and every required check exists; raise on a failure."""
     deadline, missing = time.monotonic() + CI_LIMIT, required
-    while True:  # bound: the 75-minute deadline below
+    while True:  # bound: the 75-minute deadline below, moved only by rate-limit waits
         pr = snapshot(repo, number)
         if pr is None:
+            # pr_state.py reports a rate limit as a temporary error; a reset wait does not count as CI time.
+            pause = rate_limit_reset()
+            if pause > POLL:
+                deadline += wait_for_rate_limit()
             print('retrying the CI read after a temporary error', flush=True)
         else:
             if pr['headRefOid'] != head:
@@ -212,7 +236,17 @@ def merge(repo, number, extra, required):
         print(f'waiting for CI at {head}', flush=True)
         wait_ci(repo, number, head, required)
         if not behind(repo, base, head):
-            gh('pr', 'merge', number, '-R', repo, '--merge', '--match-head-commit', head, *extra)
+            for waited in range(RATE_LIMIT_WAITS + 1):
+                try:
+                    gh('pr', 'merge', number, '-R', repo, '--merge', '--match-head-commit', head, *extra, retry=False)
+                    break
+                except RateLimited:
+                    # gh pr merge makes several calls; the merge may have landed before a later one hit the limit.
+                    if (snapshot(repo, number) or {}).get('state') == 'MERGED':
+                        break
+                    if waited == RATE_LIMIT_WAITS:
+                        raise
+                    wait_for_rate_limit()
             for _ in range(5):  # bound: GitHub sets the merge commit within seconds of the merge
                 with contextlib.suppress(Stop):  # the merge succeeded; a failed read must not report a failure
                     commit = (snapshot(repo, number) or {}).get('mergeCommitOid')

@@ -76,7 +76,7 @@ The hook then refuses a direct merge to `acme/app` and names this command:
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/merge_lock.py" <PR number> --repo acme/app [-- <gh pr merge flags, e.g. --admin>]
 ```
 
-Run it in the background. It waits for the lock of the repository and prints the holder once a minute. With the lock, it refuses a draft and updates the branch from its base through the GitHub API. It then waits up to 75 minutes until every check at the head passed and every required check of the config line exists, and merges with `--merge --match-head-commit`. When GitHub refuses a call on the API rate limit, the run keeps the lock, waits for the reset and continues. It prints `merged <PR> <merge commit>`, or one line with the cause of a failure.
+Run it in the background. It waits for the lock of the repository and prints the holder once a minute. With the lock, it refuses a draft and updates the branch from its base through the GitHub API. It then waits up to 75 minutes of CI until every check at the head passed and every required check of the config line exists, and merges with `--merge --match-head-commit`. When GitHub refuses a call on the API rate limit, the run keeps the lock, waits for the reset (a minute for a secondary limit) and continues; that wait does not count as CI time. It prints `merged <PR> <merge commit>`, or one line with the cause of a failure.
 
 Each lock is a file in `${XDG_STATE_HOME:-~/.local/state}/ship/merge-lock.d/`, and the holder is in `<lock>.holder`. The OS releases the lock when the run ends, also after a crash. A repository without a config line has no hook route.
 
