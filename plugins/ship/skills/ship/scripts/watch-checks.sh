@@ -181,6 +181,8 @@ while :; do # bound: the start and remaining deadlines exit the loop
       fi
     else
       [ -n "$rows" ] || missing=1
+      # GitHub starts no ready-state run on a conflicting PR, so a draft-era run that skipped a job never counts.
+      [ -z "$conflict" ] || [ ! -s "$skips" ] || missing=1
       reported="$(cut -f2 <<<"$rows")"
       while IFS= read -r name; do
         if [ -n "$name" ] && ! grep -Fxq -- "$name" <<<"$reported"; then
