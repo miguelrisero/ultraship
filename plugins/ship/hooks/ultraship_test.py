@@ -1775,6 +1775,11 @@ class OwnerDataGuardTests(unittest.TestCase):
         # A `VAR=x cmd` prefix leaves the environment value in cmd's own words.
         self.assert_refused(('HOME=/tmp rm -rf "$HOME/.claude/projects"', 'HOME=/tmp rm -rf "$HOME"',
                              'D=/tmp/x rm -rf "$D" "$HOME/.claude/projects"'))
+        # An unset name stays empty unless a plain top-level assignment runs first, so `"$D"/*` can be `/*`.
+        self.assert_refused(('D=/tmp/build rm -rf "$D"/*', 'D=/tmp/build make; rm -rf "$D"/*',
+                             '[ -n "$CI" ] && D=/tmp/ci; rm -rf "$D"/*', '(D=/tmp/build; make); rm -rf "$D"/*',
+                             'if [ -n "$CI" ]; then make; D=/tmp/ci; fi; rm -rf "$D"/*',
+                             '`D=/tmp/build`; rm -rf "$D"/*'))
 
     def test_claude_config_dir_names_the_folder(self):
         config = self.home / 'config'

@@ -1446,31 +1446,54 @@ def owner_data_fields(pieces, names, pwd, split=True, ifs=False):
 
 def owner_data_names(command, pwd):
     """Map each name the command assigns anywhere (any scope, any position, `VAR=x cmd` prefixes included) to every
-    value it may hold, with its environment value; an unset name is empty only for a use before its first. None
+    value it may hold, with its environment value. An unset name also holds the empty value unless a plain
+    statement assigns it before its first use: `D=x;` at top level, outside any group, block or condition. None
     marks a value with an unresolved expansion, `+=`, a name with no value, and a `for`, `select` or `read` name.
     Passes repeat until the value sets stop changing, so loop and function order cannot hide a value; a name over
     64 values or 4096 characters, such as `PATH=x:$PATH`, maps to the overflow mark.
     shortcut: the guard stops accidental deletes; deliberate obfuscation through eval, read, IFS, command
     substitution or similar is out of scope, and only a read-only sandbox mount of the folder stops it."""
-    assignments, names, previous, reader = [], {}, ';', False
+    assignments, names, plain, previous, reader = [], {}, {}, ';', False
     separators = {';', '&', '|', '(', ')', '`', '\n'}
     text = shell_without_heredoc_bodies(command)
-    for raw, value, _, end in shell_without_redirections(shell_raw_words(text)):
+    tokens = shell_raw_words(text)
+    positions, words = shell_command_positions(tokens), list(shell_without_redirections(tokens))
+    parens, blocks, backtick = 0, 0, False
+    for index, (raw, value, start, end) in enumerate(words):
         assignment = SHELL_ASSIGNMENT.match(raw)
+        backtick = backtick != (raw == '`')
+        parens = max(parens + (raw == '(') - (raw == ')'), 0)
+        if start in positions:
+            blocks = max(blocks + (value in {'if', 'case', 'while', 'until', 'for', 'select', '{'})
+                         - (value in {'fi', 'esac', 'done', '}'}), 0)
         if raw in separators:
             reader = False
         elif assignment and (previous in separators | SHELL_COMMAND_PREFIXES | OWNER_DATA_ASSIGNERS
                              or SHELL_ASSIGNMENT.match(previous)):
             name = assignment[0].rstrip('+=')
             assignments.append((name, None if assignment[0].endswith('+=') else raw[assignment.end():]))
-            # A `VAR=x cmd` prefix leaves the environment value in cmd's own words; an unset name is empty only
-            # for a use before its first assignment.
-            names.setdefault(name, {os.environ[name]} if name in os.environ
-                             else {''} if re.search(rf'\$\{{?{name}(?!\w)', text[:end]) else set())
+            # A `VAR=x cmd` prefix leaves the environment value in cmd's own words.
+            names.setdefault(name, {os.environ[name]} if name in os.environ else set())
+            # A plain statement always runs in this shell: top level, after `;` or a newline, with no command word.
+            before, after = index, index + 1
+            while before and (SHELL_ASSIGNMENT.match(words[before - 1][0])
+                              or words[before - 1][1] in OWNER_DATA_ASSIGNERS):
+                before -= 1
+            while after < len(words) and SHELL_ASSIGNMENT.match(words[after][0]):
+                after += 1
+            if (not (parens or blocks or backtick) and (not before or words[before - 1][0] in {';', '\n'})
+                    and (after == len(words) or words[after][0] in {';', '\n'}
+                         or ''.join(word[0] for word in words[after:after + 2]) in {'&&', '||'})):
+                plain.setdefault(name, end)
         elif previous in {'for', 'select'} or reader and re.fullmatch(r'[A-Za-z_]\w*', raw):
             names[raw] = None
         reader = reader or value == 'read'
         previous = raw
+    for name, values in names.items():
+        # An unset name is empty until a plain assignment runs before its first use.
+        if values is not None and name not in os.environ and (
+                name not in plain or re.search(rf'\$\{{?{name}(?!\w)', text[:plain[name]])):
+            values.add('')
     changed = True
     while changed:  # bound: value sets only grow, and each stops at 64 values
         changed = False
@@ -1493,10 +1516,16 @@ def owner_data_names(command, pwd):
 def owner_data_denial(command, cwd):
     """Name the owner data rule when a Bash command writes, truncates, moves away or deletes a path in the projects
     folder. A target whose names hold more than 64 values or combinations, or a field over 4096 characters, is
-    refused. The chief-of-chiefs transcripts mirror keeps the data of a deleted transcript.
+    refused. The chief-of-chiefs transcripts mirror keeps the data of a deleted transcript. The mirror does not
+    keep data that a command truncates or overwrites in place.
     shortcut: an early-warning tripwire that refuses the literal forms it parses, not a complete barrier; upgrade
     with a sandbox that mounts the folder read-only for agents. Known gaps:
     - a `cd` form: `cd ~ && find . -delete`, `if cd`, `do cd`, or a `cd` inside `bash -c`;
+    - xargs that feeds a shell: `find ~ -name '*.jsonl' -print0 | xargs -0 sh -c 'rm -f "$@"' _`;
+    - xargs inside `bash -c`: `timeout 300 bash -c "find ~ -name '*.jsonl' -print0 | xargs -0 rm -f"`;
+    - a relative target under `-execdir` or `-okdir`:
+      `find ~/.claude/projects -name tool-results -type d -execdir rm -rf tool-results \\;`;
+    - a heredoc header with a backslash line continuation before its `>` redirect;
     - a compressor or archiver that removes its input: gzip, bzip2, xz, `zstd --rm`, `tar --remove-files`,
       `zip -m`, `rsync --remove-source-files`;
     - a shell that reads a heredoc;
