@@ -3350,15 +3350,22 @@ def record_loaded_version(data):
         folder = STATE / 'sessions'
         target = folder / (session + '.json')
         try:
-            if json.loads(target.read_text()) == record:
-                return
+            # O_NONBLOCK keeps a named pipe from hanging the hook; a link or other non-regular file gets replaced.
+            with os.fdopen(os.open(target, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as handle:
+                if stat.S_ISREG(os.fstat(handle.fileno()).st_mode) and json.loads(handle.read(4096)) == record:
+                    return
         except (OSError, ValueError):
             pass
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         temporary = folder / f'.{session}.{os.getpid()}.tmp'
-        with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as handle:
-            json.dump(record, handle)
-        os.replace(temporary, target)
+        descriptor = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        try:
+            with os.fdopen(descriptor, 'w') as handle:
+                json.dump(record, handle)
+            os.replace(temporary, target)
+        except Exception:
+            temporary.unlink(missing_ok=True)
+            raise
     except Exception:  # The record is advisory: it must never deny or change a tool decision.
         pass
 

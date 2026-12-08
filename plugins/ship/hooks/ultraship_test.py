@@ -278,6 +278,22 @@ class LoadedVersionRecordTests(unittest.TestCase):
         self.assertEqual((before.st_ino, before.st_mtime_ns), (after.st_ino, after.st_mtime_ns))
         self.assertEqual(sorted(path.name for path in self.sessions.iterdir()), ['abc-123_X.json'])
 
+    def test_pipe_at_the_record_path_is_replaced_without_hanging(self):
+        self.sessions.mkdir(parents=True)
+        record = self.sessions / 'abc-123_X.json'
+        os.mkfifo(record)
+        piped = subprocess.run([sys.executable, str(HOOK), 'pre'], input=json.dumps(self.payload),
+                               capture_output=True, text=True, env=self.env, timeout=10)
+        self.assertTrue(record.is_file())
+        self.assertEqual(json.loads(record.read_text())['ship_version'], self.version)
+        normal = self.pre(self.payload)
+        self.assertEqual((piped.returncode, piped.stdout), (normal.returncode, normal.stdout))
+
+    def test_failed_replace_leaves_no_temporary_file(self):
+        (self.sessions / 'abc-123_X.json').mkdir(parents=True)
+        self.assertEqual(self.pre(self.payload).returncode, 0)
+        self.assertEqual([path.name for path in self.sessions.iterdir()], ['abc-123_X.json'])
+
     def test_unsafe_or_missing_session_id_writes_nothing(self):
         for session in ('../x', 'a/b', '..', '', 'abc\n', 'é', 7, None):
             with self.subTest(session=session):
