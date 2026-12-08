@@ -1573,7 +1573,8 @@ class WriterGuardedWriteTests(unittest.TestCase):
             'cp /tmp/x .git/hooks/pre-commit', 'mv /tmp/x .git/config', 'ln -s /tmp/h .git/hooks',
             'sed -i s/a/b/ .git/config', 'perl -pi -e s/a/b/ .git/config', 'chmod +x .git/hooks/pre-commit',
             'cp /tmp/x "$D/.git/hooks/x"', 'D=.git; cp /tmp/x "$D/config"', 'cp x .g*/config',
-            'echo .git/config | xargs truncate -s 0'), 'git control file write rule')
+            'echo .git/config | xargs truncate -s 0', 'true && \\\n  cp /tmp/x .git/hooks/pre-commit'),
+                           'git control file write rule')
         self.assert_denied(('git config core.hooksPath /tmp/h', 'git config --file .git/config a.b c'),
                            'git stored config write rule')
 
@@ -1641,10 +1642,10 @@ class OwnerDataGuardTests(unittest.TestCase):
     rule = ('Files under ~/.claude/projects are owner data: never delete, move or overwrite them, '
             'also after a remote copy. Read them, or copy them out.')
     callers = ('', 'ship:driver', 'ship:writer--sol', 'general-purpose')
-    forms = ('rm {p}', 'rm -f -- {p}', 'unlink {p}', 'shred -u {p}', 'truncate -s 0 {p}', 'find {p} -delete',
-             'find {p} -name x -exec rm -f {{}} \\;', 'mv {p} {repo}/moved', 'cp new.txt {p}',
-             'install -m 644 new.txt {p}', 'ln -sf new.txt {p}', 'echo x | tee -a {p}', 'sed -i s/x/y/ {p}',
-             'perl -pi -e s/x/y/ {p}', 'echo x > {p}', 'printf x >> {p}')
+    forms = ('rm {p}', 'rm -f -- {p}', 'unlink {p}', "sh -c 'unlink {p}'", 'shred -u {p}', 'truncate -s 0 {p}',
+             'find {p} -delete', 'find -L {p} -delete', 'find {p} -name x -exec rm -f {{}} \\;', 'mv {p} {repo}/moved',
+             'cp new.txt {p}', 'install -m 644 new.txt {p}', 'ln -sf new.txt {p}', 'chmod 000 {p}',
+             'echo x | tee -a {p}', 'sed -i s/x/y/ {p}', 'perl -pi -e s/x/y/ {p}', 'echo x > {p}', 'printf x >> {p}')
 
     def setUp(self):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
@@ -1705,6 +1706,20 @@ class OwnerDataGuardTests(unittest.TestCase):
                              "find ~ -name '*.txt' -delete", 'find ~/.claude -type f -exec rm {} +'))
         self.assert_refused(('find -delete', 'rm -r ../..'), cwd=self.results)
 
+    def test_a_line_continuation_joins_the_command(self):
+        self.assert_refused(('true && \\\n  rm -rf ~/.claude/projects/-x', 'rm -rf ~/.claude/pro\\\njects'))
+
+    def test_find_runners_and_xargs_reach_the_starting_points(self):
+        self.assert_refused(("find ~ -name '*.jsonl' -exec sh -c 'rm -f \"$1\"' _ {} \\;",
+                             "find ~ -name '*.jsonl' -print0 | xargs -0 rm -f",
+                             'find "$HOME" -name x | xargs rm -f'))
+        self.assert_passed(("find . -name '*.pyc' -print0 | xargs -0 rm -f",
+                            "find ~/.claude/projects -name '*.jsonl' -exec cp {} /tmp/out/ \\;"))
+
+    def test_a_recursive_glob_reaches_every_folder_below_its_literal_folder(self):
+        self.assert_refused(('rm -f ~/.claude/**/*.jsonl', 'D=~/.claude; rm -f $D/**/*.jsonl'))
+        self.assert_passed(('rm -f /tmp/x/**/*.log',))
+
     def test_unresolved_words_that_could_reach_the_folder_are_refused(self):
         self.assert_refused((
             'rm -f ~/.claude/projects/*/session/tool-results/*', 'rm -rf ~/.c*', 'rm -rf ~/.claude/proj{a,e}cts',
@@ -1728,7 +1743,9 @@ class OwnerDataGuardTests(unittest.TestCase):
         self.assert_refused(('D=~/.claude/plugins; rm -rf "$D/../projects"', 'rm -rf "$(echo ~/.claude)/projects"',
                              'rm -rf $(echo ~/.claude)/projects', 'for d in ~/.claude/*; do rm -rf "$d"; done',
                              'ls ~/.claude | while read -r d; do rm -rf "$d"; done',
-                             'rm -rf ~/.claude/plugins/cache/m/ship/$VERSION', 'echo x > "$out"; ls ~/.claude'))
+                             'rm -rf ~/.claude/plugins/cache/m/ship/$VERSION', 'echo x > "$out"; ls ~/.claude',
+                             'f() { :; }; rm -rf "$X"; ls ~/.claude'))
+        self.assert_passed(('f() { :; }; rm -rf "$X"',))
         self.assert_passed(('cat ~/.claude/settings.json > /tmp/out', 'cp ~/.claude/settings.json /tmp/settings.json'))
 
     def test_every_value_a_name_may_hold_and_every_split_field_is_checked(self):
@@ -1737,9 +1754,11 @@ class OwnerDataGuardTests(unittest.TestCase):
                              f'A="/tmp/x {self.home}/.cla"; B="ude/projects"; rm -rf $A$B',
                              f'A="/tmp/x {self.home}/.claude/pro*"; rm -rf $A'))
         self.assert_passed(('D=/tmp/x; rm -rf "$D"', 'A="/tmp/x /tmp/y"; rm -rf $A'))
+        self.assert_refused(('export D=$HOME; rm -rf "$D"',))
 
     def test_the_literal_start_uses_the_command_values(self):
         self.assert_refused((f'D={self.home}; rm -rf "$D/$X"',))
+        self.assert_passed(('D=/tmp/x; rm -rf "$D/$X"',))
 
     def test_a_command_that_names_ifs_leaves_unquoted_expansions_unresolved(self):
         self.assert_refused((f'IFS=:; A="/tmp/x:{self.home}/.claude/projects"; rm -rf $A',))
@@ -1748,7 +1767,11 @@ class OwnerDataGuardTests(unittest.TestCase):
         # An unset name expands to nothing before its assignment runs.
         self.assert_refused(('rm -rf ~/.claude/projects/$X; X=foo', 'rm -rf ~/.claude/$X; X=plugins'))
         self.assert_refused(('X=/tmp; for i in 1 2; do D=$X; rm -rf "$D/projects"; X=~/.claude; done',
-                             '; '.join(f'A=/tmp/{n}' for n in range(65)) + '; rm -rf "$A"'))
+                             '; '.join(f'A=/tmp/{n}' for n in range(65)) + '; rm -rf "$A"',
+                             '; '.join(f'A=/tmp/{n}; B={n}' for n in range(9)) + '; rm -rf "$A/$B"'))
+        # A name assigned before its first use holds only the assigned values.
+        self.assert_passed(('D=/tmp/x; for f in a b; do rm -rf "$D/$f"; done',
+                            'OUT=.scratch/logs; pytest > "$OUT/$(date +%s).log"'))
 
     def test_claude_config_dir_names_the_folder(self):
         config = self.home / 'config'

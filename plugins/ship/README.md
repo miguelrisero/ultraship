@@ -28,11 +28,23 @@ Non-Claude models need a gateway. See [`docs/setup-shunt.md`](../../docs/setup-s
 | Role guard | PreToolUse `Bash`, `Edit`, `Write` | Writers never push, run `/merge` or `gh pr merge`, deploy, publish, or release; commit grants permit local base-branch merges into their own lane branch. The ban covers every path. The hook denies common CLI forms and harness-config edits. |
 | Reviewer, triage and verifier boundary | PreToolUse `Read`, `Grep`, `Glob`, `LSP`, `WebFetch`, `mcp__fff__*` | Reviewers, triage and verifiers pass exact canonical absolute paths and scope every search. The hook denies `tests/mutation` paths, `.git` paths, Claude data under `~/.claude` and `CLAUDE_CONFIG_DIR` (except `CLAUDE.md`, `plugins/cache`, and `plugins/marketplaces`), and the `mcp__fff__*` tools and the three `mcp__bettercoding__` Input tools, the only `mcp__` tools the hook sees. A driver-written admission record admits Read or Grep of the exact row files it lists. |
 | Review-thread guard | PreToolUse `Bash`, every caller | Requires `thread_reply.py` for review-thread replies and resolves. The helper checks the thread's repository and PR number through GitHub. |
-| Owner data guard | PreToolUse `Bash`, every caller | Refuses commands that delete, move away, truncate or overwrite a path under `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`), or remove a folder that holds it. Reads and copies out pass. The Write and Edit tools are not checked. |
+| Owner data guard | PreToolUse `Bash`, every caller | Refuses the literal command forms it parses that delete, move away, truncate or overwrite a path under `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`), or remove a folder that holds it. Reads and copies out pass. The Write and Edit tools are not checked. The guard is an early warning, not a complete barrier; the known gaps follow the table. The chief-of-chiefs transcripts mirror keeps the data of a deleted transcript. |
 | Row re-anchor gate | PreToolUse `Bash`, every caller | Admits only the exact isolated `row_reanchor.py` command for a writer with a matching driver-written admission record. |
 | Row merge gate | PreToolUse `Bash`, writers | Checks recognized `git checkout` and `git rm` forms when the shell text names a protected path. |
 
 The ship hooks need Claude Code 2.1.295 or later.
+
+The owner data guard misses these forms:
+
+- A `cd` form, such as `cd ~ && find . -delete`, `if cd`, `do cd`, or a `cd` inside `bash -c`.
+- A compressor or archiver that removes its input: `gzip`, `bzip2`, `xz`, `zstd --rm`, `tar --remove-files`, `zip -m`, or `rsync --remove-source-files`.
+- A shell that reads a heredoc.
+- A `chmod -R` or a `cp -r` overwrite through a folder that holds the projects folder.
+- A wrapper such as `ionice`, `stdbuf`, `flock` or zsh `noglob`, or another unlisted wrapper.
+- An interpreter, `rsync`, `dd`, `git clean`, or a variable set in an earlier call.
+- Deliberate obfuscation through `eval`, `read`, `IFS` or command substitution.
+
+The upgrade path is a sandbox that mounts the folder read-only for agents.
 
 The review-thread guard scans command text. It admits one static, single-quoted GraphQL query through a narrow `gh api graphql` read route. The data argument rule applies only when every command is plain `printf`, `echo`, safe-option `grep`, `ps` or a literal assignment. A command substitution keeps the full runner check. Script files run by path, `gh` aliases and extensions, and command words built from variables or globs escape its checks. It also misses opaque URLs in other clients and files written by Write or Edit then run. Interpreter scripts such as `python3 -c` or `node -e` can run `gh` outside this check. Shell runners can also build `gh` from escapes or expansions. The upgrade path is a GitHub token that the driver cannot use for review-thread writes.
 

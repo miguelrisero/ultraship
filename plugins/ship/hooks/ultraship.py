@@ -351,10 +351,11 @@ def shell_raw_words(text, *, require_complete=False):
     """Keep raw shell words and offsets; quotes and escapes never lose their identity."""
     words, index, parentheses, backtick = [], 0, [], False
     while index < len(text):
-        if text[index].isspace():
+        # A backslash-newline outside single quotes continues the line: it separates words like a space.
+        if text[index].isspace() or text[index:index + 2] == '\\\n':
             if text[index] == '\n':
                 words.append(('\n', '\n', index, index + 1))
-            index += 1
+            index += 2 if text[index] == '\\' else 1
             continue
         if (text[index] == '#' and (not index or text[index - 1].isspace()
                                      or text[index - 1] in ';&|(<>' or backtick)):
@@ -381,11 +382,14 @@ def shell_raw_words(text, *, require_complete=False):
             index += 1
             words.append((text[start:index], text[start:index], start, index))
             continue
+        joins = []
         while index < len(text):
             char = text[index]
             if not quote and text[index:index + 2] == "$'":
                 raise ValueError('ANSI-C shell quote')
             if char == '\\' and quote != "'":
+                if text[index + 1:index + 2] == '\n':
+                    joins.append(index - start)
                 index += 2
                 if index > len(text):
                     raise ValueError('unfinished shell escape')
@@ -400,6 +404,8 @@ def shell_raw_words(text, *, require_complete=False):
         if quote:
             raise ValueError('unfinished shell quote')
         raw = text[start:index]
+        for join in reversed(joins):
+            raw = raw[:join] + raw[join + 2:]
         values = shlex.split(raw, comments=False)
         if len(values) != 1:
             raise ValueError('ambiguous shell word')
@@ -1229,8 +1235,12 @@ def find_write_targets(operands, depth):
         elif words[index][1] in FIND_RUNNERS:
             end = next((cursor for cursor in range(index + 1, len(words)) if words[cursor][1] in {';', '+'}),
                        len(words))
-            for target in command_write_targets(words[index + 1:end], depth, owner=True):
-                yield from starts if '{}' in target[1] else [target]
+            runner = words[index + 1:end]
+            handed = any('{}' in value for _, value in runner)
+            for target in command_write_targets(runner, depth, owner=True):
+                # A script reaches the `{}` match through an expansion such as `sh -c 'rm "$1"' _ {}`.
+                reached = '{}' in target[1] or handed and re.search(r'[$`]', expansion_text(target[0]))
+                yield from starts if reached else [target]
             index = end
         index += 1
 
@@ -1401,7 +1411,8 @@ def owner_data_values(name, names, pwd):
 def owner_data_fields(pieces, names, pwd, split=True, ifs=False):
     """List the fields the pieces expand to, once for each combination of the values their names may hold. With
     `split`, an expansion outside double quotes splits on spaces, tabs and newlines; `ifs` leaves it unresolved.
-    None when a name cannot be resolved; OverflowError above 64 combinations or for a name over 64 values."""
+    None when a name cannot be resolved; OverflowError above 64 combinations, for a name over 64 values, or for a
+    field over 4096 characters."""
     if split and ifs and any(isinstance(piece, tuple) and not piece[1] for piece in pieces):
         return None
     uses = sorted({piece[0] for piece in pieces if isinstance(piece, tuple)})
@@ -1426,21 +1437,25 @@ def owner_data_fields(pieces, names, pwd, split=True, ifs=False):
                 fields[-1] += first
                 fields += rest
                 splits = True
+            # `PATH=$PATH:$PATH` doubles each pass; past Linux PATH_MAX (4096) a field names no path anyway.
+            if any(len(field) > 4096 for field in fields):
+                raise OverflowError('owner data field length limit')
         results.append([os.path.expanduser(field) for field in fields if field or not splits])
     return results
 
 
 def owner_data_names(command, pwd):
     """Map each name the command assigns anywhere (any scope, any position, `VAR=x cmd` prefixes included) to every
-    value it may hold, with its environment value. None marks a value with an unresolved expansion, `+=`, a name
-    with no value, and a `for`, `select` or `read` name. Passes repeat until the value sets stop changing, so loop
-    and function order cannot hide a value; a name over 64 values or 4096 characters, such as `PATH=x:$PATH`, maps
-    to the overflow mark.
+    value it may hold; a use before the first assignment adds the environment value, or nothing when unset. None
+    marks a value with an unresolved expansion, `+=`, a name with no value, and a `for`, `select` or `read` name.
+    Passes repeat until the value sets stop changing, so loop and function order cannot hide a value; a name over
+    64 values or 4096 characters, such as `PATH=x:$PATH`, maps to the overflow mark.
     shortcut: the guard stops accidental deletes; deliberate obfuscation through eval, read, IFS, command
     substitution or similar is out of scope, and only a read-only sandbox mount of the folder stops it."""
     assignments, names, previous, reader = [], {}, ';', False
     separators = {';', '&', '|', '(', ')', '`', '\n'}
-    for raw, value, _, _ in shell_without_redirections(shell_raw_words(shell_without_heredoc_bodies(command))):
+    text = shell_without_heredoc_bodies(command)
+    for raw, value, _, end in shell_without_redirections(shell_raw_words(text)):
         assignment = SHELL_ASSIGNMENT.match(raw)
         if raw in separators:
             reader = False
@@ -1448,8 +1463,9 @@ def owner_data_names(command, pwd):
                              or SHELL_ASSIGNMENT.match(previous)):
             name = assignment[0].rstrip('+=')
             assignments.append((name, None if assignment[0].endswith('+=') else raw[assignment.end():]))
-            # A name missing from the environment is unset, and empty, until its assignment runs.
-            names.setdefault(name, {os.environ.get(name, '')})
+            # A use before the first assignment runs sees the environment value, or nothing when unset.
+            names.setdefault(name, {os.environ.get(name, '')} if re.search(rf'\$\{{?{name}(?!\w)', text[:end])
+                             else set())
         elif previous in {'for', 'select'} or reader and re.fullmatch(r'[A-Za-z_]\w*', raw):
             names[raw] = None
         reader = reader or value == 'read'
@@ -1466,8 +1482,7 @@ def owner_data_names(command, pwd):
                 grown = None if results is None else names[name] | {fields[0] for fields in results}
             except OverflowError:
                 grown = OWNER_DATA_OVERFLOW
-            # `PATH=$PATH:$PATH` doubles each pass; past Linux PATH_MAX (4096) a value names no path anyway.
-            if grown not in (None, OWNER_DATA_OVERFLOW) and (len(grown) > 64 or any(len(v) > 4096 for v in grown)):
+            if grown not in (None, OWNER_DATA_OVERFLOW) and len(grown) > 64:
                 grown = OWNER_DATA_OVERFLOW
             changed = changed or grown != names[name]
             names[name] = grown
@@ -1476,10 +1491,18 @@ def owner_data_names(command, pwd):
 
 def owner_data_denial(command, cwd):
     """Name the owner data rule when a Bash command writes, truncates, moves away or deletes a path in the projects
-    folder. A target whose names hold more than 64 values or combinations is refused.
-    shortcut: matches the parsed programs and redirections only, so an interpreter, rsync, dd, git clean, an
-    unlisted wrapper or a variable set in an earlier call can still reach the folder; upgrade with a sandbox that
-    mounts it read-only for agents."""
+    folder. A target whose names hold more than 64 values or combinations, or a field over 4096 characters, is
+    refused. The chief-of-chiefs transcripts mirror keeps the data of a deleted transcript.
+    shortcut: an early-warning tripwire that refuses the literal forms it parses, not a complete barrier; upgrade
+    with a sandbox that mounts the folder read-only for agents. Known gaps:
+    - a `cd` form: `cd ~ && find . -delete`, `if cd`, `do cd`, or a `cd` inside `bash -c`;
+    - a compressor or archiver that removes its input: gzip, bzip2, xz, `zstd --rm`, `tar --remove-files`,
+      `zip -m`, `rsync --remove-source-files`;
+    - a shell that reads a heredoc;
+    - `chmod -R` or a `cp -r` overwrite through a folder that holds the projects folder;
+    - a wrapper such as ionice, stdbuf, flock or zsh `noglob`, or another unlisted wrapper;
+    - an interpreter, rsync, dd, git clean, or a variable set in an earlier call;
+    - deliberate obfuscation through eval, read, IFS or command substitution."""
     mentioned = owner_data_mentioned(command)
     ifs = re.search(r'\bIFS\b', command) is not None
     # A `cd` inside the command moves every relative target and `$PWD` away from the event cwd.
@@ -1488,10 +1511,13 @@ def owner_data_denial(command, cwd):
     try:
         targets = list(writer_write_targets(command, owner=True))
         names = owner_data_names(command, pwd)
+        if ('$unresolved', '$unresolved', True) in targets:
+            # xargs removes what standard input lists, so any word of the command may name its operands.
+            words = shell_raw_words(shell_without_heredoc_bodies(command))
+            targets += [(raw, value, True) for raw, value, _, _ in words
+                        if raw not in {';', '&', '|', '(', ')', '`', '\n', '<', '>'}]
     except ValueError:
         return OWNER_DATA_RULE if mentioned else None
-    except OverflowError:
-        return OWNER_DATA_RULE
     for raw, value, removes in targets:
         bare = expansion_text(raw)
         expanded = '$' in bare or '`' in bare
@@ -1513,9 +1539,11 @@ def owner_data_denial(command, cwd):
                     start and (not cd_inside or start.startswith('/'))
                     and owner_data_path_rule(start, cwd, partial=True) for start in starts) else None
             else:
+                # zsh `**` descends through every folder below the literal folder before the first glob character.
                 rule = next(filter(None, (
-                    glob_write_rule(field, cwd, lambda path, cwd: owner_data_path_rule(path, cwd, removes),
-                                    lambda _: None)
+                    '**' in field and owner_data_path_rule(os.path.dirname(re.split(r'[*?[{]', field)[0]), cwd, True)
+                    or glob_write_rule(field, cwd, lambda path, cwd: owner_data_path_rule(path, cwd, removes),
+                                       lambda _: None)
                     if (re.search(r'[*?[{]', field) if expanded else unresolved_shell_word(bare))
                     else owner_data_path_rule(field, cwd, removes) for field in fields if field)), None)
         except OverflowError:
