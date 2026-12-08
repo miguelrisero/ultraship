@@ -102,7 +102,7 @@ def host_lock(repo, number):
     holder = Path(f'{path}.holder')
     with open(path, 'a') as handle:
         started, report = time.monotonic(), 0
-        while True:  # bound: waits for the holder, which ends within its own CI limit or dies
+        while True:  # bound: waits for the holder, which ends after at most 4 CI waits of 75 minutes or dies
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
@@ -150,7 +150,8 @@ def prepare(repo, number):
     if pr['state'] != 'OPEN':
         raise Stop(f'{repo}#{number} is {pr["state"].lower()}, not open')
     if pr['isDraft']:
-        gh('pr', 'ready', number, '-R', repo)
+        raise Stop(f'{repo}#{number} is a draft; a draft stays unmerged. Mark it ready when it may merge, '
+                   'then run merge_lock.py again')
     head = pr['headRefOid']
     if behind(repo, pr['baseRefName'], head):
         head = update_branch(repo, number, head)
@@ -190,10 +191,12 @@ def merge(repo, number, extra, required):
         wait_ci(repo, number, head, required)
         if not behind(repo, base, head):
             gh('pr', 'merge', number, '-R', repo, '--merge', '--match-head-commit', head, *extra)
-            commit = (snapshot(repo, number) or {}).get('mergeCommitOid')
-            if not commit:
-                raise Stop(f'gh pr merge exited 0, but no merge commit of {repo}#{number} could be read; check the PR')
-            return commit
+            for _ in range(5):  # bound: GitHub sets the merge commit within seconds of the merge
+                commit = (snapshot(repo, number) or {}).get('mergeCommitOid')
+                if commit:
+                    return commit
+                time.sleep(5)
+            return 'with an unread merge commit; read it on the PR'
         print(f'{base} moved while CI ran; updating {repo}#{number} again', flush=True)
     raise Stop(f'{base} moved {RETRIES + 1} times while CI ran; run merge_lock.py again')
 
@@ -209,6 +212,10 @@ def main(argv=None):
         parser.error('--repo needs the form owner/repo')
     try:
         required = config().get(args.repo.casefold(), [])
+        if not required:
+            # Without a named check, the first fast check to pass at a new head would end the CI wait.
+            raise Stop(f'the merge lock config names no required check for {args.repo}; add the line '
+                       f'`{args.repo} <check name> ...`')
         with host_lock(args.repo, args.pr):
             commit = merge(args.repo, str(args.pr), argv[split + 1:], required)
     except Exception as error:  # every failure ends with one plain line

@@ -502,10 +502,15 @@ class MergeLockRouteTests(unittest.TestCase):
                                                   'CLAUDE_PLUGIN_ROOT': '/plugins/ship'}))
         self.enterContext(patch.object(ultraship, 'STATE', self.home / 'state/ultraship'))
         self.repos = {}
-        for name, origin in (('app', 'git@github.com:acme/app.git'), ('other', 'https://github.com/o/r.git')):
+        for name, remotes in (('app', {'origin': 'git@github.com:acme/app.git'}),
+                              ('other', {'origin': 'https://github.com/o/r.git'}),
+                              ('fork', {'origin': 'https://github.com/me/app.git',
+                                        'upstream': 'git@github.com-work:acme/app.git'})):
             self.repos[name] = self.home / name
             subprocess.run(['git', 'init', '-q', str(self.repos[name])], check=True)
-            subprocess.run(['git', '-C', str(self.repos[name]), 'remote', 'add', 'origin', origin], check=True)
+            for remote, url in remotes.items():
+                subprocess.run(['git', '-C', str(self.repos[name]), 'remote', 'add', remote, url], check=True)
+        self.enterContext(patch.dict(os.environ)).pop('GH_REPO', None)
 
     def pre(self, command, cwd, agent_type=None):
         event = {'tool_name': 'Bash', 'cwd': str(self.repos[cwd]), 'tool_input': {'command': command}}
@@ -523,6 +528,10 @@ class MergeLockRouteTests(unittest.TestCase):
                 ('gh pr merge 66 -R acme/app --merge --admin', 'other'),
                 ('gh pr merge https://github.com/acme/app/pull/66 --merge', 'other'),
                 ('gh pr merge 66 --merge --admin', 'app'),
+                ('gh pr merge 66 --merge', 'fork'),
+                ('gh pr merge 66 --repo=acme/app --merge', 'other'),
+                ('GH_REPO=acme/app gh pr merge 66 --merge', 'other'),
+                ('git fetch -q && gh pr merge 66 -R acme/app --merge', 'other'),
                 (f"cd {self.repos['app']} && gh pr merge 66 --merge", 'other'),
                 ('gh api -X PUT repos/acme/app/pulls/66/merge -f merge_method=merge', 'other')):
             for agent_type in (None, 'ship:driver'):

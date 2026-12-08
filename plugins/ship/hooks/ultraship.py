@@ -2657,7 +2657,7 @@ MERGE_LOCK = Path(__file__).resolve().parents[1] / 'scripts/merge_lock.py'
 
 def github_repo(value):
     """Return `owner/repo` in lower case from a repository name, URL or remote; '' when the value names none."""
-    match = re.fullmatch(r'(?:[a-z+]+://)?(?:[^@/\s]+@)?(?:github\.com[/:])?([\w.-]+/[\w.-]+?)(?:\.git)?/?',
+    match = re.fullmatch(r'(?:[a-z+]+://)?(?:[^@/\s]+@)?(?:[\w.-]*github[\w.-]*[/:])?([\w.-]+/[\w.-]+?)(?:\.git)?/?',
                          value.strip(), re.I)
     return match[1].casefold() if match else ''
 
@@ -2671,7 +2671,8 @@ def merge_lock_denial(command, cwd):
         words = [value for _, value, _, _ in shell_raw_words(shell_without_heredoc_bodies(text))]
     except (ValueError, IndexError):
         words = re.findall(r'[^\s;&|()`]+|[;&|()`\n]', re.sub(r'''['"\\]''', '', text))
-    named = [word.split('=', 1)[1] for word in words if word.startswith('GH_REPO=')]
+    named = [word.split('=', 1)[1] for word in words if word.startswith('GH_REPO=')] + (
+        [os.environ['GH_REPO']] if os.environ.get('GH_REPO') else [])
     for index, word in enumerate(words):
         if os.path.basename(word) != 'gh':
             continue
@@ -2688,11 +2689,12 @@ def merge_lock_denial(command, cwd):
             for at in range(index - 1):  # A literal `cd <dir>` before gh decides the folder whose origin counts.
                 if words[at] == 'cd':
                     folder = os.path.join(folder, os.path.expanduser(words[at + 1]))
-            try:
-                repos = [subprocess.run(['git', '-C', folder, 'remote', 'get-url', 'origin'], capture_output=True,
-                                        text=True, timeout=5).stdout]
+            try:  # Every remote counts: gh picks the base repository, which can be `upstream` in a fork.
+                remotes = subprocess.run(['git', '-C', folder, 'config', '--get-regexp', r'^remote\..*\.url$'],
+                                         capture_output=True, text=True, timeout=5).stdout
             except (OSError, subprocess.SubprocessError):
                 continue
+            repos = [line.split(None, 1)[1] for line in remotes.splitlines() if ' ' in line]
         # The host config names the locked repositories; merge_lock.py owns its format.
         spec = importlib.util.spec_from_file_location('merge_lock', MERGE_LOCK)
         merge_lock = importlib.util.module_from_spec(spec)

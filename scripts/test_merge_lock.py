@@ -23,14 +23,15 @@ GREEN = [('result', 'pass'), ('build', 'skipping')]
 class FakeGitHub:
     """Answers each gh call and pr_state.py read that merge_lock.py makes, and records the gh calls."""
 
-    def __init__(self, behind=(), checks=(GREEN,), conflict=False):
+    def __init__(self, behind=(), checks=(GREEN,), conflict=False, draft=False):
         self.head, self.behind, self.conflict, self.calls, self.merged = OLD, list(behind), conflict, [], False
+        self.draft = draft
         self.checks, self.reads = list(checks), 0  # each read takes the next check list; the last one repeats
 
     def snapshot(self, repo, number):
         self.reads += 1
         checks = self.checks.pop(0) if len(self.checks) > 1 else self.checks[0]
-        return {'state': 'MERGED' if self.merged else 'OPEN', 'isDraft': False, 'headRefOid': self.head,
+        return {'state': 'MERGED' if self.merged else 'OPEN', 'isDraft': self.draft, 'headRefOid': self.head,
                 'baseRefName': 'main', 'mergeCommitOid': MERGED if self.merged else None,
                 'checks': [{'name': name, 'bucket': bucket, 'status': 'COMPLETED', 'conclusion': bucket.upper()}
                            for name, bucket in checks]}
@@ -127,6 +128,21 @@ class MergeLockTests(unittest.TestCase):
         self.assertIn('conflicts with its base; merge the base into the branch', err)
         with open(self.lock, 'a') as handle:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+
+    def test_a_draft_stays_unmerged(self):
+        fake = FakeGitHub(draft=True)
+        code, _, err = self.run_main(fake, '66', '--repo', REPO)
+        self.assertEqual(code, 1)
+        self.assertIn('is a draft; a draft stays unmerged', err)
+        self.assertEqual(fake.calls, [])
+
+    def test_a_repository_without_a_required_check_is_refused(self):
+        self.config.write_text('acme/app\n')
+        fake = FakeGitHub()
+        code, _, err = self.run_main(fake, '66', '--repo', REPO)
+        self.assertEqual(code, 1)
+        self.assertIn('names no required check for acme/app', err)
+        self.assertEqual((fake.calls, fake.reads), ([], 0))
 
 
 if __name__ == '__main__':
