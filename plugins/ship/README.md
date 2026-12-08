@@ -41,7 +41,7 @@ The hook sees these tools: `Agent`, `Task`, `Bash`, `Edit`, `Write`, `NotebookEd
 
 An exception inside the `pre` hook denies every tool call for every caller. A process failure blocks every tool the PreToolUse hooks see. This includes missing `python3`, syntax or import errors, timeouts, and bad exit codes. Input that fails JSON parsing or contains a value other than an object denies the call.
 
-Hook state lives in `${XDG_STATE_HOME:-~/.local/state}/ultraship`.
+Hook state lives in `${XDG_STATE_HOME:-~/.local/state}/ultraship`. Each `pre` call records the Ship version the session loaded in `sessions/<session id>.json` there, and the chief-of-chiefs Ship floor alarm reads it.
 
 ## Test
 

@@ -3339,6 +3339,30 @@ def guarded_pre(data):
         deny(PRE_FAILED)
 
 
+def record_loaded_version(data):
+    """Record the Ship version this session loaded; the chief-of-chiefs Ship floor alarm reads it."""
+    try:
+        session = data.get('session_id')
+        if not isinstance(session, str) or not re.fullmatch(r'[A-Za-z0-9_-]+', session):
+            return
+        manifest = Path(__file__).resolve().parents[1] / '.claude-plugin/plugin.json'
+        record = {'session_id': session, 'ship_version': json.loads(manifest.read_text())['version']}
+        folder = STATE / 'sessions'
+        target = folder / (session + '.json')
+        try:
+            if json.loads(target.read_text()) == record:
+                return
+        except (OSError, ValueError):
+            pass
+        folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+        temporary = folder / f'.{session}.{os.getpid()}.tmp'
+        with os.fdopen(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), 'w') as handle:
+            json.dump(record, handle)
+        os.replace(temporary, target)
+    except Exception:  # The record is advisory: it must never deny or change a tool decision.
+        pass
+
+
 if __name__ == '__main__':
     handler = {'pre': guarded_pre}.get(sys.argv[1] if len(sys.argv) > 1 else '')
     if not handler:
@@ -3349,4 +3373,5 @@ if __name__ == '__main__':
         deny(PRE_INPUT_INVALID)
     if not isinstance(payload, dict):
         deny(PRE_INPUT_INVALID)
+    record_loaded_version(payload)
     handler(payload)
