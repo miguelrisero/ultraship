@@ -3,6 +3,7 @@
 import calendar
 import fnmatch
 from glob import escape as glob_escape, glob as glob_paths
+import importlib.util
 import itertools
 import json
 import os
@@ -2949,6 +2950,71 @@ def merge_comment_denial(command):
     return None
 
 
+MERGE_LOCK = Path(__file__).resolve().parents[1] / 'scripts/merge_lock.py'
+
+
+def github_repo(value):
+    """Return `owner/repo` in lower case from a repository name, URL or remote; '' when the value names none."""
+    match = re.fullmatch(r'(?:[a-z+]+://)?(?:[^@/\s]+@)?(?:[\w.-]*github[\w.-]*[/:])?([\w.-]+/[\w.-]+?)(?:\.git)?/?',
+                         value.strip(), re.I)
+    return match[1].casefold() if match else ''
+
+
+# shortcut: reads plain shell words, so `bash -c`, scripts, aliases, GraphQL merges and command words built from
+# variables pass; upgrade to a GitHub-side merge bot if a direct merge shows up live.
+def merge_lock_denial(command, cwd):
+    """Refuse `gh pr merge` or an API merge for a repository in the merge lock config; merge_lock.py merges instead."""
+    text = command.replace('\\\n', '')
+    try:
+        words = [value for _, value, _, _ in shell_raw_words(shell_without_heredoc_bodies(text))]
+    except (ValueError, IndexError):
+        words = re.findall(r'[^\s;&|()`]+|[;&|()`\n]', re.sub(r'''['"\\]''', '', text))
+    named = [word.split('=', 1)[1] for word in words if word.startswith('GH_REPO=')]
+    for index, word in enumerate(words):
+        if os.path.basename(word) != 'gh':
+            continue
+        rest = words[index + 1:]
+        args = ' '.join(rest[:next((at for at, arg in enumerate(rest) if arg in tuple(';&|()`\n')), len(rest))])
+        if not (re.match(r'pr (?:(?:-R|--repo)[ =]?\S+ )?merge(?: |$)', args) or args.startswith('api ')
+                and re.search(r'(?:^| )(?:-X ?|--method[ =])put(?: |$)', args, re.I)
+                and re.search(r'pulls/\d+/merge(?: |$)', args)):
+            continue
+        repos = named + re.findall(r'(?:^| )(?:-R ?|--repo[ =])(\S+)', args) + re.findall(
+            r'github\.com/([\w.-]+/[\w.-]+)/pull/\d', args) + re.findall(r'repos/([\w.-]+/[\w.-]+)/pulls/', args)
+        if not repos and os.environ.get('GH_REPO'):  # gh prefers -R and a PR URL to the GH_REPO of the process
+            repos = [os.environ['GH_REPO']]
+        if not repos:
+            folder = cwd or os.getcwd()
+            for at in range(index - 1):  # A literal `cd <dir>` before gh decides the folder whose origin counts.
+                if words[at] == 'cd':
+                    folder = os.path.join(folder, os.path.expanduser(words[at + 1]))
+            try:  # Every remote counts: gh picks the base repository, which can be `upstream` in a fork.
+                remotes = subprocess.run(['git', '-C', folder, 'config', '--get-regexp', r'^remote\..*\.url$'],
+                                         capture_output=True, text=True, timeout=5).stdout
+            except (OSError, subprocess.SubprocessError):
+                continue
+            repos = [line.split(None, 1)[1] for line in remotes.splitlines() if ' ' in line]
+        # The host config names the locked repositories; merge_lock.py owns its format.
+        spec = importlib.util.spec_from_file_location('merge_lock', MERGE_LOCK)
+        merge_lock = importlib.util.module_from_spec(spec)
+        try:
+            spec.loader.exec_module(merge_lock)
+            locked = merge_lock.config()
+        except (OSError, ValueError) as error:
+            return f'the merge lock config cannot be read: {error}. Fix the config, then run the merge again.'
+        for repo in map(github_repo, repos):
+            if repo in locked:
+                number = re.search(r'(?:merge |pulls?/)(\d+)\b', args)
+                root = os.environ.get('CLAUDE_PLUGIN_ROOT') or Path(__file__).resolve().parents[1]
+                return (f'{repo} merges through one host merge lock, so a merge never makes a running final CI run '
+                        f"stale. Run `python3 {Path(root) / 'scripts/merge_lock.py'} "
+                        f"{number[1] if number else '<PR number>'} --repo {repo}` in the background, and add "
+                        '`-- <gh pr merge flags>` such as `-- --admin` when needed. It waits for the lock and for '
+                        'CI, brings the PR up to date, merges with --match-head-commit and prints '
+                        '`merged <PR> <merge commit>`. Rule: merge lock rule.')
+    return None
+
+
 def thread_command_config(command):
     normalized = re.sub(r'''['"\\]''', '', command.replace('\\\n', ''))
     for match in re.finditer(r'[^\s;&|(){}]+', normalized):
@@ -3330,6 +3396,9 @@ def checks(data):
             if any(destination.is_relative_to(path.expanduser().resolve()) for path in gh_paths):
                 deny('Writers do not edit GitHub CLI configuration.')
     if tool == 'Bash':
+        reason = merge_lock_denial(str(tin.get('command', '')), data.get('cwd'))
+        if reason:
+            deny(reason)
         try:
             command = pr_comment_body_removed(tin.get('command', ''))
             reason = review_thread_denial(command, rulesets=coc_session(data))

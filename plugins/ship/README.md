@@ -31,6 +31,7 @@ Non-Claude models need a gateway. See [`docs/setup-shunt.md`](../../docs/setup-s
 | Owner data guard | PreToolUse `Bash`, every caller | Refuses the literal command forms it parses that delete, move away, truncate or overwrite a path under `~/.claude/projects` (or `$CLAUDE_CONFIG_DIR/projects`), or remove a folder that holds it. Reads and copies out pass. The Write and Edit tools are not checked. The guard is an early warning, not a complete barrier; the known gaps follow the table. The chief-of-chiefs transcripts mirror keeps the data of a deleted transcript. The mirror does not keep data that a command truncates or overwrites in place. |
 | Row re-anchor gate | PreToolUse `Bash`, every caller | Admits only the exact isolated `row_reanchor.py` command for a writer with a matching driver-written admission record. |
 | Row merge gate | PreToolUse `Bash`, writers | Checks recognized `git checkout` and `git rm` forms when the shell text names a protected path. |
+| Merge lock route | PreToolUse `Bash`, every caller | Refuses `gh pr merge`, and a `gh api` PUT to `pulls/<n>/merge`, for a repository in the merge lock config, and names the `merge_lock.py` command. The repository comes from `-R`/`--repo`, `GH_REPO`, a PR URL, or the `origin` remote of the working folder. |
 
 The ship hooks need Claude Code 2.1.295 or later.
 
@@ -59,6 +60,25 @@ The hook sees these tools: `Agent`, `Task`, `Bash`, `Edit`, `Write`, `NotebookEd
 An exception inside the `pre` hook denies every tool call for every caller. A process failure blocks every tool the PreToolUse hooks see. This includes missing `python3`, syntax or import errors, timeouts, and bad exit codes. Input that fails JSON parsing or contains a value other than an object denies the call.
 
 Hook state lives in `${XDG_STATE_HOME:-~/.local/state}/ultraship`.
+
+## Merge lock for a busy main
+
+When main requires green checks on an up-to-date branch, a merge outside a queue makes the running final CI run of the next PR stale. List each such repository in the host config `${SHIP_MERGE_LOCK_CONFIG:-${XDG_STATE_HOME:-~/.local/state}/ship/merge-lock}`, one line each:
+
+```text
+# <owner>/<repo> [required-check-name ...]
+acme/app result
+```
+
+The hook then refuses a direct merge to `acme/app` and names this command:
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/merge_lock.py" <PR number> --repo acme/app [-- <gh pr merge flags, e.g. --admin>]
+```
+
+Run it in the background. It waits for the lock of the repository and prints the holder once a minute. With the lock, it refuses a draft and updates the branch from its base through the GitHub API. It then waits up to 75 minutes until every check at the head passed and every required check of the config line exists, and merges with `--merge --match-head-commit`. It prints `merged <PR> <merge commit>`, or one line with the cause of a failure.
+
+Each lock is a file in `${XDG_STATE_HOME:-~/.local/state}/ship/merge-lock.d/`, and the holder is in `<lock>.holder`. The OS releases the lock when the run ends, also after a crash. A repository without a config line has no hook route.
 
 ## Test
 
