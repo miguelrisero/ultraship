@@ -205,7 +205,7 @@ class ModelRoutingTests(unittest.TestCase):
         route = (skill_dir / 'references/neon-seat.md').read_text().split('## Writer\n', 1)[1].split('\n## ', 1)[0]
         self.assertEqual(route.split('```bash\n', 1)[1].split('\n', 1)[0].strip(),
                          'AGY_SEAT_WRITE=1 AGY_SEAT_TIMEOUT=1800 bash <wrapper> <workspace-root> <worktree-root> '
-                         'gemini-4-neon-xhigh "$(cat <brief-file>)"')
+                         'gemini-4-neon-xhigh "$(cat <brief-file>)" <slice-path>...')
         self.assertIn('Never add `--dangerously-skip-permissions`, `--add-dir`, a `--settings` permission rule or a saved allow rule.', route)
         self.assertIn('Apply the [roster](../ship/references/roster.md) when the writer is unavailable.',
                       (ship / 'skills/babysit/SKILL.md').read_text())
