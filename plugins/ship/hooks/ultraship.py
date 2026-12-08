@@ -3663,8 +3663,8 @@ def reviewer_row_folders(tin, tool, globs, row_folders, blocked):
              'glob. Grep with output_mode files_with_matches lists file names.')
     tokens = glob_pieces(globs)
     # ripgrep applies the last glob that matches a file, so a final exclusion keeps every row file out.
-    # A glob with a slash anchors to the search root, so only the `**/` form excludes nested row folders.
-    if tokens and re.fullmatch(r'!\*\*/tests/mutation(?:/\*\*)?/?', tokens[-1]):
+    # Only the exact form counts: a trailing `/` matches folders only and leaves files directly in the row folder.
+    if tokens and tokens[-1] == ROW_EXCLUSION:
         return
     UPDATED_INPUT['glob'] = ' '.join(tokens + [ROW_EXCLUSION])
     warn('S3', f'the search path holds protected mutation rows, so the hook appended the glob `{ROW_EXCLUSION}`.')

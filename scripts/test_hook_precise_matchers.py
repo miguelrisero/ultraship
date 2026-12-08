@@ -286,7 +286,7 @@ class PreciseMatcherTests(unittest.TestCase):
         (rows / 'rows.py').write_text('x')
         # ripgrep applies the last matching glob, so the appended exclusion wins over any earlier positive glob.
         for glob in ('!tests/mutation', 'rows\\.py', '[^x]*', '*.toml,*.py', '!**/tests/mutation/**,*.py',
-                     'backend/** *.py'):
+                     'backend/** *.py', '*.py !**/tests/mutation/**/', '*.py !**/tests/mutation'):
             with self.subTest(glob=glob):
                 result = self.reviewer_grep(glob=glob)
                 self.assertEqual(result.get('permissionDecision'), 'allow', result)
