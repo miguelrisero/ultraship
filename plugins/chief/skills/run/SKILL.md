@@ -148,7 +148,7 @@ Follow [canonical push and contact safeguards](references/landing.md#canonical-p
 
 ## Verify and finish
 
-Apply Ship's completion gate before marking a PR ready. Apply the repository's queue check rule to checks that start only after `/merge`. Require those checks before the actual merge. Recheck the head SHA, applicable CI, unresolved threads, mergeability, and branch freshness. Check the file list for scratch artifacts. Prove merge-critical guards at the merge commit with an isolated test.
+Apply Ship's completion gate before marking a PR ready. Apply the repository's queue check rule to checks that start only after `/merge`. Require those checks before the actual merge. Recheck the head SHA, applicable CI, unresolved threads, mergeability, and branch freshness under Ship Babysit's Merge main rule. Check the file list for scratch artifacts. Prove merge-critical guards at the merge commit with an isolated test.
 
 Apply Ship's proof-after-merge rule. Send `/merge` within 30 minutes after all applicable pre-command gates pass. Keep the repository's merge rules and queue holds. Require the record of the repository's mutation CI proof at the merge commit.
 

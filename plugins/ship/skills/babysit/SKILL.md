@@ -120,7 +120,10 @@ During the answer step, give each decision its own evidence-backed disposition t
 
 ## Merge main
 
-When the snapshot's `mergeStateStatus` is `BEHIND` or `DIRTY`, use the merge and test steps in the [push contract](../ship/references/pipeline.md#9-push-and-pr). Push in the same round as other fixes. Never rebase or force-push a published branch without explicit authority.
+A merge queue updates a branch that is behind its base. It resolves conflicts in the files that its documentation names, or it refuses the head with a notice. In `bettergroupinc/patricia-monorepo`, read "Index file conflict resolution" and the conflict route in `services/merge-queue/README.md`, and the benchmark pin rule in `backend/AGENTS.md`.
+With a merge queue, `BEHIND` or `DIRTY` alone never holds `/merge`: send it on a head that needs no other push once the [Done](#done) gates pass.
+Where the merge path is `gh pr merge`, merge main on `BEHIND`. GitHub refuses a `DIRTY` PR there, and that refusal is the conflict notice.
+Merge main with the merge and test steps in the [push contract](../ship/references/pipeline.md#9-push-and-pr) when the round pushes anyway, when the merge path refuses the head with a conflict notice, or when a required check is missing on the head. Never rebase or force-push a published branch without explicit authority.
 
 Check the Alembic revision graph after you merge `main` into a `bettergroupinc/patricia-monorepo` branch.
 Run `python3 -I <merged checkout>/scripts/ci/check_alembic_revisions.py --root <merged checkout>` with the absolute checkout path before you push.

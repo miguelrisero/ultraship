@@ -484,6 +484,11 @@ class MergeCommentGateTests(unittest.TestCase):
                     (['bash', str(ultraship.WATCH_CHECKS), 'https://github.com/o/r/pull/7', '0', '0'],
                      'Merge Queue Gate')])
 
+    def test_conflicted_pr_with_green_checks_is_allowed(self):
+        # The merge path resolves the conflict; test_red_or_pending_checks_are_refused keeps the exit 5 refusal.
+        self.checks_out += 'branch conflicts with main; the merge path must resolve it\n'
+        self.assertEqual(self.pre(self.command), {})
+
 
 class PreGuardTests(unittest.TestCase):
     def setUp(self):
