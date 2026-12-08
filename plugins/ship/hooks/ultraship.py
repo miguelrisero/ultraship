@@ -1447,7 +1447,8 @@ def owner_data_fields(pieces, names, pwd, split=True, ifs=False):
 def owner_data_names(command, pwd):
     """Map each name the command assigns anywhere (any scope, any position, `VAR=x cmd` prefixes included) to every
     value it may hold, with its environment value. An unset name also holds the empty value unless a plain
-    statement assigns it before its first use: `D=x;` at top level, outside any group, block or condition. None
+    statement assigns it before its first use: a bare `D=x;` at top level, outside any group, block or condition.
+    A command with `function`, a `NAME()` definition or a quoted reserved word has no plain statement. None
     marks a value with an unresolved expansion, `+=`, a name with no value, and a `for`, `select` or `read` name.
     Passes repeat until the value sets stop changing, so loop and function order cannot hide a value; a name over
     64 values or 4096 characters, such as `PATH=x:$PATH`, maps to the overflow mark.
@@ -1458,14 +1459,18 @@ def owner_data_names(command, pwd):
     text = shell_without_heredoc_bodies(command)
     tokens = shell_raw_words(text)
     positions, words = shell_command_positions(tokens), list(shell_without_redirections(tokens))
+    openers, closers = {'if', 'case', 'while', 'until', 'for', 'select', '{'}, {'fi', 'esac', 'done', '}'}
+    # A function body or a quoted reserved word hides which assignments run, so no assignment counts as plain.
+    hidden = any(value == 'function' or raw != value and value in openers | closers | {'then', 'else', 'elif', 'do'}
+                 for raw, value, _, _ in words) or any(
+        first[0] == '(' and second[0] == ')' for first, second in zip(words, words[1:]))
     parens, blocks, backtick = 0, 0, False
     for index, (raw, value, start, end) in enumerate(words):
         assignment = SHELL_ASSIGNMENT.match(raw)
         backtick = backtick != (raw == '`')
         parens = max(parens + (raw == '(') - (raw == ')'), 0)
         if start in positions:
-            blocks = max(blocks + (value in {'if', 'case', 'while', 'until', 'for', 'select', '{'})
-                         - (value in {'fi', 'esac', 'done', '}'}), 0)
+            blocks = max(blocks + (raw in openers) - (raw in closers), 0)
         if raw in separators:
             reader = False
         elif assignment and (previous in separators | SHELL_COMMAND_PREFIXES | OWNER_DATA_ASSIGNERS
@@ -1474,10 +1479,10 @@ def owner_data_names(command, pwd):
             assignments.append((name, None if assignment[0].endswith('+=') else raw[assignment.end():]))
             # A `VAR=x cmd` prefix leaves the environment value in cmd's own words.
             names.setdefault(name, {os.environ[name]} if name in os.environ else set())
-            # A plain statement always runs in this shell: top level, after `;` or a newline, with no command word.
+            # A plain statement always runs in this shell: bare `NAME=value` words at top level, after `;` or a
+            # newline, with no command word; `local` and the other assigner words depend on scope.
             before, after = index, index + 1
-            while before and (SHELL_ASSIGNMENT.match(words[before - 1][0])
-                              or words[before - 1][1] in OWNER_DATA_ASSIGNERS):
+            while before and SHELL_ASSIGNMENT.match(words[before - 1][0]):
                 before -= 1
             while after < len(words) and SHELL_ASSIGNMENT.match(words[after][0]):
                 after += 1
@@ -1492,7 +1497,7 @@ def owner_data_names(command, pwd):
     for name, values in names.items():
         # An unset name is empty until a plain assignment runs before its first use.
         if values is not None and name not in os.environ and (
-                name not in plain or re.search(rf'\$\{{?{name}(?!\w)', text[:plain[name]])):
+                hidden or name not in plain or re.search(rf'\$\{{?{name}(?!\w)', text[:plain[name]])):
             values.add('')
     changed = True
     while changed:  # bound: value sets only grow, and each stops at 64 values
@@ -1533,6 +1538,8 @@ def owner_data_denial(command, cwd):
     - a wrapper such as ionice, stdbuf, flock or zsh `noglob`, or another unlisted wrapper;
     - an interpreter, rsync, dd, git clean, or a variable set in an earlier call;
     - deliberate obfuscation through eval, read, IFS or command substitution."""
+    # `f()` and `f ()` define the same function; the tokenizer reads only the spaced form.
+    command = re.sub(r'(?<=\w)\(\)', ' ()', command)
     mentioned = owner_data_mentioned(command)
     ifs = re.search(r'\bIFS\b', command) is not None
     # A `cd` inside the command moves every relative target and `$PWD` away from the event cwd.

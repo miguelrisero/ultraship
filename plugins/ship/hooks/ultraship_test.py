@@ -1744,8 +1744,8 @@ class OwnerDataGuardTests(unittest.TestCase):
                              'rm -rf $(echo ~/.claude)/projects', 'for d in ~/.claude/*; do rm -rf "$d"; done',
                              'ls ~/.claude | while read -r d; do rm -rf "$d"; done',
                              'rm -rf ~/.claude/plugins/cache/m/ship/$VERSION', 'echo x > "$out"; ls ~/.claude',
-                             'f() { :; }; rm -rf "$X"; ls ~/.claude'))
-        self.assert_passed(('f() { :; }; rm -rf "$X"',))
+                             'f() { :; }; rm -rf "$X"; ls ~/.claude', "echo $'x'; rm -rf \"$X\"; ls ~/.claude"))
+        self.assert_passed(('f() { :; }; rm -rf "$X"', "echo $'x'; rm -rf \"$X\""))
         self.assert_passed(('cat ~/.claude/settings.json > /tmp/out', 'cp ~/.claude/settings.json /tmp/settings.json'))
 
     def test_every_value_a_name_may_hold_and_every_split_field_is_checked(self):
@@ -1779,7 +1779,10 @@ class OwnerDataGuardTests(unittest.TestCase):
         self.assert_refused(('D=/tmp/build rm -rf "$D"/*', 'D=/tmp/build make; rm -rf "$D"/*',
                              '[ -n "$CI" ] && D=/tmp/ci; rm -rf "$D"/*', '(D=/tmp/build; make); rm -rf "$D"/*',
                              'if [ -n "$CI" ]; then make; D=/tmp/ci; fi; rm -rf "$D"/*',
-                             '`D=/tmp/build`; rm -rf "$D"/*'))
+                             '`D=/tmp/build`; rm -rf "$D"/*', "if 'true'; then D=/tmp/x; fi; rm -rf \"$D\"/*",
+                             "if true; then 'fi'; D=/tmp/x; fi; rm -rf \"$D\"/*",
+                             'f() { local D=/tmp/x; }; rm -rf "$D"/*', 'function f { :; D=/tmp/x; }; rm -rf "$D"/*',
+                             'local D=/tmp/x; rm -rf "$D"/*'))
 
     def test_claude_config_dir_names_the_folder(self):
         config = self.home / 'config'
