@@ -152,11 +152,15 @@ Then append, in this order and only when needed:
 - ` --receipt-dir <absolute path>` when the lane may write only inside its workspace.
 
 The tool reads the pair file only when it is canonical, single-link, read-only, at most 1 MiB and matches the SHA-256: a JSON object whose `row_file` equals `--row-file`, with exactly one `rows` entry for the row ID, keyed exactly `id`, `old` and `new`.
-The tool reads the adapt packet under the same file checks: a JSON object keyed exactly `row_file`, `decision` (the frozen CoC decision's `path` and `sha256`), `rows` and optionally `review` (the frozen independent not-weaker review's `path` and `sha256`), with exactly one `rows` entry for the row ID, keyed `id`, `old`, `new` and optionally `test`, `expect`, `failure_contains` and `claim`.
+The tool reads the adapt packet under the same file checks: a JSON object keyed exactly `row_file`, `decision` (the frozen CoC decision's `path` and `sha256`), `rows` optionally `review` (the frozen independent not-weaker review's `path` and `sha256`), and optionally both `head` (the decision's full head SHA) and `tests` (the repository-relative paths of the designated test files), with exactly one `rows` entry for the row ID, keyed `id`, `old`, `new` and optionally `test`, `expect`, `failure_contains` and `claim`.
 A `claim` that differs from the base row needs the `review`, a file separate from the decision whose text contains the base claim and the new claim.
 
 Before you write the record, verify the pair file's path, SHA256, `pr_url` and `head`, and that each subject file has the same blob ID at that `head` and at the run head.
-For an adapt packet, verify its path and SHA256, that its decision names this PR, the row ID, a `head` and the packet path, and that the subject file has the same blob ID at that `head` and at the run head.
+For an adapt packet, verify its path and SHA256, and that its decision names this PR, the row ID, a `head` and the packet path.
+For a packet without `head`, verify that the subject file has the same blob ID at that `head` and at the run head.
+For a packet with `head`, verify that it equals the decision's `head`, and pass the merge base at the run head as `--base`.
+The tool then keeps the decision valid across clean merges of the base branch. It refuses when a later first-parent commit is a merge of a commit outside `--base` or a merge that changes the subject beyond the clean merge, or when a later non-merge commit changes the subject.
+It also refuses when the row file outside the row's written statements or a `tests` file differs from that `head`. A refusal needs a new frozen decision and packet.
 When the packet changes `claim`, also verify its `review` path and SHA-256 and that the review is a separate file from the decision. The tool checks that the review names both claims.
 Copy these results into the review brief: the packet path and SHA-256, the decision path and SHA-256, any review path and SHA-256, the decision `head`, and the subject blob IDs at that `head` and at the frozen head.
 Keep the pair file, the adapt packet and the receipt directory outside the row file's folder, every protected row path and the hook state folder.
