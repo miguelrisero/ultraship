@@ -148,7 +148,7 @@ Follow [canonical push and contact safeguards](references/landing.md#canonical-p
 
 ## Verify and finish
 
-Apply Ship's completion gate before marking a PR ready. Apply the repository's queue check rule to checks that start only after `/merge`. Require those checks before the actual merge. Recheck the head SHA, applicable CI, unresolved threads, mergeability, and branch freshness under Ship Babysit's Merge main rule. Check the file list for scratch artifacts. Prove merge-critical guards at the merge commit with an isolated test.
+Apply Ship's completion gate before `/merge`. Apply the repository's queue check rule to checks that start only after `/merge`. Require those checks before the actual merge. Recheck the head SHA, applicable CI, unresolved threads, mergeability, and branch freshness under Ship Babysit's Merge main rule. Check the file list for scratch artifacts. Prove merge-critical guards at the merge commit with an isolated test.
 
 Apply Ship's proof-after-merge rule. Send `/merge` within 30 minutes after all applicable pre-command gates pass. Keep the repository's merge rules and queue holds. Require the record of the repository's mutation CI proof at the merge commit.
 
@@ -156,7 +156,7 @@ Every owner or High-priority ticket gets a named driver within 4 hours. The driv
 
 When a lane's babysit stops at round 5, review its failures, threads, and fix history. Send the driver one root-cause plan for the next round.
 
-Use [landing and live verification](references/landing.md) for merge authority, dependent lanes, migrations, dark releases, and deployment evidence. Keep sensitive lanes draft-only until the chief's review passes.
+Use [landing and live verification](references/landing.md) for merge authority, dependent lanes, migrations, dark releases, and deployment evidence. Open the PR of a sensitive lane only after the chief's review passes.
 
 At an authorized merged or abandoned transition, run:
 

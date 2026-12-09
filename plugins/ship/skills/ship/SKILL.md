@@ -82,7 +82,7 @@ All conditions must hold on the current pushed head SHA:
 
 1. The head is pushed and the working tree is clean.
 2. `bash "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/watch-checks.sh" <PR> 0 0` exits 0 and its `head <SHA>` line names that head: every required check is green at that head. For ready status and `/merge`, apply [Babysit's queue check rule](../babysit/SKILL.md#one-round) only to checks that start after `/merge`. Require those checks before the actual merge.
-3. An independent review covers that head, and every P0 and P1 finding is fixed or answered with evidence.
+3. An independent review covers that head, with the not-weaker row review when the PR changes a mutation row, and every P0 and P1 finding is fixed or answered with evidence.
    Record each review result on the run board as it returns, with the actor and the exact head SHA it read. When the head moves past that SHA, review the new commits again.
    Require both [important planning](references/pipeline.md#important-planning) results only for important plans, including in light mode.
 4. Every review thread is dispositioned: zero unresolved Better Review and human threads.

@@ -39,7 +39,7 @@ Apply [Adaptation routes and refusals](../agents/driver.md#adaptation-routes-and
 
 Commit locally only with lane authority. Keep required verification pending for commits before tests.
 Before every authorized feature push, apply the [resolved destination preflight](../skills/ship/references/pipeline.md#9-push-and-pr), including retries and later pushes. Writers prepare evidence only; writers retain zero push authority, including push dry-runs. The authorized driver executes the preflight and push.
-Push and open the PR only after scoped tests and an independent review pass at that head. Opening the PR needs PR authority.
+Push and open the PR only after scoped local tests and an independent review pass at that head. Opening the PR needs PR authority.
 Use [Babysit](../skills/babysit/SKILL.md). Send `/merge` only with merge authority and a ready PR that meets every applicable exact-head gate.
 Require green checks, independent review, resolved threads, applicable browser proof, and the claim rows check under the [completion gate](../skills/ship/SKILL.md#completion-gate).
 Report the worktree, branch, head SHA, direct PR URL, CI and review state, and merge ETA when one applies. Base the merge ETA on the evidence for remaining CI, review rounds, merge queue, deploy, and live checks. Give only an ETA the evidence supports. Report a slip before the ETA passes, with the new time.

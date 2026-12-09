@@ -23,7 +23,7 @@ A reviewer reports a refused call as blocked scope and continues other permitted
 
 Before every authorized feature push, including direct invocation, retries, round fixes, and main merges, apply the [resolved destination preflight](../ship/references/pipeline.md#9-push-and-pr). Use only `git push origin HEAD:refs/heads/<feature-branch>` with the verified literal feature branch substituted. Writers prepare evidence only; the authorized driver executes the preflight and push; writers retain zero push authority, including push dry-runs. Preserve existing push authority, approval holds, merge holds, and verification gates.
 Use the base, head, and test evidence in that step for each push.
-Push only after scoped tests and an independent review pass at the new head, except as defined below.
+Push only after an independent review and the scoped tests pass at the new head; CI runs the tests when the brief bans local tests. The [ready-state integration check](#ready-state-integration-check) is the one exception.
 
 Apply [CI reads and flaky guard locks](../ship/references/ci-and-locks.md) during polling and guard execution.
 
@@ -67,7 +67,7 @@ Require green CI and all merge gates on the pushed head before `/merge`.
    Save a [Better Review fallback](#better-review) comment to `<run-scratch>/fallback/<comment-id>.md`, and list that path under Readable files too. Each of its findings is one item for triage and the fix round.
    Collect [Prelint decisions](#prelint-decisions) separately as advisory evidence.
 4. **Triage.** Give the failures, threads and fallback findings to `ship:triage--opus`. It returns `real`, `false-positive`, `duplicate`, `already-fixed`, or blocked scope for each item, with evidence. Label the Prelint evidence and outcomes as separate advisory items in the brief.
-5. **Fix.** Collect every failing check, every unresolved thread and every fallback finding before the fix. Send all `real` items from those sources to `ship:writer--opus` as one batch. Apply the [roster](../ship/references/roster.md) when the writer is unavailable. Rerun the affected tests, unless the brief bans local test execution; then CI reruns them. Push once for the round. Never push a partial batch.
+5. **Fix.** Collect every failing check, every unresolved thread and every fallback finding before the fix. Send all `real` items from those sources to `ship:writer--opus` as one batch. Apply the [roster](../ship/references/roster.md) when the writer is unavailable. Rerun the affected tests, unless the brief bans local test execution; then CI reruns them. Get one independent review of the fix head. Push once for the round. Never push a partial batch.
 6. **Answer every thread.** Reply with the fix commit or the refuting evidence, then resolve the thread.
    Take each thread ID only from `threads.sh` output for this PR; never build or guess one.
    Save the reply as a UTF-8 file under `.scratch/` in the physical current directory or under `../.scratch/`.

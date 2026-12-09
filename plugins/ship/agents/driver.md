@@ -42,7 +42,7 @@ Scope: each existing row that the PR's failing anchor CI names, when the recorde
 6. Review: one independent reviewer confirms that every changed, retired, restored or added row is not weaker, under the [lane-owned row review](../references/reviewer.md#lane-owned-row-review).
    The reviewer differs from the PR author and the writer, and reads rows only under its [reviewer admission record](../skills/ship/references/owner-decisions.md#reviewer-admission-record-for-protected-row-reads).
    The driver supplies read-only checkouts at the base and the frozen head. List each copy's row file in `row_files` only when it holds a row under review, including a `[[retired]]` table.
-   Mark the draft ready only after the review passes at the exact head.
+   Send `/merge` only after the review passes at the exact head.
 7. The repository's mutation CI runs the mutation proof after merge.
 
 The driver's own preparation grants zero protected read or execution authority.
