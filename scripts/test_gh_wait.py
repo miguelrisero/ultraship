@@ -269,8 +269,14 @@ class GhWaitTests(unittest.TestCase):
         self.assertEqual(calls[1:], ['pr_state run o/r 5', 'pr_state run o/r 5'])
         result, calls = self.wait(['run', '5'], {'repo': ['1||not a git repository']})
         self.assert_exit(result, 4, 'run 5')
-        self.assertIn('first read failed: the repository of the working directory is unknown', result.stdout)
+        self.assertIn('first read failed: not a git repository', result.stdout)
         self.assertEqual(len(calls), 1)
+        # A temporary error of the lookup retries like any first read.
+        result, calls = self.wait(['run', '5'], {'repo': ['1||HTTP 502: Bad Gateway', '0|{"nameWithOwner":"o/r"}'],
+                                                 'run': [RUN % 'completed success']})
+        self.assert_exit(result, 0, 'run 5')
+        self.assertIn('read failed: HTTP 502: Bad Gateway', result.stdout)
+        self.assertEqual(calls[2], 'pr_state run o/r 5')
 
     def test_run_by_workflow_waits_for_a_run_to_exist(self):
         args = ['run', '--workflow', 'ci.yml', '--commit', 'abc123', '-R', 'o/r']
