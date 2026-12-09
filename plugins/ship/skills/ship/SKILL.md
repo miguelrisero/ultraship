@@ -13,7 +13,7 @@ Deliver the task in `$ARGUMENTS` to a ready-for-review pull request that passes 
 Act within the brief and your role. Keep all tool, hook, and action gates. Routine reads and admitted checks need no new GO.
 
 1. Commit locally on the assigned branch when the brief grants commits, including before tests. Keep the required verification pending.
-2. Use the base and head evidence in the [step 9 preflight](references/pipeline.md#9-push-and-pr) for the authorized draft CI push. Opening the draft needs PR authority. Required CI and independent review may follow the draft push. Require both before marking ready or merging.
+2. Push and open the PR only after scoped local tests and an independent review pass at that head, with the base and head evidence in the [step 9 preflight](references/pipeline.md#9-push-and-pr). Apply the same rule to every later push. Keep one open PR per lane unless the CoC grants more. Opening the PR needs PR authority.
 3. Run isolated local tests within the brief and [execution admission](#execution-admission). Keep special-run GO requirements.
 4. Rerun permitted CI on the lane's current head under the [babysit rules](../babysit/SKILL.md). Verify the new attempt.
 5. Send `/merge` with merge authority when the PR is ready, required CI is green, and independent review covers the exact head. Complete the thread, browser, and other [merge gates](#completion-gate).
@@ -82,7 +82,7 @@ All conditions must hold on the current pushed head SHA:
 
 1. The head is pushed and the working tree is clean.
 2. `bash "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/watch-checks.sh" <PR> 0 0` exits 0 and its `head <SHA>` line names that head: every required check is green at that head. For ready status and `/merge`, apply [Babysit's queue check rule](../babysit/SKILL.md#one-round) only to checks that start after `/merge`. Require those checks before the actual merge.
-3. An independent review covers that head, and every P0 and P1 finding is fixed or answered with evidence.
+3. An independent review covers that head, with the not-weaker row review when the PR changes a mutation row, and every P0 and P1 finding is fixed or answered with evidence.
    Record each review result on the run board as it returns, with the actor and the exact head SHA it read. When the head moves past that SHA, review the new commits again.
    Require both [important planning](references/pipeline.md#important-planning) results only for important plans, including in light mode.
 4. Every review thread is dispositioned: zero unresolved Better Review and human threads.
