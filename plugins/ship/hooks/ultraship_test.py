@@ -308,7 +308,12 @@ class LoadedVersionRecordTests(unittest.TestCase):
         for payload in (self.payload, {**self.payload, 'agent_type': 'ship:writer--sol', 'agent_id': 'w1',
                                        'tool_name': 'Bash', 'tool_input': {'command': 'git push origin HEAD'}}):
             with self.subTest(tool=payload['tool_name']):
+                record = self.sessions / 'abc-123_X.json'
+                record.unlink(missing_ok=True)
                 writable = self.pre(payload)
+                decision = json.loads(writable.stdout or '{}').get('hookSpecificOutput', {}).get('permissionDecision')
+                self.assertEqual(decision == 'deny', payload['tool_name'] == 'Bash')
+                self.assertEqual(json.loads(record.read_text())['ship_version'], self.version)
                 unwritable = self.pre(payload, {**self.env, 'XDG_STATE_HOME': str(blocked)})
                 self.assertEqual((unwritable.returncode, unwritable.stdout), (writable.returncode, writable.stdout))
 
