@@ -2966,6 +2966,40 @@ def github_repo(value):
     return match[1].casefold() if match else ''
 
 
+MERGE_VALUE_FLAGS = ('-R', '--repo', '-t', '--subject', '-b', '--body', '-F', '--body-file', '-A',
+                     '--author-email', '--match-head-commit')
+
+
+def merge_selector(words):
+    """Return the PR number that `gh pr merge` words name by number or PR URL; None for a branch or no selector."""
+    at = words.index('merge') + 1 if 'merge' in words else len(words)
+    while at < len(words):  # bound: each step moves past one or two words
+        if words[at] in MERGE_VALUE_FLAGS or words[at] in ('<', '>'):  # a flag value, or a redirect target
+            at += 2
+        # shortcut: words carry no offsets, so `7 > log` reads 7 as a descriptor and refuses; pass offsets if it shows up.
+        elif words[at].startswith('-') or words[at + 1:at + 2] in (['<'], ['>']):  # a redirect's descriptor, as in 2>&1
+            at += 1
+        else:
+            match = re.fullmatch(r'(?:https://github\.com/[\w.-]+/[\w.-]+/pull/)?(\d+)/?', words[at])
+            return match and match[1]
+    return None
+
+
+def merge_version_denial(repo, number, head):
+    """Refuse a direct merge when a plugin the PR changes carries no version above its base branch's."""
+    try:
+        result = subprocess.run([sys.executable, str(MERGE_LOCK), number, '--repo', repo, '--check-version',
+                                 *(['--head', head] if head else [])], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as error:
+        return f'the plugin version check could not run: {type(error).__name__}. Run the merge again.'
+    if result.returncode == 0:
+        return None
+    line = ((result.stdout + result.stderr).strip().splitlines() or [''])[-1][:300]
+    if result.returncode == 3:
+        return f'{line}. Rule: plugin version rule.'
+    return f'the plugin version check could not read GitHub: {line}. Run the merge again.'
+
+
 # shortcut: reads plain shell words, so `bash -c`, scripts, aliases, GraphQL merges and command words built from
 # variables pass; upgrade to a GitHub-side merge bot if a direct merge shows up live.
 def merge_lock_denial(command, cwd):
@@ -2980,7 +3014,8 @@ def merge_lock_denial(command, cwd):
         if os.path.basename(word) != 'gh':
             continue
         rest = words[index + 1:]
-        args = ' '.join(rest[:next((at for at, arg in enumerate(rest) if arg in tuple(';&|()`\n')), len(rest))])
+        rest = rest[:next((at for at, arg in enumerate(rest) if arg in tuple(';&|()`\n')), len(rest))]
+        args = ' '.join(rest)
         if not (re.match(r'pr (?:(?:-R|--repo)[ =]?\S+ )?merge(?: |$)', args) or args.startswith('api ')
                 and re.search(r'(?:^| )(?:-X ?|--method[ =])put(?: |$)', args, re.I)
                 and re.search(r'pulls/\d+/merge(?: |$)', args)):
@@ -2998,7 +3033,7 @@ def merge_lock_denial(command, cwd):
                 remotes = subprocess.run(['git', '-C', folder, 'config', '--get-regexp', r'^remote\..*\.url$'],
                                          capture_output=True, text=True, timeout=5).stdout
             except (OSError, subprocess.SubprocessError):
-                continue
+                remotes = ''  # no repository is known, so the version check below refuses the merge
             repos = [line.split(None, 1)[1] for line in remotes.splitlines() if ' ' in line]
         # The host config names the locked repositories; merge_lock.py owns its format.
         spec = importlib.util.spec_from_file_location('merge_lock', MERGE_LOCK)
@@ -3018,6 +3053,23 @@ def merge_lock_denial(command, cwd):
                         '`-- <gh pr merge flags>` such as `-- --admin` when needed. It waits for the lock and for '
                         'CI, brings the PR up to date, merges with --match-head-commit and prints '
                         '`merged <PR> <merge commit>`. Rule: merge lock rule.')
+        if '--disable-auto' in rest:
+            continue
+        if args.startswith('api '):
+            number = re.search(r'pulls/(\d+)/merge', args)
+            number = number and number[1]
+        else:
+            number = merge_selector(rest)
+        targets = set(map(github_repo, repos)) - {''}
+        if not number or len(targets) != 1:
+            return ('name one PR number or PR URL and one repository in the merge, as in `gh pr merge <number> -R '
+                    '<owner/repo> ...`, so the plugin version check can read the PR. Rule: plugin version rule.')
+        # shortcut: --auto is checked when auto-merge turns on, not when GitHub merges later; refuse --auto if a
+        # duplicate plugin version lands that way.
+        head = re.search(r'--match-head-commit[ =]([0-9a-f]{7,64})\b', args)
+        reason = merge_version_denial(targets.pop(), number, head and head[1])
+        if reason:
+            return reason
     return None
 
 
