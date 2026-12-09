@@ -2917,7 +2917,7 @@ def pin_only_conflict(repo, base, head, cwd):
         remote = next((key[len('remote.'):-len('.url')] for key, _, url in (line.partition(' ') for line in remotes)
                        if github_repo(url) == repo.casefold()), None)
         # A private ref keeps the lane's own remote-tracking branches where its last fetch left them.
-        if remote is None or git('fetch', '--no-tags', '--no-write-fetch-head', '-q', '--', remote, head,
+        if remote is None or git('fetch', '--no-tags', '--no-write-fetch-head', '--refmap=', '-q', '--', remote, head,
                                  f'+refs/heads/{base}:refs/ship/pin-base').returncode:
             return None
         merged = git('merge-tree', '--write-tree', '--name-only', '--no-messages', 'refs/ship/pin-base', head)
