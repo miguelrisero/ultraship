@@ -508,7 +508,18 @@ class MergeCommentGateTests(unittest.TestCase):
                 self.checks_exit = code
                 self.assert_refused(self.command, 'required checks are not green at abc123')
         self.checks_exit = 5
-        self.assert_refused(self.command, 'the branch conflicts with its base; merge the base branch', wait=False)
+        with patch.object(ultraship, 'pin_only_conflict', return_value=False) as pin:
+            self.assert_refused(self.command, 'the branch conflicts with its base; merge the base branch', wait=False)
+        pin.assert_called_once_with('o/r', '', 'abc123', None)
+
+    def test_a_conflict_only_in_the_pin_file_takes_merge(self):
+        self.checks_exit = 5
+        with patch.object(ultraship, 'pin_only_conflict', return_value=True):
+            result = self.pre(self.command)
+        self.assertNotEqual(result.get('permissionDecision'), 'deny', result)
+        self.assertIn('o/r#7 conflicts with its base only in backend/api/benchmarks/instrument_versions.json',
+                      result.get('additionalContext', ''))
+
 
     def test_a_failed_check_read_is_named_and_never_called_red(self):
         limit = ('required contexts read failed: classic protection read failed: gh: API rate limit exceeded '
@@ -574,6 +585,70 @@ class MergeCommentGateTests(unittest.TestCase):
         self.checks_out += 'branch conflicts with main; the merge path must resolve it\n'
         self.assertEqual(self.pre(self.command), {})
 
+
+class PinConflictTests(unittest.TestCase):
+    """pin_only_conflict runs real git on a local remote that stands in for github.com/o/r."""
+
+    def setUp(self):
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        env = {'GIT_AUTHOR_NAME': 't', 'GIT_AUTHOR_EMAIL': 't@example.com', 'GIT_COMMITTER_NAME': 't',
+               'GIT_COMMITTER_EMAIL': 't@example.com', 'GIT_CONFIG_GLOBAL': str(self.root / 'gitconfig'),
+               'GIT_CONFIG_NOSYSTEM': '1'}
+        self.enterContext(patch.dict(os.environ, env))
+        self.origin, self.lane = self.root / 'origin', self.root / 'lane'
+        self.git(self.root, 'init', '-q', '-b', 'main', str(self.origin))
+        self.write('backend/api/benchmarks/instrument_versions.json', '{"a": 1}\n')
+        self.write('app.txt', 'one\n')
+        self.commit('base')
+        self.git(self.root, 'clone', '-q', str(self.origin), str(self.lane))
+        # The lane's remote names github.com, and git reads it from the local origin.
+        self.git(self.lane, 'remote', 'set-url', 'origin', 'https://github.com/o/r.git')
+        self.git(self.root, 'config', '--file', str(self.root / 'gitconfig'),
+                 f'url.{self.origin}.insteadOf', 'https://github.com/o/r.git')
+
+    def git(self, folder, *args):
+        return subprocess.run(['git', '-C', str(folder), *args], check=True, capture_output=True,
+                              text=True).stdout.strip()
+
+    def write(self, path, text):
+        (self.origin / path).parent.mkdir(parents=True, exist_ok=True)
+        (self.origin / path).write_text(text)
+
+    def commit(self, message):
+        self.git(self.origin, 'add', '-A')
+        self.git(self.origin, 'commit', '-q', '-m', message)
+        return self.git(self.origin, 'rev-parse', 'HEAD')
+
+    def branch(self, pin, app):
+        """Commit a PR head on its own branch from the base commit, then return to main."""
+        name = f'pr-{pin}-{app}'
+        self.git(self.origin, 'checkout', '-q', '-b', name, 'main~0' if not self.main_moved else 'main~1')
+        self.write('backend/api/benchmarks/instrument_versions.json', f'{{"a": "{pin}"}}\n')
+        self.write('app.txt', f'{app}\n')
+        head = self.commit(name)
+        self.git(self.origin, 'checkout', '-q', 'main')
+        return head
+
+    main_moved = False
+
+    def test_only_a_pin_file_conflict_passes(self):
+        self.write('backend/api/benchmarks/instrument_versions.json', '{"a": "main"}\n')
+        self.commit('main moves the pin')
+        self.main_moved = True
+        pin_only = self.branch('pr', 'one')
+        both = self.branch('pr', 'two')
+        self.write('app.txt', 'main\n')
+        self.commit('main moves app.txt')
+        self.assertTrue(ultraship.pin_only_conflict('o/r', 'main', pin_only, str(self.lane)))
+        self.assertFalse(ultraship.pin_only_conflict('o/r', 'main', both, str(self.lane)))
+        self.assertFalse(ultraship.pin_only_conflict('O/other', 'main', pin_only, str(self.lane)))
+        self.assertFalse(ultraship.pin_only_conflict('o/r', 'main', 'f' * 40, str(self.lane)))
+        self.assertFalse(ultraship.pin_only_conflict('o/r', 'main', 'abc123', str(self.lane)))
+        self.assertFalse(ultraship.pin_only_conflict('o/r', 'main', pin_only, str(self.root / 'missing')))
+
+    def test_a_clean_merge_is_no_pin_conflict(self):
+        head = self.branch('pr', 'one')
+        self.assertFalse(ultraship.pin_only_conflict('o/r', 'main', head, str(self.lane)))
 
 class MergeLockRouteTests(unittest.TestCase):
     """A merge to a repository in the merge lock config runs only through merge_lock.py; others pass."""

@@ -2894,7 +2894,32 @@ def merge_comment_targets(command):
     return targets
 
 
-def merge_comment_denial(command):
+# The patricia merge queue repairs a conflict in this file itself, so a PR whose only conflict it is may take `/merge`.
+PIN_FILE = 'backend/api/benchmarks/instrument_versions.json'
+
+
+def pin_only_conflict(repo, base, head, cwd):
+    """True when the local checkout's remote for `repo` shows that `head` conflicts with `base` only in PIN_FILE.
+
+    GitHub names no conflicting path, so local git fetches both tips and runs `git merge-tree`. Every failed step
+    answers False, so the conflict refusal stays."""
+    def git(*args, timeout=20):
+        return subprocess.run(['git', '-C', cwd or os.getcwd(), *args], capture_output=True, text=True,
+                              timeout=timeout)
+    try:
+        remotes = git('config', '--get-regexp', r'^remote\..*\.url$').stdout.splitlines()
+        remote = next((key[len('remote.'):-len('.url')] for key, _, url in (line.partition(' ') for line in remotes)
+                       if github_repo(url) == repo.casefold()), None)
+        if remote is None or not re.fullmatch(r'[0-9a-f]{40}', head) or git(
+                'fetch', '--no-tags', '-q', remote, head, f'+refs/heads/{base}:refs/remotes/{remote}/{base}').returncode:
+            return False
+        merged = git('merge-tree', '--write-tree', '--name-only', '--no-messages', f'refs/remotes/{remote}/{base}', head)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return merged.returncode == 1 and set(merged.stdout.splitlines()[1:]) == {PIN_FILE}
+
+
+def merge_comment_denial(command, cwd=None):
     """Return a refusal reason unless each `/merge` PR comment targets a ready PR with green required checks."""
     try:
         targets = merge_comment_targets(command)
@@ -2945,6 +2970,10 @@ def merge_comment_denial(command):
                     'required check, and it runs after `/merge`. Waiting changes nothing. '
                     'Do not post `/merge`. Ask the CoC how this PR may merge.')
         if checks.returncode == 5:
+            if pin_only_conflict(repo, state.get('baseRefName') or '', head, cwd):
+                warn('pin conflict', f'{repo}#{number} conflicts with its base only in {PIN_FILE}, which the merge '
+                                     'queue repairs, so `/merge` goes through.')
+                continue
             return 'the branch conflicts with its base; merge the base branch, push, and post `/merge` after CI is green.'
         if checks.returncode:
             lines = checks.stdout.strip().splitlines()
@@ -3458,7 +3487,7 @@ def checks(data):
                  ' Keep the task. Report the blocked step and named rule to ' + superior + '.'
                  + (' If the brief names no superior, report it here.' if superior == 'the superior named in your brief' else '')
                  + ' Continue independent work within your authority.')
-        reason = merge_comment_denial(str(tin.get('command', '')))
+        reason = merge_comment_denial(str(tin.get('command', '')), data.get('cwd'))
         if reason:
             deny('Ship posts `/merge` only on a ready PR whose required checks are green at the current head. '
                  'Rule: ' + reason)
