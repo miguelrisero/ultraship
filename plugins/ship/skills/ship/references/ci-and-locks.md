@@ -16,12 +16,12 @@ Every GitHub wait by a driver or a helper runs `gh-wait`, short for `bash "${CLA
 - `gh-wait run --workflow <file> --commit <head> -R <repo>`: the latest run of a workflow at a head, including a run that has not started yet. `gh-wait run <run-id> -R <repo>` waits for a known run.
 - `gh-wait merged <PR>`: the merge after `/merge`.
 - `gh-wait deploy <owner/repo> <sha> <environment>`: the latest deployment for a head in that environment.
-- `gh-wait limit`: prints the seconds to wait after a GitHub rate-limit refusal, by the one rate-limit rule below.
+- `gh-wait limit [floor-seconds]`: prints the seconds to wait after a GitHub rate-limit refusal, by the one rate-limit rule below.
 
 The `check`, `run`, `merged` and `deploy` modes read every 300 seconds, exit 0 on success and 1 on failure, and exit 124 after `GH_WAIT_TIMEOUT` seconds (default 10800). Each read is capped at 60 seconds, so a wait can end up to 60 seconds per read after its deadline. Set only `GH_WAIT_TIMEOUT`, to the stage bound.
 On the first read, the wait retries only a known temporary error: HTTP 5xx or 429, a rate limit, a network or connection error, `pr_state.py` exit 75, or a call stopped at its 60-second cap. Every other first-read error exits 4, because the access, the target or the local setup is wrong. Fix it before you start a new wait. A later failed read always retries at the next interval.
-The one rate-limit rule: after a rate-limit refusal, wait until the reset of the spent REST or GraphQL budget, at most 65 minutes, or 60 seconds for a secondary limit, plus a random 0-300 seconds. The random part spreads the waiters that one reset releases.
-`gh-wait` applies it to a rate-limited read, within its deadline. `watch-checks.sh` and `merge_lock.py` take the pause from `gh-wait limit`.
+The one rate-limit rule: after a rate-limit refusal, wait until the reset of the spent REST or GraphQL budget, at most 65 minutes and at least the floor, plus a random 0-300 seconds. The floor is the caller's own poll interval (default 60 seconds), so a secondary limit never makes a poller read sooner. The random part spreads the waiters that one reset releases.
+`gh-wait` applies it to a rate-limited read, within its deadline. `watch-checks.sh` and `merge_lock.py` take the pause from `gh-wait limit`, and `watch-checks.sh` passes its interval as the floor.
 `watch-checks.sh` has no read cap. Before its first good read it retries only `pr_state.py` exit 75 and exits 4 on every other error. A temporary read error never counts as "no required checks started".
 Every mode ends with one line `gh-wait <mode> <arguments> exit <N>`.
 Batch only waits on different PRs that gate the same next action, because a batch exits only after its last wait. Never batch two readers on one PR or two stages of one PR. Use `(gh-wait <A>) & (gh-wait <B>) & wait` as the batch form; the output keeps each wait's final line with its exit code.
