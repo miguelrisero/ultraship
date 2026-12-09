@@ -2205,11 +2205,18 @@ def could_build_api_call(command):
 
 def obfuscated_shell(command):
     """True when the text could run a program it never names: escapes, eval, a shell pipe or a variable command word."""
+    # Each `$(...)` is one word, and its body is its own command: `t=$(bash $S/x)` runs bash, not `$S`.
+    texts, outer = [], command.casefold()
+    for _ in range(32):
+        bodies = re.findall(r'\$\(([^()]*)\)', outer)
+        if not bodies:
+            break
+        texts += bodies
+        outer = re.sub(r'\$\([^()]*\)', '$_', outer)
     return bool(re.search(r"\\[0-7xu]|\b(?:eval|source|exec|alias|xargs|parallel|env\s+-s)\b|git_config"
-                          r"|--config-env|\|\s*(?:\S*/)?(?:ba|z|da|k|mk)?sh\b"
-                          # An assignment value holds no `(` outside one `$(...)`: `t=$(bash $S/x)` runs bash, not `$S`.
-                          r"|(?:^|[;&|(\n`]\s*|\bthen\s+|\bdo\s+)(?:\w+=(?:\$\([^()]*\)|[^\s(])*\s+)*[\"']?[$`]",
-                          command.casefold())
+                          r"|--config-env|\|\s*(?:\S*/)?(?:ba|z|da|k|mk)?sh\b", command.casefold())
+                or any(re.search(r"(?:^|[;&|(\n`]\s*|\bthen\s+|\bdo\s+)(?:\w+=\S*\s+)*[\"']?[$`]", text)
+                       for text in (*texts, outer))
                 or re.search(r'(?:^|[;&|(\n]\s*)\.\s', command)
                 # A `git -c` setting can rewrite an alias, a hook or a pager, as GIT_CONFIG_* can.
                 or re.search(r'\bgit\b[^;&|\n]*\s(?:-c\s*|--config[=\s])\S+=', command)

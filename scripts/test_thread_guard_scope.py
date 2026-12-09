@@ -53,6 +53,15 @@ class ThreadGuardScopeTests(unittest.TestCase):
                 with self.subTest(command=command, caller=caller):
                     self.assertNotEqual(self.decision(command, caller).get('permissionDecision'), 'deny')
 
+    def test_obfuscation_check_reads_a_command_substitution_as_one_word(self):
+        for command in ('t=$(bash $S/x.sh); echo $t', 'echo "$(gh pr view 7 --json url)"', 'n=$(wc -l < $F) && echo $n'):
+            with self.subTest(command=command):
+                self.assertFalse(ultraship.obfuscated_shell(command))
+        for command in ("a='(' $X", 'a=\\( $X', 'a="(" $X', 'A=$(foo) $CMD', 'x=$($CMD args)', 'y=$(a $($CMD))',
+                        '$(printf gh) api graphql', 'X=1 $CMD', 'G=gh; $G api graphql', "$'\\x67\\x68' api"):
+            with self.subTest(command=command):
+                self.assertTrue(ultraship.obfuscated_shell(command))
+
     def test_live_samples_never_hit_the_thread_guard_for_a_writer(self):
         # The writer read-only and publication rules are separate and may still refuse a sample.
         for command in SAMPLES:
