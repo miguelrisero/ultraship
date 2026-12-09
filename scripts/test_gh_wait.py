@@ -77,6 +77,13 @@ LIST = '0|[{"databaseId":9,"status":"%s","conclusion":"%s"}]'
 STATUS = '0|[{"state":"%s"}]'
 FAILED = '1|'
 TEMPORARY_READ = '75|'
+NOW = 1_800_000_000  # the fake `date` epoch
+LIMITED_READ = '75||pr_state.py: GraphQL: API rate limit exceeded (RATE_LIMITED)'
+
+
+def budget(core_remaining, core_reset, graphql_remaining=5000, graphql_reset=NOW + 3600):
+    return '0|' + json.dumps({'resources': {'core': {'remaining': core_remaining, 'reset': core_reset},
+                                            'graphql': {'remaining': graphql_remaining, 'reset': graphql_reset}}})
 
 
 def checks(state, bucket, started='2026-12-05T10:05:00Z'):
@@ -368,6 +375,54 @@ class GhWaitTests(unittest.TestCase):
         # The check mode waits one interval before its first read.
         self.assertEqual(self.lines('sleeps'), ['300', '300'])
         self.assertEqual(self.lines('caps'), ['60', '60'])
+
+    def fake_date(self):
+        (self.fake / 'date').write_text(f'#!/bin/sh\necho {NOW}\n')
+        (self.fake / 'date').chmod(0o755)
+
+    def test_limit_waits_for_the_spent_budget_plus_a_random_part(self):
+        self.fake_date()
+        for answer, low in ((budget(5, NOW + 600), 60),  # no budget spent: a secondary limit
+                            (budget(0, NOW + 600), 600),
+                            (budget(5, NOW + 600, 0, NOW + 9 * 3600), 3900),  # at most 65 minutes
+                            (budget(0, NOW - 30), 60),
+                            (FAILED, 60)):
+            with self.subTest(answer=answer):
+                result, calls = self.wait(['limit'], {'api': [answer]})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(low <= int(result.stdout) <= low + 300, result.stdout)
+                self.assertEqual(len(calls), 1)
+                self.assertTrue(calls[0].startswith('api rate_limit --jq'), calls)
+        result, calls = self.wait(['limit', 'extra'])
+        self.assertEqual((result.returncode, calls), (64, []))
+
+    def test_two_waiters_released_by_one_reset_read_apart(self):
+        # Both waiters see the same reset at the same second. One pair in 301 still draws the same random part,
+        # so the test draws up to three pairs; all three share a second about once in 27 million runs.
+        self.fake_date()
+        for _ in range(3):
+            pauses = []
+            for _waiter in range(2):
+                result, _ = self.wait(['merged', '7'], {'snapshot': [LIMITED_READ, MERGED],
+                                                        'api': [budget(5000, NOW + 900, 0, NOW + 600)]},
+                                      timeout='5000')
+                self.assert_exit(result, 0, 'merged 7')
+                self.assertIn('read failed: pr_state.py: GraphQL: API rate limit exceeded', result.stdout)
+                pauses += self.lines('sleeps')
+            self.assertEqual(len(pauses), 2)
+            self.assertTrue(all(600 <= int(pause) <= 900 for pause in pauses), pauses)
+            if pauses[0] != pauses[1]:
+                break
+        self.assertNotEqual(pauses[0], pauses[1])
+        # The pause stays within the deadline, and a read error that is no rate limit keeps the interval.
+        result, _ = self.wait(['merged', '7'], {'snapshot': [LIMITED_READ, MERGED], 'api': [budget(0, NOW + 600)]},
+                              timeout='100')
+        self.assert_exit(result, 0, 'merged 7')
+        self.assertTrue(0 < int(self.lines('sleeps')[0]) <= 100, self.lines('sleeps'))
+        result, calls = self.wait(['merged', '7'], {'snapshot': [TEMPORARY_READ, MERGED]}, timeout='5000',
+                                  GH_WAIT_INTERVAL='300')
+        self.assertEqual(self.lines('sleeps'), ['300'])
+        self.assertFalse(any(call.startswith('api rate_limit') for call in calls), calls)
 
     def test_usage_errors_exit_64_without_reading_github(self):
         for args in ([], ['bogus'], ['checks'], ['check', '7'], ['check', '7', ''], ['check', '7', 'a', 'b'],

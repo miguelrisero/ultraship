@@ -80,23 +80,29 @@ def required(*names):
 
 
 class WatchChecksTests(unittest.TestCase):
-    def watch(self, snapshots, listed=(required('build'),), ignore='', start='0', timeout='0'):
+    def watch(self, snapshots, listed=(required('build'),), ignore='', start='0', timeout='0', reset=''):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             reader = folder / 'pr_state'
             reader.write_text(FAKE_READER)
             reader.chmod(0o755)
             sleep = folder / 'sleep'
-            sleep.write_text('#!/bin/sh\n')
+            sleep.write_text('#!/bin/sh\nprintf \'%s\\n\' "$1" >> "$FAKE_READER/sleeps"\n')
             sleep.chmod(0o755)
+            # gh-wait limit reads `gh api rate_limit --jq ...`: the fake prints FAKE_RESET, or fails without it.
+            gh = folder / 'gh'
+            gh.write_text('#!/bin/sh\n[ -n "$FAKE_RESET" ] || exit 1\necho "$FAKE_RESET"\n')
+            gh.chmod(0o755)
             (folder / 'snapshot').write_text(json.dumps(list(snapshots)))
             (folder / 'required').write_text(json.dumps(list(listed)))
             env = {**os.environ, 'PATH': f'{folder}{os.pathsep}{os.environ["PATH"]}', 'PR_STATE_CMD': str(reader),
-                   'FAKE_READER': str(folder), 'WATCH_CHECKS_IGNORE': ignore}
+                   'FAKE_READER': str(folder), 'WATCH_CHECKS_IGNORE': ignore, 'FAKE_RESET': reset}
             result = subprocess.run(['bash', str(WATCH), '7349', start, timeout],
                                     env=env, capture_output=True, text=True, timeout=20)
             calls = folder / 'calls'
             result.calls = calls.read_text().splitlines() if calls.exists() else []
+            sleeps = folder / 'sleeps'
+            result.sleeps = [int(line) for line in sleeps.read_text().splitlines()] if sleeps.exists() else []
             return result
 
     def test_missing_required_aggregate_stays_pending(self):
@@ -196,6 +202,23 @@ class WatchChecksTests(unittest.TestCase):
         self.assertEqual(snapshots[:2], ['snapshot 7349', 'snapshot 7349'])
         self.assertEqual(len(snapshots), 4)
         self.assertTrue(all(' --cache-since ' in call for call in snapshots[2:]), snapshots)
+
+    def test_a_rate_limited_read_waits_by_the_gh_wait_rule_within_the_remaining_time(self):
+        limited = {'exit': 75, 'err': 'pr_state.py: GraphQL: API rate limit exceeded (RATE_LIMITED)\n'}
+        passed = snapshot([check('pass', 'build')])
+        result = self.watch([limited, passed], start='5000', timeout='5000')  # no spent budget: a secondary limit
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(len(result.sleeps), 1)
+        self.assertTrue(60 <= result.sleeps[0] <= 360, result.sleeps)
+        reset = str(int(time.time()) + 3000)
+        result = self.watch([limited, passed], start='5000', timeout='5000', reset=reset)
+        self.assertTrue(2990 <= result.sleeps[0] <= 3310, result.sleeps)
+        result = self.watch([limited, passed], start='900', timeout='900', reset=reset)
+        self.assertEqual(result.sleeps, [900])
+        # A temporary error that is no rate limit keeps the 300-second interval.
+        outage = {'exit': 75, 'err': 'pr_state.py: gh: Server Error (HTTP 502)\n'}
+        result = self.watch([outage, passed], start='5000', timeout='5000', reset=reset)
+        self.assertEqual(result.sleeps, [300])
 
     def test_a_base_that_requires_no_check_requires_every_reported_check(self):
         unfinished = check('pending', 'Merge Queue Gate', run=9)

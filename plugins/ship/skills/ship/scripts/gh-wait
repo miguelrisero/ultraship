@@ -8,7 +8,7 @@ set -euo pipefail
 usage() {
   echo 'usage: gh-wait checks <PR> [start-timeout] [timeout] | check <PR> <context-name> [--after <UTC time>]' >&2
   echo '       | merged <PR> | run <run-id> [-R <owner/repo>] | run --workflow <file> --commit <sha> [-R <owner/repo>]' >&2
-  echo '       | deploy <owner/repo> <sha> <environment>' >&2
+  echo '       | deploy <owner/repo> <sha> <environment> | limit' >&2
   finish 64
 }
 
@@ -20,7 +20,26 @@ finish() {
   echo "gh-wait${mode:+ $mode}${target:+ $target} exit $1"
   exit "$1"
 }
+# The one GitHub rate-limit rule (references/ci-and-locks.md#github-quota): wait for the reset of a spent REST or
+# GraphQL budget, at most 65 minutes, or 60 seconds for a secondary limit, plus a random 0-300 seconds, so the waiters
+# that one reset releases read apart. Reading the limits costs no quota. Prints the pause in seconds.
+limit_pause() {
+  local reset now pause
+  reset="$(timeout 60 gh api rate_limit --jq \
+    '[.resources.core, .resources.graphql] | map(select(.remaining == 0) | .reset) | max // empty' 2>/dev/null)" ||
+    reset=''
+  now="$(date +%s)"
+  pause=60
+  if [[ "$reset" =~ ^[0-9]+$ ]] && [ $((reset - now)) -gt "$pause" ]; then pause=$((reset - now)); fi
+  [ "$pause" -le 3900 ] || pause=3900
+  echo $((pause + $(od -An -N2 -tu2 /dev/urandom) % 301))
+}
 case "$mode" in
+  limit)
+    [ $# -eq 0 ] || usage
+    limit_pause
+    exit 0
+    ;;
   checks)
     [[ -n "${1:-}" ]] || usage
     # A stopped wait stops its reader too, so no watch-checks.sh outlives it. The traps below call stop.
@@ -181,6 +200,7 @@ if [ "$mode" = check ]; then
 fi
 while :; do # bound: the deadline exits the loop with 124
   code=''
+  limited=''
   if state="$(sample 2>"$err")"; then
     cache=(--cache-since "$started")
     case "$mode $state" in
@@ -196,6 +216,7 @@ while :; do # bound: the deadline exits the loop with 124
       finish 4
     fi
     state="read failed: $(head -n 1 "$err")"
+    ! grep -qiE 'rate limit|RATE_LIMITED|HTTP 429' "$err" || limited=true
   fi
   first=false
   if [ "$state" != "$last" ]; then
@@ -208,6 +229,8 @@ while :; do # bound: the deadline exits the loop with 124
     echo "$label: timed out after ${timeout}s"
     finish 124
   fi
-  [ "$pause" -le "$interval" ] || pause="$interval"
+  next="$interval"
+  [ -z "$limited" ] || next="$(limit_pause)"
+  [ "$pause" -le "$next" ] || pause="$next"
   sleep "$pause"
 done

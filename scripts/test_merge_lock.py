@@ -168,7 +168,7 @@ class MergeLockTests(unittest.TestCase):
                 patch.object(merge_lock, 'rate_limit_reset', return_value=120), \
                 patch.object(merge_lock.time, 'sleep') as sleep, redirect_stdout(io.StringIO()) as out:
             self.assertEqual(merge_lock.gh('api', 'repos/acme/app/compare/main...x'), '3\n')
-        sleep.assert_called_once_with(125)
+        sleep.assert_called_once_with(120)
         self.assertEqual(run.call_count, 2)
         self.assertIn('rate limit is reached; waiting 2 min', out.getvalue())
 
@@ -192,18 +192,16 @@ class MergeLockTests(unittest.TestCase):
         self.assertNotIsInstance(stop.exception, merge_lock.RateLimited)
         self.assertEqual(run.call_count, 1)
 
-    def test_the_reset_wait_follows_the_spent_budget(self):
-        def answer(reset):
-            return patch.object(merge_lock.subprocess, 'run',
-                                return_value=subprocess.CompletedProcess([], 0, reset, ''))
-        with answer(''):  # no budget spent: a secondary limit
-            self.assertEqual(merge_lock.rate_limit_reset(), 60)
-        with answer(f'{int(time.time()) + 600}\n'):
-            self.assertAlmostEqual(merge_lock.rate_limit_reset(), 600, delta=5)
-        with answer(f'{int(time.time()) + 9 * 3600}\n'):
-            self.assertEqual(merge_lock.rate_limit_reset(), 65 * 60)
-        with answer(f'{int(time.time()) - 30}\n'):
-            self.assertEqual(merge_lock.rate_limit_reset(), 60)
+    def test_the_reset_wait_comes_from_the_gh_wait_rule(self):
+        with patch.object(merge_lock.subprocess, 'run',
+                          return_value=subprocess.CompletedProcess([], 0, '725\n', '')) as run:
+            self.assertEqual(merge_lock.rate_limit_reset(), 725)
+        self.assertEqual(run.call_args[0][0], ['bash', str(merge_lock.GH_WAIT), 'limit'])
+        self.assertTrue(merge_lock.GH_WAIT.is_file())
+        for outcome in ({'return_value': subprocess.CompletedProcess([], 1, '', 'boom')},
+                        {'side_effect': OSError('no bash')}):
+            with patch.object(merge_lock.subprocess, 'run', **outcome):
+                self.assertEqual(merge_lock.rate_limit_reset(), 60)
 
     def test_a_merge_that_landed_before_a_rate_limit_is_not_merged_again(self):
         fake = FakeGitHub()
@@ -256,7 +254,7 @@ class MergeLockTests(unittest.TestCase):
         with patch.object(merge_lock, 'snapshot', fake.snapshot), patch.object(merge_lock.time, 'sleep') as sleep, \
                 patch.object(merge_lock, 'rate_limit_reset', return_value=600), redirect_stdout(io.StringIO()):
             merge_lock.wait_ci(REPO, 66, OLD, ['result'])
-            self.assertEqual(sum(1 for call in sleep.call_args_list if call.args == (605,)),
+            self.assertEqual(sum(1 for call in sleep.call_args_list if call.args == (600,)),
                              merge_lock.RATE_LIMIT_WAITS)
             fake.failed_reads = merge_lock.RATE_LIMIT_WAITS + 1
             with self.assertRaisesRegex(merge_lock.Stop, 'rate limit stopped the CI read'):

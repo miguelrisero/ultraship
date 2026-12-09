@@ -24,6 +24,8 @@ import time
 
 PR_STATE = Path(__file__).resolve().parents[1] / 'skills/ship/scripts/pr_state.py'
 POLL = 60  # seconds between CI reads and between lock-wait lines
+JITTER = 300  # the random part of gh-wait's rate-limit pause
+GH_WAIT = Path(__file__).resolve().parents[1] / 'skills/ship/scripts/gh-wait'
 CI_LIMIT = 75 * 60
 RETRIES = 3  # times the run updates the branch again when the base moves during CI
 RATE_LIMIT_WAITS = 2  # GitHub API rate-limit windows one gh call waits out before the run stops
@@ -63,23 +65,17 @@ def config():
 
 
 def rate_limit_reset():
-    """Seconds to wait for the GitHub API: until the reset of a spent REST or GraphQL budget, at most 65 minutes,
-    or 60 seconds for a secondary limit, which leaves both budgets unspent. Reading the limits costs no quota."""
+    """Seconds to wait for the GitHub API, by gh-wait's one rate-limit rule: the reset of a spent budget, or 60 seconds
+    for a secondary limit, plus a random 0-300 seconds, so lock holders released by one reset call apart."""
     try:
-        reset = subprocess.run(
-            ['gh', 'api', 'rate_limit', '--jq',
-             '[.resources.core, .resources.graphql] | map(select(.remaining == 0) | .reset) | max // empty'],
-            capture_output=True, text=True, timeout=60).stdout.strip()
-    except (OSError, subprocess.TimeoutExpired):
-        return 60
-    try:
-        return max(60, min(int(reset) - time.time(), 65 * 60)) if reset else 60
-    except ValueError:
+        return int(subprocess.run(['bash', str(GH_WAIT), 'limit'], capture_output=True, text=True,
+                                  timeout=90).stdout)
+    except (OSError, subprocess.TimeoutExpired, ValueError):
         return 60
 
 
 def wait_for_rate_limit():
-    pause = rate_limit_reset() + 5
+    pause = rate_limit_reset()
     print(f'the GitHub API rate limit is reached; waiting {int(pause // 60)} min for its reset', flush=True)
     time.sleep(pause)
     return pause
@@ -245,7 +241,7 @@ def wait_ci(repo, number, head, required):
         if pr is None:
             # pr_state.py reports a rate limit as a temporary error; a reset wait does not count as CI time.
             pause = rate_limit_reset()
-            if pause > POLL:
+            if pause > POLL + JITTER:  # a shorter pause is a secondary limit or a reset within the jitter
                 if waits == RATE_LIMIT_WAITS:
                     raise Stop(f'the GitHub API rate limit stopped the CI read of {repo}#{number} '
                                f'{waits + 1} times; run merge_lock.py again')
