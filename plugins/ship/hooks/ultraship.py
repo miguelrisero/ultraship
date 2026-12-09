@@ -2927,6 +2927,12 @@ def merge_comment_denial(command):
                                     capture_output=True, text=True, timeout=30, env=env)
         except (OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError) as error:
             return f'the draft and CI check could not run: {type(error).__name__}.' + MERGE_WAIT
+        if checks.returncode == 3:
+            # A read that still failed at the deadline is no red check: name it, so the caller retries after it clears.
+            failed = [line for line in checks.stdout.splitlines()
+                      if re.match(r'(?:required contexts|PR state) read failed: ', line)]
+            if failed:
+                return f'the required checks could not be read at {head}: {failed[-1][:300]}.' + MERGE_WAIT
         if checks.returncode in (1, 2, 3):
             # A draft-era run that skipped a job never turns green by waiting; pass on only the watcher's own remedy line.
             last = (checks.stdout.splitlines() or [''])[-1]
