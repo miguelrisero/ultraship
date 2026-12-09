@@ -588,6 +588,27 @@ class MergeLockRouteTests(unittest.TestCase):
         self.assertEqual(result.get('permissionDecision'), 'deny', result)
         self.assertIn(reason, result['permissionDecisionReason'])
         check.assert_called_once_with('o/r', '7', 'abc1234')
+        for command, cwd, expected in (
+                ('gh pr merge --squash --admin 600', 'other', ('o/r', '600', None)),
+                ('gh pr merge -R o/r --squash -t "fix: x (#600)" 600', 'app', ('o/r', '600', None)),
+                ('gh api -X PUT repos/o/r/pulls/9/merge -f merge_method=squash', 'app', ('o/r', '9', None))):
+            with self.subTest(command=command), patch.object(ultraship, 'merge_version_denial',
+                                                             return_value=None) as check:
+                # merge_lock_denial alone: the thread rule refuses every other API write later in the hook.
+                self.assertIsNone(ultraship.merge_lock_denial(command, str(self.repos[cwd])))
+                check.assert_called_once_with(*expected)
+        # Without one PR number and one repository the check cannot read the PR, so the merge is refused.
+        for command, cwd in (('gh pr merge --squash --admin', 'other'), ('gh pr merge my-branch -R o/r', 'app'),
+                             ('gh pr merge 7 -R "$REPO"', 'app')):
+            with self.subTest(command=command), patch.object(ultraship, 'merge_version_denial') as check:
+                result = self.pre(command, cwd, 'ship:driver')
+                self.assertEqual(result.get('permissionDecision'), 'deny', result)
+                self.assertIn('name one PR number or PR URL and one repository', result['permissionDecisionReason'])
+                check.assert_not_called()
+        # Turning auto-merge off merges nothing.
+        with patch.object(ultraship, 'merge_version_denial') as check:
+            self.assertEqual(self.pre('gh pr merge 7 -R o/r --disable-auto', 'app', 'ship:driver'), {})
+        check.assert_not_called()
         # A locked repository keeps the merge lock route, and the lock runs the same check before its merge.
         with patch.object(ultraship, 'merge_version_denial') as check:
             self.pre('gh pr merge 66 -R acme/app --merge', 'other', 'ship:driver')

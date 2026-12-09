@@ -30,6 +30,7 @@ class FakeGitHub:
         self.merge_limits, self.lands_before_limit, self.failed_reads = 0, False, 0
         self.checks, self.reads = list(checks), 0  # each read takes the next check list; the last one repeats
         self.files, self.blobs = [], {}  # the PR's changed paths; ('head' or 'base', path) -> file text
+        self.later_blobs, self.retries, self.reads_of_blobs = [], [], 0  # blob maps for later reads, in order; each gh call's retry flag
 
     def snapshot(self, repo, number):
         self.reads += 1
@@ -44,6 +45,7 @@ class FakeGitHub:
 
     def gh(self, *args, retry=True):
         self.calls.append(args)
+        self.retries.append(retry)
         joined = ' '.join(args)
         if args[:2] != ('api', 'graphql') and args[:2] != ('pr', 'merge'):
             raise AssertionError(f'REST call {args}; the lock must use GraphQL only')
@@ -56,6 +58,9 @@ class FakeGitHub:
             return json.dumps({'data': {'repository': {'pullRequest': {
                 'baseRefName': 'main', 'headRefOid': self.head, 'files': files}}}})
         if 'object(expression' in joined:
+            if self.reads_of_blobs:
+                self.blobs = self.later_blobs.pop(0) if self.later_blobs else self.blobs
+            self.reads_of_blobs += 1
             answer = {}
             for arg in args:
                 key, _, expression = arg.partition('=')
@@ -102,9 +107,9 @@ class MergeLockTests(unittest.TestCase):
         fake = FakeGitHub()
         fake.files = list(files)
         for side, (plugin, marketplace) in (('head', head), ('base', base)):
-            if plugin:
-                fake.blobs[side, 'plugins/ship/.claude-plugin/plugin.json'] = json.dumps({'name': 'ship',
-                                                                                          'version': plugin})
+            if plugin:  # '-' writes a plugin.json without a version
+                fake.blobs[side, 'plugins/ship/.claude-plugin/plugin.json'] = json.dumps(
+                    {'name': 'ship', **({} if plugin == '-' else {'version': plugin})})
             if marketplace:
                 fake.blobs[side, '.claude-plugin/marketplace.json'] = json.dumps({'plugins': [
                     {'name': 'other', 'version': '0.0.1'}, {'name': 'ship', 'version': marketplace}]})
@@ -117,7 +122,12 @@ class MergeLockTests(unittest.TestCase):
                 (('1.21.5', '1.21.7'), ('1.21.6', '1.21.6'), "ship plugin.json: version 1.21.5 is not above main's 1.21.6"),
                 (('1.21.7', '1.21.5'), ('1.21.6', '1.21.6'), "ship marketplace.json: version 1.21.5 is not above main's 1.21.6"),
                 (('1.10.0', '1.10.0'), ('1.9.9', '1.9.9'), None),  # numeric order, not text order
-                (('1.0.0', '1.0.0'), (None, None), None)):  # a new plugin has no base version
+                (('1.0.0', '1.0.0'), (None, None), None),  # a new plugin has no base version
+                (('1.0.0', None), ('-', None), None),  # the base names no version
+                (('1.0.0', None), ('1.0.0-beta', None), None),  # a version that is not numeric only refuses equal
+                (('1.0.0-beta', None), ('1.0.0-beta', None), "ship plugin.json: version 1.0.0-beta is not above "
+                                                              "main's 1.0.0-beta"),
+                (('-', None), ('1.0.0', None), "ship plugin.json: version None is not above main's 1.0.0")):
             with self.subTest(head=head, base=base):
                 fake = self.plugin_fake(head, base)
                 code, _, err = self.run_main(fake, '7', '--repo', REPO)
@@ -132,6 +142,16 @@ class MergeLockTests(unittest.TestCase):
         self.assertEqual(self.run_main(fake, '7', '--repo', REPO)[0], 0)
         self.assertFalse(any('object(expression' in ' '.join(call) for call in fake.calls))
 
+    def test_a_version_that_main_takes_before_the_merge_call_stops_it(self):
+        fake = self.plugin_fake(('1.21.7', '1.21.7'), ('1.21.6', '1.21.6'))
+        moved = dict(fake.blobs)
+        moved['base', '.claude-plugin/marketplace.json'] = moved['head', '.claude-plugin/marketplace.json']
+        fake.later_blobs = [moved]  # prepare reads the first base; the read before the merge call sees main at 1.21.7
+        code, _, err = self.run_main(fake, '7', '--repo', REPO)
+        self.assertEqual(code, 1, err)
+        self.assertIn("ship marketplace.json: version 1.21.7 is not above main's 1.21.7", err)
+        self.assertFalse(any(call[:2] == ('pr', 'merge') for call in fake.calls))
+
     def test_check_version_prints_the_result_and_exits_3_on_a_refusal(self):
         fake = self.plugin_fake(('1.21.5', '1.21.5'), ('1.21.6', '1.21.6'))
         code, out, _ = self.run_main(fake, '7', '--repo', REPO, '--check-version', '--head', NEW)
@@ -142,6 +162,10 @@ class MergeLockTests(unittest.TestCase):
         code, out, _ = self.run_main(self.plugin_fake(('1.21.7', '1.21.7'), ('1.21.6', '1.21.6')),
                                      '7', '--repo', REPO, '--check-version')
         self.assertEqual((code, out), (0, 'version check: pass\n'))
+        # The check mode reports a rate limit at once, inside the hook's 30-second limit.
+        fake = self.plugin_fake(('1.21.7', '1.21.7'), ('1.21.6', '1.21.6'))
+        self.run_main(fake, '7', '--repo', REPO, '--check-version')
+        self.assertEqual(set(fake.retries), {False})
 
     def test_config_reads_repositories_and_required_checks(self):
         self.assertEqual(merge_lock.config(), {'acme/app': ['result']})

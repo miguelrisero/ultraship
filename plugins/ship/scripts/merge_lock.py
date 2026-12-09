@@ -184,12 +184,12 @@ VERSION_FILES = ('query($owner: String!, $name: String!, $number: Int!, $after: 
                  'files(first: 100, after: $after) { nodes { path } pageInfo { hasNextPage endCursor } } } } }')
 
 
-def graphql(query, **fields):
+def graphql(query, retry=True, **fields):
     """Run one GraphQL call and return its data; an integer field goes as a number."""
     args = ['api', 'graphql', '-f', f'query={query}']
     for key, value in fields.items():
         args += ['-F' if isinstance(value, int) else '-f', f'{key}={value}']
-    return json.loads(gh(*args))['data']
+    return json.loads(gh(*args, retry=retry))['data']
 
 
 def behind(repo, base, head):
@@ -227,13 +227,15 @@ def version_key(version):
                                                                                             version) else None
 
 
-def version_denial(repo, number, head=None):
+def version_denial(repo, number, head=None, retry=True):
     """Name a plugin the PR changes whose plugin.json or marketplace.json version is not above its base branch's."""
     owner, name = repo.split('/')
     plugins, after = set(), None
     while True:  # bound: one page per 100 changed files
-        pr = graphql(VERSION_FILES, owner=owner, name=name, number=int(number),
+        pr = graphql(VERSION_FILES, retry, owner=owner, name=name, number=int(number),
                      **({} if after is None else {'after': after}))['repository']['pullRequest']
+        # shortcut: GraphQL gives a renamed file's new path only, so a move out of plugins/<name>/ goes unseen;
+        # read the REST file list for its previous_filename if such a move ships a stale version.
         plugins.update(path.split('/')[1] for path in (node['path'] for node in pr['files']['nodes'])
                        if path.startswith('plugins/') and path.count('/') >= 2)
         if not pr['files']['pageInfo']['hasNextPage']:
@@ -251,7 +253,7 @@ def version_denial(repo, number, head=None):
              + ') { repository(owner: $owner, name: $name) { '
              + ' '.join(f'{key}: object(expression: ${key}) {{ ... on Blob {{ text }} }}' for key in expressions)
              + ' } }')
-    blobs = graphql(query, owner=owner, name=name, **expressions)['repository']
+    blobs = graphql(query, retry, owner=owner, name=name, **expressions)['repository']
     versions = []
     for index, (path, plugin) in enumerate(paths.items()):
         texts = [(blobs.get(f'{side}{index}') or {}).get('text') for side in 'hb']
@@ -266,7 +268,10 @@ def version_denial(repo, number, head=None):
         versions += [(f'{plugin} marketplace.json', new[plugin], old[plugin])
                      for plugin in sorted(plugins) if plugin in new and plugin in old]
     for label, new, old in versions:
-        if version_key(new) is None or version_key(old) is None or version_key(new) <= version_key(old):
+        if old is None:  # the base names no version, as for a new plugin
+            continue
+        new_key, old_key = version_key(new), version_key(old)
+        if new_key <= old_key if new_key and old_key else new == old or new is None:
             return f'{repo}#{number} {label}: version {new} is not above {base}\'s {old}: merge {base} and bump again'
     return None
 
@@ -341,6 +346,10 @@ def merge(repo, number, extra, required):
         wait_ci(repo, number, head, required)
         merged = False
         while not behind(repo, base, head):  # bound: RATE_LIMIT_WAITS + 1 merge calls below
+            # The base can take this version after prepare read it; read it again right before the merge.
+            reason = version_denial(repo, number, head)
+            if reason:
+                raise Stop(reason)
             for waited in range(RATE_LIMIT_WAITS + 1):
                 try:
                     gh('pr', 'merge', number, '-R', repo, '--merge', '--match-head-commit', head, *extra, retry=False)
@@ -387,7 +396,7 @@ def main(argv=None):
         parser.error('--head needs --check-version and a hexadecimal SHA')
     if args.check_version:
         try:
-            reason = version_denial(args.repo, args.pr, args.head)
+            reason = version_denial(args.repo, args.pr, args.head, retry=False)
         except Exception as error:  # every failure ends with one plain line
             print(f'merge_lock: {error}' if isinstance(error, Stop) else f'merge_lock: {type(error).__name__}: {error}',
                   file=sys.stderr, flush=True)

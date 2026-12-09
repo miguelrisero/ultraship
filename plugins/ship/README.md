@@ -32,7 +32,7 @@ Non-Claude models need a gateway. See [`docs/setup-shunt.md`](../../docs/setup-s
 | Row re-anchor gate | PreToolUse `Bash`, every caller | Admits only the exact isolated `row_reanchor.py` command for a writer with a matching driver-written admission record. |
 | Row merge gate | PreToolUse `Bash`, writers | Checks recognized `git checkout` and `git rm` forms when the shell text names a protected path. |
 | Merge lock route | PreToolUse `Bash`, every caller | Refuses `gh pr merge`, and a `gh api` PUT to `pulls/<n>/merge`, for a repository in the merge lock config, and names the `merge_lock.py` command. The repository comes from `-R`/`--repo`, `GH_REPO`, a PR URL, or the `origin` remote of the working folder. |
-| Plugin version check | PreToolUse `Bash`, every caller | Refuses a direct `gh pr merge` of one repository when a plugin the PR changes has a `plugin.json` or `marketplace.json` version that is not above its base branch's, with `version X is not above main's Y: merge main and bump again`. A repository in the merge lock config gets the same check in `merge_lock.py`. |
+| Plugin version check | PreToolUse `Bash`, every caller | Refuses a direct `gh pr merge`, or a `gh api` PUT to `pulls/<n>/merge`, when a plugin the PR changes has a `plugin.json` or `marketplace.json` version that is not above its base branch's, with `version X is not above main's Y: merge main and bump again`. The command must name one PR number or URL and one repository; a failed GitHub read also refuses, and `--disable-auto` passes. A repository in the merge lock config gets the same check in `merge_lock.py`. |
 
 The ship hooks need Claude Code 2.1.295 or later.
 
