@@ -7,7 +7,7 @@ Each wait reads live GitHub until one read succeeds. A later read of the same wa
 A one-shot snapshot such as `watch-checks.sh <PR> 0 0`, `threads.sh`, and the hook's `/merge` gate always read live GitHub; the gate also sets `PR_STATE_SOURCE=github`. The required contexts of a base branch come from classic protection and branch rules through a one-hour cache.
 Waits read every 300 seconds, which limits the model tokens that each wake costs. Run one CI reader at a time during babysit, including Better Review reads and `watch-checks.sh`.
 One-shot completion-gate reads in `skills/ship/SKILL.md` are exempt from this interval. Never use `gh run watch`, a check-runs loop, job polling, or repeated status comments.
-`gh run view` or `gh run watch` without `--json` costs about one REST call per job, about 100 on a monorepo run. Use `gh run view <id> --json status,conclusion,jobs` or `gh-wait`, at 300 s or more.
+`gh run view <id>` without `--json`, `--log` or `--log-failed` reads every job's annotations, about one REST call per job and about 100 on a monorepo run. Read a run with `gh run view <id> --json status,conclusion,jobs`, or wait for it with `gh-wait`, at 300 s or more.
 Read one failed log once per failure with `gh run view <run-id> --log-failed`. Read a merge queue from its own `/mq/queue` endpoint where the repository has one.
 Every GitHub wait by a driver or a helper runs `gh-wait`, short for `bash "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/gh-wait"`, with Bash `run_in_background: true`. Start the wait once, end the turn, and let its exit notification wake you.
 
