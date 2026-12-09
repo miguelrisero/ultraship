@@ -220,6 +220,14 @@ while :; do # bound: the start and remaining deadlines exit the loop
     fi
     exit 3
   fi
-  sleep "$interval"
-  waited=$((waited + interval))
+  pause=$interval
+  # A rate-limited read waits by gh-wait's one rate-limit rule, within the remaining time.
+  if [ -n "$note" ] && grep -qiE 'rate limit|RATE_LIMITED|HTTP 429' "$err"; then
+    pause="$(bash "$(dirname -- "${BASH_SOURCE[0]}")/gh-wait" limit "$interval")" || pause=$interval
+    left=$((timeout - waited))
+    [ "$left" -ge "$interval" ] || left=$interval
+    [ "$pause" -le "$left" ] || pause=$left
+  fi
+  sleep "$pause"
+  waited=$((waited + pause))
 done

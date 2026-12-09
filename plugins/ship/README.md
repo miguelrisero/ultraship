@@ -32,6 +32,7 @@ Non-Claude models need a gateway. See [`docs/setup-shunt.md`](../../docs/setup-s
 | Row re-anchor gate | PreToolUse `Bash`, every caller | Admits only the exact isolated `row_reanchor.py` command for a writer with a matching driver-written admission record. |
 | Row merge gate | PreToolUse `Bash`, writers | Checks recognized `git checkout` and `git rm` forms when the shell text names a protected path. |
 | Merge lock route | PreToolUse `Bash`, every caller | Refuses `gh pr merge`, and a `gh api` PUT to `pulls/<n>/merge`, for a repository in the merge lock config, and names the `merge_lock.py` command. The repository comes from `-R`/`--repo`, `GH_REPO`, a PR URL, or the `origin` remote of the working folder. |
+| Plugin version check | PreToolUse `Bash`, every caller | Refuses a direct `gh pr merge`, or a `gh api` PUT to `pulls/<n>/merge`, when a plugin the PR changes has a `plugin.json` or `marketplace.json` version that is not above its base branch's, with `version X is not above main's Y: merge main and bump again`. The command must name one PR number or URL and one repository; a failed GitHub read also refuses, and `--disable-auto` passes. A repository in the merge lock config gets the same check in `merge_lock.py`. |
 
 The ship hooks need Claude Code 2.1.295 or later.
 
@@ -76,9 +77,9 @@ The hook then refuses a direct merge to `acme/app` and names this command:
 python3 "${CLAUDE_PLUGIN_ROOT}/scripts/merge_lock.py" <PR number> --repo acme/app [-- <gh pr merge flags, e.g. --admin>]
 ```
 
-Run it in the background. It waits for the lock of the repository and prints the holder once a minute. With the lock, it refuses a draft and updates the branch from its base through the GitHub API. It then waits up to 75 minutes of CI until every check at the head passed and every required check of the config line exists, and merges with `--merge --match-head-commit`. It reads and updates the branch through GraphQL, whose budget is apart from the REST budget that other tools on the host spend. When GitHub refuses a call on the API rate limit, the run keeps the lock, waits for the reset (a minute for a secondary limit) and continues; that wait does not count as CI time. It prints `merged <PR> <merge commit>`, or one line with the cause of a failure.
+Run it in the background. It waits for the lock of the repository and prints the holder once a minute. With the lock, it refuses a draft, refuses a plugin version that is not above the base branch's, and updates the branch from its base through the GitHub API. It then waits up to 75 minutes of CI until every check at the head passed and every required check of the config line exists, and merges with `--merge --match-head-commit`. It reads and updates the branch through GraphQL, whose budget is apart from the REST budget that other tools on the host spend. When GitHub refuses a call on the API rate limit, the run keeps the lock, waits by `gh-wait limit` for the reset (a minute for a secondary limit) plus a random 0-300 seconds and continues; that wait does not count as CI time. It prints `merged <PR> <merge commit>`, or one line with the cause of a failure.
 
-Each lock is a file in `${XDG_STATE_HOME:-~/.local/state}/ship/merge-lock.d/`, and the holder is in `<lock>.holder`. The OS releases the lock when the run ends, also after a crash. A repository without a config line has no hook route.
+Each lock is a file in `${XDG_STATE_HOME:-~/.local/state}/ship/merge-lock.d/`, and the holder is in `<lock>.holder`. The OS releases the lock when the run ends, also after a crash. A repository without a config line has no merge lock route; its direct merges keep the plugin version check.
 
 ## Test
 
