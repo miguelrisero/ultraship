@@ -8,7 +8,7 @@ set -euo pipefail
 usage() {
   echo 'usage: gh-wait checks <PR> [start-timeout] [timeout] | check <PR> <context-name> [--after <UTC time>]' >&2
   echo '       | merged <PR> | run <run-id> [-R <owner/repo>] | run --workflow <file> --commit <sha> [-R <owner/repo>]' >&2
-  echo '       | deploy <owner/repo> <sha> <environment> | limit' >&2
+  echo '       | deploy <owner/repo> <sha> <environment> | limit [floor-seconds]' >&2
   finish 64
 }
 
@@ -21,23 +21,24 @@ finish() {
   exit "$1"
 }
 # The one GitHub rate-limit rule (references/ci-and-locks.md#github-quota): wait for the reset of a spent REST or
-# GraphQL budget, at most 65 minutes, or 60 seconds for a secondary limit, plus a random 0-300 seconds, so the waiters
-# that one reset releases read apart. Reading the limits costs no quota. Prints the pause in seconds.
+# GraphQL budget, at most 65 minutes, or the floor (default 60 seconds) for a secondary limit, plus a random 0-300
+# seconds, so the waiters that one reset releases read apart. Reading the limits costs no quota. Prints the pause.
 limit_pause() {
-  local reset now pause
+  local reset now pause floor="$1"
   reset="$(timeout 60 gh api rate_limit --jq \
     '[.resources.core, .resources.graphql] | map(select(.remaining == 0) | .reset) | max // empty' 2>/dev/null)" ||
     reset=''
   now="$(date +%s)"
-  pause=60
-  if [[ "$reset" =~ ^[0-9]+$ ]] && [ $((reset - now)) -gt "$pause" ]; then pause=$((reset - now)); fi
+  pause=0
+  if [[ "$reset" =~ ^[0-9]+$ ]]; then pause=$((reset - now)); fi
   [ "$pause" -le 3900 ] || pause=3900
+  [ "$pause" -ge "$floor" ] || pause=$floor
   echo $((pause + $(od -An -N2 -tu2 /dev/urandom) % 301))
 }
 case "$mode" in
   limit)
-    [ $# -eq 0 ] || usage
-    limit_pause
+    [[ $# -le 1 && "${1:-60}" =~ ^(0|[1-9][0-9]{0,4})$ ]] || usage
+    limit_pause "${1:-60}"
     exit 0
     ;;
   checks)
@@ -224,7 +225,7 @@ while :; do # bound: the deadline exits the loop with 124
     finish 124
   fi
   next="$interval"
-  [ -z "$limited" ] || next="$(limit_pause)"
+  [ -z "$limited" ] || next="$(limit_pause "$interval")"
   [ "$pause" -le "$next" ] || pause="$next"
   sleep "$pause"
 done

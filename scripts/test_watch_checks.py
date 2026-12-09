@@ -215,7 +215,7 @@ class WatchChecksTests(unittest.TestCase):
         result = self.watch([limited, passed], start='5000', timeout='5000')  # no spent budget: a secondary limit
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         self.assertEqual(len(result.sleeps), 1)
-        self.assertTrue(60 <= result.sleeps[0] <= 360, result.sleeps)
+        self.assertTrue(300 <= result.sleeps[0] <= 600, result.sleeps)  # never sooner than a normal poll
         reset = str(int(time.time()) + 3000)
         result = self.watch([limited, passed], start='5000', timeout='5000', reset=reset)
         self.assertTrue(2990 <= result.sleeps[0] <= 3310, result.sleeps)

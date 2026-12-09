@@ -407,8 +407,11 @@ class GhWaitTests(unittest.TestCase):
                 self.assertTrue(low <= int(result.stdout) <= low + 300, result.stdout)
                 self.assertEqual(len(calls), 1)
                 self.assertTrue(calls[0].startswith('api rate_limit --jq'), calls)
-        result, calls = self.wait(['limit', 'extra'])
-        self.assertEqual((result.returncode, calls), (64, []))
+        result, _ = self.wait(['limit', '300'], {'api': [budget(5, NOW + 600)]})  # the caller's poll is the floor
+        self.assertTrue(300 <= int(result.stdout) <= 600, result.stdout)
+        for args in (['limit', '1', '2'], ['limit', 'x'], ['limit', '-5']):
+            result, calls = self.wait(args)
+            self.assertEqual((result.returncode, calls), (64, []), args)
 
     def test_two_waiters_released_by_one_reset_read_apart(self):
         # Both waiters see the same reset at the same second. One pair in 301 still draws the same random part,

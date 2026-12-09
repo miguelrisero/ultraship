@@ -192,6 +192,25 @@ class MergeLockTests(unittest.TestCase):
         self.assertNotIsInstance(stop.exception, merge_lock.RateLimited)
         self.assertEqual(run.call_count, 1)
 
+    def test_only_a_pause_beyond_the_random_part_counts_as_a_reset_wait(self):
+        for pause, stops in ((360, False), (361, True)):
+            fake = FakeGitHub()
+            fake.failed_reads = merge_lock.RATE_LIMIT_WAITS + 1
+            with self.subTest(pause=pause), patch.object(merge_lock, 'snapshot', fake.snapshot), \
+                    patch.object(merge_lock.time, 'sleep') as sleep, \
+                    patch.object(merge_lock, 'rate_limit_reset', return_value=pause) as reset, \
+                    redirect_stdout(io.StringIO()):
+                if stops:
+                    with self.assertRaisesRegex(merge_lock.Stop, 'rate limit stopped the CI read'):
+                        merge_lock.wait_ci(REPO, 66, OLD, ['result'])
+                    # Each wait sleeps the pause it decided on, with no second draw.
+                    self.assertEqual(reset.call_count, merge_lock.RATE_LIMIT_WAITS + 1)
+                    self.assertEqual(sum(1 for call in sleep.call_args_list if call.args == (361,)),
+                                     merge_lock.RATE_LIMIT_WAITS)
+                else:
+                    merge_lock.wait_ci(REPO, 66, OLD, ['result'])
+                    self.assertNotIn((360,), [call.args for call in sleep.call_args_list])
+
     def test_the_reset_wait_comes_from_the_gh_wait_rule(self):
         with patch.object(merge_lock.subprocess, 'run',
                           return_value=subprocess.CompletedProcess([], 0, '725\n', '')) as run:

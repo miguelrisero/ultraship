@@ -24,7 +24,7 @@ import time
 
 PR_STATE = Path(__file__).resolve().parents[1] / 'skills/ship/scripts/pr_state.py'
 POLL = 60  # seconds between CI reads and between lock-wait lines
-JITTER = 300  # the random part of gh-wait's rate-limit pause
+JITTER = 300  # the random part of gh-wait's rate-limit pause (`% 301` in gh-wait's limit_pause)
 GH_WAIT = Path(__file__).resolve().parents[1] / 'skills/ship/scripts/gh-wait'
 CI_LIMIT = 75 * 60
 RETRIES = 3  # times the run updates the branch again when the base moves during CI
@@ -74,8 +74,8 @@ def rate_limit_reset():
         return 60
 
 
-def wait_for_rate_limit():
-    pause = rate_limit_reset()
+def wait_for_rate_limit(pause=None):
+    pause = rate_limit_reset() if pause is None else pause
     print(f'the GitHub API rate limit is reached; waiting {int(pause // 60)} min for its reset', flush=True)
     time.sleep(pause)
     return pause
@@ -246,7 +246,7 @@ def wait_ci(repo, number, head, required):
                     raise Stop(f'the GitHub API rate limit stopped the CI read of {repo}#{number} '
                                f'{waits + 1} times; run merge_lock.py again')
                 waits += 1
-                deadline += wait_for_rate_limit()
+                deadline += wait_for_rate_limit(pause)
             print('retrying the CI read after a temporary error', flush=True)
         else:
             if pr['headRefOid'] != head:
