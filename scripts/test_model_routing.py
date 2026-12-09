@@ -185,6 +185,9 @@ class ModelRoutingTests(unittest.TestCase):
                 self.assertEqual(row.split('|')[-2].strip(), fallback)
                 if seat == 'writer--fable52':
                     self.assertIn('only when the brief or the owner names Fable 5.2', row)
+        # A driver or writer waits on CI and tests past the 5-minute cache; the 1-hour cache keeps its prefix.
+        for name in ('driver', 'writer--opus', 'writer--fable52'):
+            self.assertRegex((ship / 'agents' / (name + '.md')).read_text(), r'(?m)^experimental:\n  cacheTtl: 1h$')
         for name in ('planner--opus', 'writer--opus', 'triage--opus'):
             opus = checks.frontmatter((ship / 'agents' / (name + '.md')).read_text())
             self.assertEqual((opus['model'], opus['effort']), ('claude-opus-5-5', 'xhigh'))
@@ -196,7 +199,8 @@ class ModelRoutingTests(unittest.TestCase):
         self.assertEqual(fields['name'], 'writer--sol')
         self.assertIn('ship:writer--opus', fields['description'])
         self.assertEqual(checks.inspect_text(writer, ship / 'agents/writer--sol.md'), [])
-        own = {'name', 'description', 'model', 'effort'}
+        # The cache lifetime is an Anthropic request option, so each seat sets its own.
+        own = {'name', 'description', 'model', 'effort', 'experimental'}
         self.assertEqual({k: v for k, v in fields.items() if k not in own},
                          {k: v for k, v in base_fields.items() if k not in own})
         hold = 'If all admitted writer or planner seats are unavailable, retain the task as pending and report the missing seat.'
