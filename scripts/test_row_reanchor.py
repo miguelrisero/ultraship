@@ -1453,6 +1453,14 @@ class ToolTests(unittest.TestCase):
                 self.invoke(2, 'the same mutant re-anchors at head; use the plain re-anchor route',
                             **self.freeze_adapt([entry]))
 
+    def test_adapt_carries_a_deletion_mutant_when_only_the_test_changes(self):
+        self.setup_adapt('start()\nguard(x)\nend()\nadded()\n', new='')
+        entry = {'id': 'target', 'old': self.old, 'new': '', 'test': 'test_renamed'}
+        self.invoke(2, 'adapt packet holds an invalid value', **self.freeze_adapt([{**entry, 'old': '', 'new': 'x\n'}]))
+        before, output = self.invoke(**self.freeze_adapt([entry]))
+        self.assertEqual(self.row.read_bytes(), before.replace(b'test = "test_subject"\n', b'test = "test_renamed"\n', 1))
+        self.assertIn('mutant_unchanged=true', output.splitlines())
+
     def test_adapt_packet_guards(self):
         self.setup_adapt('start()\nguard_v2(x)\nguard_v2(x)\nend()\n')
         entry = {'id': 'target', 'old': 'guard_v2(x)\n', 'new': 'guard_v3(x)\n', 'expect': 2}
