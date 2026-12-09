@@ -505,6 +505,18 @@ class MergeCommentGateTests(unittest.TestCase):
         self.checks_exit = 5
         self.assert_refused(self.command, 'the branch conflicts with its base; merge the base branch', wait=False)
 
+    def test_a_failed_check_read_is_named_and_never_called_red(self):
+        limit = ('required contexts read failed: classic protection read failed: gh: API rate limit exceeded '
+                 'for user ID 1. (HTTP 403)')
+        for line in (limit, 'PR state read failed: gh: Server Error (HTTP 502)'):
+            with self.subTest(line=line):
+                self.checks_exit, self.checks_out = 3, f'head abc123\nchecks still pending after 0s\n{line}\n'
+                text = self.assert_refused(self.command, f'the required checks could not be read at abc123: {line}.')
+                self.assertNotIn('not green', text)
+        # A red required check still blocks, whatever the queue gate shows.
+        self.checks_exit, self.checks_out = 1, 'head abc123\nfail\tbuild\turl\n'
+        self.assert_refused(self.command, 'required checks are not green at abc123')
+
     def test_only_the_watchers_own_draft_run_line_is_relayed(self):
         remedy = 'run 42 started while the PR was a draft and skipped a job; start a run while the PR is ready'
         self.checks_exit, self.checks_out = 3, f'pass\tci-gate\thttps://x/actions/runs/42\nchecks still pending after 0s\n{remedy}\n'
@@ -1717,7 +1729,8 @@ class WriterGuardedWriteTests(unittest.TestCase):
             'cp /tmp/x .git/hooks/pre-commit', 'mv /tmp/x .git/config', 'ln -s /tmp/h .git/hooks',
             'sed -i s/a/b/ .git/config', 'perl -pi -e s/a/b/ .git/config', 'chmod +x .git/hooks/pre-commit',
             'cp /tmp/x "$D/.git/hooks/x"', 'D=.git; cp /tmp/x "$D/config"', 'cp x .g*/config',
-            'echo .git/config | xargs truncate -s 0'), 'git control file write rule')
+            'echo .git/config | xargs truncate -s 0', 'true && \\\n  cp /tmp/x .git/hooks/pre-commit'),
+                           'git control file write rule')
         self.assert_denied(('git config core.hooksPath /tmp/h', 'git config --file .git/config a.b c'),
                            'git stored config write rule')
 
@@ -1778,6 +1791,192 @@ class WriterGuardedWriteTests(unittest.TestCase):
             for command in ('echo x > .git/config', f'cp /tmp/x {self.cached}', 'cp x .g*/config'):
                 with self.subTest(agent_type=agent_type, command=command):
                     self.assertFalse(denied(self.pre(command, agent_type)))
+
+
+class OwnerDataGuardTests(unittest.TestCase):
+    """Bash never deletes, moves or overwrites session transcripts and tool results, for any caller."""
+    rule = ('Files under ~/.claude/projects are owner data: never delete, move or overwrite them, '
+            'also after a remote copy. Read them, or copy them out.')
+    callers = ('', 'ship:driver', 'ship:writer--sol', 'general-purpose')
+    forms = ('rm {p}', 'rm -f -- {p}', 'unlink {p}', "sh -c 'unlink {p}'", 'shred -u {p}', 'truncate -s 0 {p}',
+             'find {p} -delete', 'find -L {p} -delete', 'find {p} -name x -exec rm -f {{}} \\;', 'mv {p} {repo}/moved',
+             'cp new.txt {p}', 'install -m 644 new.txt {p}', 'ln -sf new.txt {p}', 'chmod 000 {p}',
+             'echo x | tee -a {p}', 'sed -i s/x/y/ {p}', 'perl -pi -e s/x/y/ {p}', 'echo x > {p}', 'printf x >> {p}')
+
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.results = self.home / '.claude/projects/-repo/session/tool-results'
+        self.results.mkdir(parents=True)
+        self.output = self.results / 'out.txt'
+        self.output.write_text('x')
+        self.repo = self.home / 'repo'
+        self.repo.mkdir()
+        self.link = self.home / 'outside'
+        self.link.symlink_to(self.results, target_is_directory=True)
+        env = {key: value for key, value in os.environ.items() if key != 'CLAUDE_CONFIG_DIR'}
+        self.enterContext(patch.dict(os.environ, {**env, 'HOME': str(self.home)}, clear=True))
+
+    def decision(self, command, cwd=None, caller='', tool='Bash'):
+        output = io.StringIO()
+        tool_input = {'command': command} if tool == 'Bash' else command
+        with redirect_stdout(output), redirect_stderr(io.StringIO()):
+            try:
+                ultraship.guarded_pre({'cwd': str(cwd or self.repo), 'agent_type': caller, 'tool_name': tool,
+                                       'tool_input': tool_input})
+            except SystemExit:
+                pass
+        return json.loads(output.getvalue())['hookSpecificOutput'] if output.getvalue() else {}
+
+    def assert_refused(self, commands, cwd=None):
+        for command in commands:
+            for caller in self.callers:
+                with self.subTest(command=command, caller=caller):
+                    result = self.decision(command, cwd, caller)
+                    self.assertEqual(result.get('permissionDecision'), 'deny')
+                    self.assertEqual(result['permissionDecisionReason'].split('\n'),
+                                     [self.rule, 'Retry in a form that meets the rule above, or continue independent '
+                                      'work. If the step stays blocked, send one line to the role named above, else '
+                                      'to your superior.'])
+
+    def assert_passed(self, commands, cwd=None):
+        for command in commands:
+            for caller in ('', 'ship:driver', 'general-purpose'):
+                with self.subTest(command=command, caller=caller):
+                    self.assertNotEqual(self.decision(command, cwd, caller).get('permissionDecision'), 'deny')
+
+    def test_every_form_is_refused_for_an_absolute_path(self):
+        self.assert_refused([form.format(p=self.output, repo=self.repo) for form in self.forms])
+
+    def test_every_form_is_refused_for_a_home_path(self):
+        home_path = '~/.claude/projects/-repo/session/tool-results/out.txt'
+        self.assert_refused([form.format(p=home_path, repo=self.repo) for form in self.forms])
+
+    def test_every_form_is_refused_for_a_relative_path_from_a_cwd_inside_the_folder(self):
+        self.assert_refused([form.format(p='out.txt', repo=self.repo) for form in self.forms], cwd=self.results)
+
+    def test_every_form_is_refused_through_a_symlink_outside_the_folder(self):
+        self.assert_refused([form.format(p=self.link / 'out.txt', repo=self.repo) for form in self.forms])
+
+    def test_a_folder_that_holds_the_projects_folder_is_refused_for_deletes_and_moves(self):
+        self.assert_refused(('rm -rf ~/.claude', f'rm -rf {self.home}/.claude/projects', 'mv ~/.claude /tmp/old',
+                             "find ~ -name '*.txt' -delete", 'find ~/.claude -type f -exec rm {} +'))
+        self.assert_refused(('find -delete', 'rm -r ../..'), cwd=self.results)
+
+    def test_a_line_continuation_joins_the_command(self):
+        self.assert_refused(('true && \\\n  rm -rf ~/.claude/projects/-x', 'rm -rf ~/.claude/pro\\\njects'))
+
+    def test_find_runners_and_xargs_reach_the_starting_points(self):
+        self.assert_refused(("find ~ -name '*.jsonl' -exec sh -c 'rm -f \"$1\"' _ {} \\;",
+                             "find ~ -name '*.jsonl' -print0 | xargs -0 rm -f",
+                             'find "$HOME" -name x | xargs rm -f'))
+        self.assert_passed(("find . -name '*.pyc' -print0 | xargs -0 rm -f",
+                            "find ~/.claude/projects -name '*.jsonl' -exec cp {} /tmp/out/ \\;"))
+
+    def test_a_recursive_glob_reaches_every_folder_below_its_literal_folder(self):
+        self.assert_refused(('rm -f ~/.claude/**/*.jsonl', 'D=~/.claude; rm -f $D/**/*.jsonl'))
+        self.assert_passed(('rm -f /tmp/x/**/*.log',))
+
+    def test_unresolved_words_that_could_reach_the_folder_are_refused(self):
+        self.assert_refused((
+            'rm -f ~/.claude/projects/*/session/tool-results/*', 'rm -rf ~/.c*', 'rm -rf ~/.claude/proj{a,e}cts',
+            'rm -f "$HOME/.claude/projects/-repo/session/tool-results/out.txt"',
+            'rm -f "${HOME}"/.claude/projects/-repo/session/tool-results/*',
+            'rm -rf "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/projects/-repo"',
+            'f=~/.claude/projects/-repo/session/tool-results/out.txt; rm -f "$f"',
+            'rm -f $(ls -d ~/.claude/projects/*/session/tool-results/*)',
+            'ls ~/.claude/projects/-repo/session/tool-results/* | xargs rm -f', 'rm -rf ~/.claude/$NAME',
+            'cd ~/.claude/projects/-repo/session && rm -rf tool-results', 'echo x > ~/.claude/projects/$NAME',
+            'D=~/.claude; rm -rf "$D"/projects', f'D={self.home}/.claude/; rm -rf "$D"*',
+            'rm -rf "$D" "${CLAUDE_CONFIG_DIR}/projects"'))
+
+    def test_a_config_folder_mention_beside_an_unresolved_target_fails_closed(self):
+        # The hook resolves `D=...` through to the projects folder, or refuses the target it cannot resolve.
+        suffixes = ('//projects', '/./projects', '/pro*', '/p?ojects', '/[p]rojects', '/{projects,x}', '/$X',
+                    '/plugins/../projects', '', '/')
+        for folder in ('~/.claude', '$HOME/.claude', f'{self.home}/.claude'):
+            self.assert_refused([f'D={folder}{suffix}; rm -rf "$D"' for suffix in suffixes])
+        self.assert_refused(('cd ~ && rm -rf .claude//projects', 'cd ~ && D=.claude//projects && rm -rf "$D"'))
+        self.assert_refused(('D=~/.claude/plugins; rm -rf "$D/../projects"', 'rm -rf "$(echo ~/.claude)/projects"',
+                             'rm -rf $(echo ~/.claude)/projects', 'for d in ~/.claude/*; do rm -rf "$d"; done',
+                             'ls ~/.claude | while read -r d; do rm -rf "$d"; done',
+                             'rm -rf ~/.claude/plugins/cache/m/ship/$VERSION', 'echo x > "$out"; ls ~/.claude',
+                             'f() { :; }; rm -rf "$X"; ls ~/.claude', "echo $'x'; rm -rf \"$X\"; ls ~/.claude"))
+        self.assert_passed(('f() { :; }; rm -rf "$X"', "echo $'x'; rm -rf \"$X\""))
+        self.assert_passed(('cat ~/.claude/settings.json > /tmp/out', 'cp ~/.claude/settings.json /tmp/settings.json'))
+
+    def test_every_value_a_name_may_hold_and_every_split_field_is_checked(self):
+        self.assert_refused(('A=~/.claude/projects; ( A=/tmp/x ); rm -rf "$A"',
+                             'A=/tmp/x; A=~/.claude/projects true; rm -rf "$A"',
+                             f'A="/tmp/x {self.home}/.cla"; B="ude/projects"; rm -rf $A$B',
+                             f'A="/tmp/x {self.home}/.claude/pro*"; rm -rf $A'))
+        self.assert_passed(('D=/tmp/x; rm -rf "$D"', 'A="/tmp/x /tmp/y"; rm -rf $A'))
+        self.assert_refused(('export D=$HOME; rm -rf "$D"',))
+
+    def test_the_literal_start_uses_the_command_values(self):
+        self.assert_refused((f'D={self.home}; rm -rf "$D/$X"',))
+        self.assert_passed(('D=/tmp/x; rm -rf "$D/$X"',))
+
+    def test_a_command_that_names_ifs_leaves_unquoted_expansions_unresolved(self):
+        self.assert_refused((f'IFS=:; A="/tmp/x:{self.home}/.claude/projects"; rm -rf $A',))
+
+    def test_names_resolve_until_their_values_stop_changing(self):
+        # An unset name expands to nothing before its assignment runs.
+        self.assert_refused(('rm -rf ~/.claude/projects/$X; X=foo', 'rm -rf ~/.claude/$X; X=plugins'))
+        self.assert_refused(('X=/tmp; for i in 1 2; do D=$X; rm -rf "$D/projects"; X=~/.claude; done',
+                             '; '.join(f'A=/tmp/{n}' for n in range(65)) + '; rm -rf "$A"',
+                             '; '.join(f'A=/tmp/{n}; B={n}' for n in range(9)) + '; rm -rf "$A/$B"'))
+        # An unset name assigned before its first use holds only the assigned values.
+        self.assert_passed(('D=/tmp/x; for f in a b; do rm -rf "$D/$f"; done',
+                            'OUT=.scratch/logs; pytest > "$OUT/$(date +%s).log"'))
+        # A `VAR=x cmd` prefix leaves the environment value in cmd's own words.
+        self.assert_refused(('HOME=/tmp rm -rf "$HOME/.claude/projects"', 'HOME=/tmp rm -rf "$HOME"',
+                             'D=/tmp/x rm -rf "$D" "$HOME/.claude/projects"'))
+        # An unset name stays empty unless a plain top-level assignment runs first, so `"$D"/*` can be `/*`.
+        self.assert_refused(('D=/tmp/build rm -rf "$D"/*', 'D=/tmp/build make; rm -rf "$D"/*',
+                             '[ -n "$CI" ] && D=/tmp/ci; rm -rf "$D"/*', '(D=/tmp/build; make); rm -rf "$D"/*',
+                             'if [ -n "$CI" ]; then make; D=/tmp/ci; fi; rm -rf "$D"/*',
+                             '`D=/tmp/build`; rm -rf "$D"/*', "if 'true'; then D=/tmp/x; fi; rm -rf \"$D\"/*",
+                             "if true; then 'fi'; D=/tmp/x; fi; rm -rf \"$D\"/*",
+                             'f() { local D=/tmp/x; }; rm -rf "$D"/*', 'f(){ local D=/tmp/x; }; rm -rf "$D"/*', "python3 - <<'EOF'\nmain()\nEOF\nrm -rf ~/.claude/projects/x", 'f( ) { D=/tmp/x; }; rm -rf "$D"/*', 'function f(){ D=/tmp/x; }; rm -rf "$D"/*', 'function f { :; D=/tmp/x; }; rm -rf "$D"/*',
+                             'local D=/tmp/x; rm -rf "$D"/*'))
+
+    def test_claude_config_dir_names_the_folder(self):
+        config = self.home / 'config'
+        (config / 'projects/-repo').mkdir(parents=True)
+        with patch.dict(os.environ, {'CLAUDE_CONFIG_DIR': str(config)}):
+            self.assert_refused((f'rm -rf {config}/projects/-repo', 'rm -rf "$CLAUDE_CONFIG_DIR/projects/-repo"',
+                                 f'find {config} -name x -delete'))
+
+    def test_reads_and_copies_out_pass(self):
+        reads = [command.format(p=self.output, projects=self.home / '.claude/projects', repo=self.repo) for command in (
+            'cat {p}', 'head -n 5 {p}', 'tail -n 5 {p}', 'less {p}', 'grep -n x {p}', 'rg x {projects}',
+            'ls -la {projects}', "find {projects} -name '*.txt'", 'find ~/.claude/projects -type f -print',
+            'cp {p} {repo}/copy.txt', 'cp -r ~/.claude/projects/-repo {repo}/backup', 'cat {p} > {repo}/copy.txt',
+            "python3 -c \"print(open('{p}').read())\"", 'python3 {repo}/read.py {p}', 'wc -l {p}',
+            'find {projects} -exec cat {{}} \\;', 'ln -s {p} {repo}/link', 'mv {repo}/a {repo}/b')]
+        self.assert_passed(reads)
+        self.assert_passed(('cat out.txt', 'ls 2>&1', 'grep -r x . >&2'), cwd=self.results)
+
+    def test_ordinary_writes_outside_the_folder_pass(self):
+        self.assert_passed(('rm -rf build', 'rm -f "$out"', 'echo x > "$out"', 'make test 2>&1 | tail -5',
+                            "find . -name '*.pyc' -delete", 'rm -rf "$TMPDIR/x"', 'cp x ~/', 'mv x ~/.claude/',
+                            'cd /tmp && rm -rf build', 'D=/tmp/x; rm -rf "$D/y"', 'export D=/tmp/x && rm -rf "$D"/y',
+                            'cd /tmp && D=/tmp/x && rm -rf "$D"', 'PATH="$HOME:$PATH:${PATH}:/x" make -e x > /tmp/log'))
+        # A live Slack reply: an unresolved `$D` target beside a plugin cache path below the config folder.
+        reply = ('D=/tmp/bc-b8fed386cf1140feb14f425e6331ee41; mkdir -p $D; printf \'%s\\n\' "good call!" '
+                 '> $D/khuong-ci-wait.txt; S=/home/miguel/.claude/plugins/cache/better-plugin/chief-of-chiefs/2.1.23/'
+                 'skills/run/scripts; COC_CONFIG=/home/miguel/.vk-worktrees/.bettercoding-workspaces/'
+                 'b8fe-chief-coc-27-oct/.scratch/coc/config.json python3 $S/slack_post.py --channel C0AJ7696W1F '
+                 '--thread-ts 1796441543.479069 --text-file $D/khuong-ci-wait.txt')
+        self.assert_passed((reply, reply.replace('/home/miguel', str(self.home)), reply.replace('/home/miguel', '~')))
+
+    def test_write_and_edit_tools_are_not_changed(self):
+        memory = str(self.home / '.claude/projects/-repo/memory/MEMORY.md')
+        for caller in ('', 'ship:driver'):
+            with self.subTest(caller=caller):
+                self.assertEqual(self.decision({'file_path': memory, 'content': 'x'}, caller=caller, tool='Write'), {})
+                self.assertEqual(self.decision({'file_path': memory, 'old_string': 'x', 'new_string': 'y'},
+                                               caller=caller, tool='Edit'), {})
 
 
 class WriterRowMergeTests(unittest.TestCase):

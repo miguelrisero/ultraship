@@ -6,6 +6,7 @@ import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
 import threading
 import time
@@ -26,27 +27,40 @@ class FakeGitHub:
     def __init__(self, behind=(), checks=(GREEN,), conflict=False, draft=False):
         self.head, self.behind, self.conflict, self.calls, self.merged = OLD, list(behind), conflict, [], False
         self.draft = draft
+        self.merge_limits, self.lands_before_limit, self.failed_reads = 0, False, 0
         self.checks, self.reads = list(checks), 0  # each read takes the next check list; the last one repeats
 
     def snapshot(self, repo, number):
         self.reads += 1
+        if self.failed_reads:
+            self.failed_reads -= 1
+            return None
         checks = self.checks.pop(0) if len(self.checks) > 1 else self.checks[0]
         return {'state': 'MERGED' if self.merged else 'OPEN', 'isDraft': self.draft, 'headRefOid': self.head,
                 'baseRefName': 'main', 'mergeCommitOid': MERGED if self.merged else None,
                 'checks': [{'name': name, 'bucket': bucket, 'status': 'COMPLETED', 'conclusion': bucket.upper()}
                            for name, bucket in checks]}
 
-    def gh(self, *args):
+    def gh(self, *args, retry=True):
         self.calls.append(args)
         joined = ' '.join(args)
-        if '/compare/' in joined:
-            return f'{self.behind.pop(0) if self.behind else 0}\n'
-        if 'update-branch' in joined:
+        if args[:2] != ('api', 'graphql') and args[:2] != ('pr', 'merge'):
+            raise AssertionError(f'REST call {args}; the lock must use GraphQL only')
+        if 'compare(headRef' in joined:
+            behind = self.behind.pop(0) if self.behind else 0
+            return json.dumps({'data': {'repository': {'ref': {'compare': {'behindBy': behind}}}}})
+        if 'pullRequest(number' in joined:
+            return json.dumps({'data': {'repository': {'pullRequest': {'id': 'PR_node'}}}})
+        if 'updatePullRequestBranch' in joined:
             if self.conflict:
-                raise merge_lock.Stop('gh api -X failed: gh: merge conflict between base and head (HTTP 422)')
+                raise merge_lock.Stop('gh api graphql failed: gh: merge conflict between base and head')
             self.head = NEW
-            return '{}'
+            return json.dumps({'data': {'updatePullRequestBranch': {'pullRequest': {'headRefOid': NEW}}}})
         if args[:2] == ('pr', 'merge'):
+            if self.merge_limits:
+                self.merge_limits -= 1
+                self.merged = self.merged or self.lands_before_limit
+                raise merge_lock.RateLimited('gh pr merge failed: GraphQL: API rate limit exceeded')
             self.merged = True
             return ''
         raise AssertionError(f'unexpected gh call {args}')
@@ -102,8 +116,11 @@ class MergeLockTests(unittest.TestCase):
         fake = FakeGitHub(behind=[2])
         code, out, err = self.run_main(fake, '66', '--repo', REPO, '--', '--admin')
         self.assertEqual((code, err), (0, ''))
-        self.assertIn(('api', '-X', 'PUT', f'repos/{REPO}/pulls/66/update-branch', '-f', f'expected_head_sha={OLD}'),
-                      fake.calls)
+        self.assertIn(('api', 'graphql', '-f', f'query={merge_lock.PULL_REQUEST_ID}', '-f', 'owner=acme',
+                       '-f', 'name=app', '-F', 'number=66'), fake.calls)
+        self.assertIn(('api', 'graphql', '-f', f'query={merge_lock.UPDATE_BRANCH}', '-f', 'id=PR_node'), fake.calls)
+        self.assertIn(('api', 'graphql', '-f', f'query={merge_lock.COMPARE}', '-f', 'owner=acme', '-f', 'name=app',
+                       '-f', 'base=refs/heads/main', '-f', f'head={OLD}'), fake.calls)
         self.assertIn(('pr', 'merge', '66', '-R', REPO, '--merge', '--match-head-commit', NEW, '--admin'), fake.calls)
         self.assertTrue(out.endswith(f'merged 66 {MERGED}\n'), out)
 
@@ -143,6 +160,107 @@ class MergeLockTests(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertIn('names no required check for acme/app', err)
         self.assertEqual((fake.calls, fake.reads), ([], 0))
+
+    def test_a_rate_limit_waits_for_the_reset_and_runs_the_call_again(self):
+        limited = subprocess.CompletedProcess([], 1, '', 'gh: API rate limit exceeded for user ID 1. (HTTP 403)\n')
+        done = subprocess.CompletedProcess([], 0, '3\n', '')
+        with patch.object(merge_lock.subprocess, 'run', side_effect=[limited, done]) as run, \
+                patch.object(merge_lock, 'rate_limit_reset', return_value=120), \
+                patch.object(merge_lock.time, 'sleep') as sleep, redirect_stdout(io.StringIO()) as out:
+            self.assertEqual(merge_lock.gh('api', 'repos/acme/app/compare/main...x'), '3\n')
+        sleep.assert_called_once_with(125)
+        self.assertEqual(run.call_count, 2)
+        self.assertIn('rate limit is reached; waiting 2 min', out.getvalue())
+
+    def test_other_gh_failures_and_a_third_rate_limit_end_the_run(self):
+        failed = subprocess.CompletedProcess([], 1, '', 'gh: Not Found (HTTP 404)\n')
+        limited = subprocess.CompletedProcess([], 1, '', 'gh: API rate limit exceeded (HTTP 403)\n')
+        with patch.object(merge_lock.subprocess, 'run', return_value=failed), \
+                self.assertRaisesRegex(merge_lock.Stop, 'Not Found'):
+            merge_lock.gh('api', 'x')
+        with patch.object(merge_lock.subprocess, 'run', return_value=limited) as run, \
+                patch.object(merge_lock, 'rate_limit_reset', return_value=0), \
+                patch.object(merge_lock.time, 'sleep'), redirect_stdout(io.StringIO()), \
+                self.assertRaisesRegex(merge_lock.RateLimited, 'rate limit'):
+            merge_lock.gh('api', 'x')
+        self.assertEqual(run.call_count, merge_lock.RATE_LIMIT_WAITS + 1)
+        # A check named after rate limits is not a limit.
+        named = subprocess.CompletedProcess([], 1, '', 'gh: required check "rate limit tests" failed\n')
+        with patch.object(merge_lock.subprocess, 'run', return_value=named) as run, \
+                self.assertRaises(merge_lock.Stop) as stop:
+            merge_lock.gh('api', 'x')
+        self.assertNotIsInstance(stop.exception, merge_lock.RateLimited)
+        self.assertEqual(run.call_count, 1)
+
+    def test_the_reset_wait_follows_the_spent_budget(self):
+        def answer(reset):
+            return patch.object(merge_lock.subprocess, 'run',
+                                return_value=subprocess.CompletedProcess([], 0, reset, ''))
+        with answer(''):  # no budget spent: a secondary limit
+            self.assertEqual(merge_lock.rate_limit_reset(), 60)
+        with answer(f'{int(time.time()) + 600}\n'):
+            self.assertAlmostEqual(merge_lock.rate_limit_reset(), 600, delta=5)
+        with answer(f'{int(time.time()) + 9 * 3600}\n'):
+            self.assertEqual(merge_lock.rate_limit_reset(), 65 * 60)
+        with answer(f'{int(time.time()) - 30}\n'):
+            self.assertEqual(merge_lock.rate_limit_reset(), 60)
+
+    def test_a_merge_that_landed_before_a_rate_limit_is_not_merged_again(self):
+        fake = FakeGitHub()
+        fake.merge_limits, fake.lands_before_limit = 1, True
+        with patch.object(merge_lock, 'rate_limit_reset', return_value=60):
+            code, out, err = self.run_main(fake, '66', '--repo', REPO)
+        self.assertEqual((code, err), (0, ''))
+        self.assertEqual(len([call for call in fake.calls if call[:2] == ('pr', 'merge')]), 1)
+        self.assertIn(f'merged 66 {MERGED}', out)
+
+    def test_the_state_read_after_a_limit_retries_a_failed_read(self):
+        fake = FakeGitHub()
+        fake.merged, fake.failed_reads = True, 2
+        with patch.object(merge_lock, 'snapshot', fake.snapshot), patch.object(merge_lock.time, 'sleep'):
+            self.assertEqual(merge_lock.pr_state_after_limit(REPO, 66), 'MERGED')
+            fake.failed_reads = 5
+            self.assertIsNone(merge_lock.pr_state_after_limit(REPO, 66))
+
+    def test_a_merge_refused_on_a_rate_limit_runs_again_after_the_reset(self):
+        fake = FakeGitHub()
+        fake.merge_limits = 1
+        with patch.object(merge_lock, 'rate_limit_reset', return_value=60):
+            code, out, err = self.run_main(fake, '66', '--repo', REPO)
+        self.assertEqual((code, err), (0, ''))
+        self.assertEqual(len([call for call in fake.calls if call[:2] == ('pr', 'merge')]), 2)
+        self.assertIn('rate limit is reached', out)
+
+    def test_a_base_that_moved_during_the_merge_wait_updates_the_branch_again(self):
+        # behind: prepare, before the merge, after the reset wait, then prepare of the second round.
+        fake = FakeGitHub(behind=[0, 0, 1, 1])
+        fake.merge_limits = 1
+        with patch.object(merge_lock, 'rate_limit_reset', return_value=60):
+            code, out, err = self.run_main(fake, '66', '--repo', REPO, '--', '--admin')
+        self.assertEqual((code, err), (0, ''))
+        merges = [call for call in fake.calls if call[:2] == ('pr', 'merge')]
+        self.assertEqual([call[7] for call in merges], [OLD, NEW])
+        self.assertTrue(any('updatePullRequestBranch' in ' '.join(call) for call in fake.calls))
+        self.assertIn('the merge waited', out)
+        self.assertIn(f'merged 66 {MERGED}', out)
+
+    def test_a_missing_base_branch_stops_the_run(self):
+        missing = json.dumps({'data': {'repository': {'ref': None}}})
+        with patch.object(merge_lock, 'gh', return_value=missing), \
+                self.assertRaisesRegex(merge_lock.Stop, 'has no branch main'):
+            merge_lock.behind(REPO, 'main', OLD)
+
+    def test_the_ci_wait_waits_out_a_spent_budget_a_bounded_number_of_times(self):
+        fake = FakeGitHub()
+        fake.failed_reads = merge_lock.RATE_LIMIT_WAITS
+        with patch.object(merge_lock, 'snapshot', fake.snapshot), patch.object(merge_lock.time, 'sleep') as sleep, \
+                patch.object(merge_lock, 'rate_limit_reset', return_value=600), redirect_stdout(io.StringIO()):
+            merge_lock.wait_ci(REPO, 66, OLD, ['result'])
+            self.assertEqual(sum(1 for call in sleep.call_args_list if call.args == (605,)),
+                             merge_lock.RATE_LIMIT_WAITS)
+            fake.failed_reads = merge_lock.RATE_LIMIT_WAITS + 1
+            with self.assertRaisesRegex(merge_lock.Stop, 'rate limit stopped the CI read'):
+                merge_lock.wait_ci(REPO, 66, OLD, ['result'])
 
 
 if __name__ == '__main__':
