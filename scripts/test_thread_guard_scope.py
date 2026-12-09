@@ -58,7 +58,8 @@ class ThreadGuardScopeTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertFalse(ultraship.obfuscated_shell(command))
         for command in ("a='(' $X", 'a=\\( $X', 'a="(" $X', 'A=$(foo) $CMD', 'x=$($CMD args)', 'y=$(a $($CMD))',
-                        '$(printf gh) api graphql', 'X=1 $CMD', 'G=gh; $G api graphql', "$'\\x67\\x68' api"):
+                        '$(printf gh) api graphql', 'X=1 $CMD', 'G=gh; $G api graphql', "$'\\x67\\x68' api",
+                        'echo $( $CMD )', "echo $(A=')' $CMD)", 'echo $(A=\\) $CMD)', 'echo $( "$Y" )', 'x=${X:-$( $Y )}'):
             with self.subTest(command=command):
                 self.assertTrue(ultraship.obfuscated_shell(command))
 
