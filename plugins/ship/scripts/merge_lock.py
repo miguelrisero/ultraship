@@ -239,13 +239,17 @@ def pr_state_after_limit(repo, number):
 
 def wait_ci(repo, number, head, required):
     """Return when every check at the head passed and every required check exists; raise on a failure."""
-    deadline, missing = time.monotonic() + CI_LIMIT, required
-    while True:  # bound: the 75-minute deadline below, moved only by rate-limit waits
+    deadline, missing, waits = time.monotonic() + CI_LIMIT, required, 0
+    while True:  # bound: the 75-minute deadline below, moved only by at most RATE_LIMIT_WAITS reset waits
         pr = snapshot(repo, number)
         if pr is None:
             # pr_state.py reports a rate limit as a temporary error; a reset wait does not count as CI time.
             pause = rate_limit_reset()
             if pause > POLL:
+                if waits == RATE_LIMIT_WAITS:
+                    raise Stop(f'the GitHub API rate limit stopped the CI read of {repo}#{number} '
+                               f'{waits + 1} times; run merge_lock.py again')
+                waits += 1
                 deadline += wait_for_rate_limit()
             print('retrying the CI read after a temporary error', flush=True)
         else:
@@ -272,10 +276,12 @@ def merge(repo, number, extra, required):
         base, head = prepare(repo, number)
         print(f'waiting for CI at {head}', flush=True)
         wait_ci(repo, number, head, required)
-        if not behind(repo, base, head):
+        merged = False
+        while not behind(repo, base, head):  # bound: RATE_LIMIT_WAITS + 1 merge calls below
             for waited in range(RATE_LIMIT_WAITS + 1):
                 try:
                     gh('pr', 'merge', number, '-R', repo, '--merge', '--match-head-commit', head, *extra, retry=False)
+                    merged = True
                     break
                 except RateLimited:
                     # gh pr merge makes several calls; the merge may have landed before a later one hit the limit.
@@ -283,9 +289,15 @@ def merge(repo, number, extra, required):
                     wait_for_rate_limit()
                     state = pr_state_after_limit(repo, number)
                     if state == 'MERGED':
+                        merged = True
                         break
                     if state != 'OPEN' or waited == RATE_LIMIT_WAITS:
                         raise
+                    # The base can move during the wait; CI at this head checked the old base only.
+                    if behind(repo, base, head):
+                        break
+            break
+        if merged:
             for _ in range(5):  # bound: GitHub sets the merge commit within seconds of the merge
                 with contextlib.suppress(Stop):  # the merge succeeded; a failed read must not report a failure
                     commit = (snapshot(repo, number) or {}).get('mergeCommitOid')
@@ -293,7 +305,7 @@ def merge(repo, number, extra, required):
                         return commit
                 time.sleep(5)
             return 'with an unread merge commit; read it on the PR'
-        print(f'{base} moved while CI ran; updating {repo}#{number} again', flush=True)
+        print(f'{base} moved while CI ran or the merge waited; updating {repo}#{number} again', flush=True)
     raise Stop(f'{base} moved {RETRIES + 1} times while CI ran; run merge_lock.py again')
 
 

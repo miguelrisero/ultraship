@@ -231,6 +231,37 @@ class MergeLockTests(unittest.TestCase):
         self.assertEqual(len([call for call in fake.calls if call[:2] == ('pr', 'merge')]), 2)
         self.assertIn('rate limit is reached', out)
 
+    def test_a_base_that_moved_during_the_merge_wait_updates_the_branch_again(self):
+        # behind: prepare, before the merge, after the reset wait, then prepare of the second round.
+        fake = FakeGitHub(behind=[0, 0, 1, 1])
+        fake.merge_limits = 1
+        with patch.object(merge_lock, 'rate_limit_reset', return_value=60):
+            code, out, err = self.run_main(fake, '66', '--repo', REPO, '--', '--admin')
+        self.assertEqual((code, err), (0, ''))
+        merges = [call for call in fake.calls if call[:2] == ('pr', 'merge')]
+        self.assertEqual([call[7] for call in merges], [OLD, NEW])
+        self.assertTrue(any('updatePullRequestBranch' in ' '.join(call) for call in fake.calls))
+        self.assertIn('the merge waited', out)
+        self.assertIn(f'merged 66 {MERGED}', out)
+
+    def test_a_missing_base_branch_stops_the_run(self):
+        missing = json.dumps({'data': {'repository': {'ref': None}}})
+        with patch.object(merge_lock, 'gh', return_value=missing), \
+                self.assertRaisesRegex(merge_lock.Stop, 'has no branch main'):
+            merge_lock.behind(REPO, 'main', OLD)
+
+    def test_the_ci_wait_waits_out_a_spent_budget_a_bounded_number_of_times(self):
+        fake = FakeGitHub()
+        fake.failed_reads = merge_lock.RATE_LIMIT_WAITS
+        with patch.object(merge_lock, 'snapshot', fake.snapshot), patch.object(merge_lock.time, 'sleep') as sleep, \
+                patch.object(merge_lock, 'rate_limit_reset', return_value=600), redirect_stdout(io.StringIO()):
+            merge_lock.wait_ci(REPO, 66, OLD, ['result'])
+            self.assertEqual(sum(1 for call in sleep.call_args_list if call.args == (605,)),
+                             merge_lock.RATE_LIMIT_WAITS)
+            fake.failed_reads = merge_lock.RATE_LIMIT_WAITS + 1
+            with self.assertRaisesRegex(merge_lock.Stop, 'rate limit stopped the CI read'):
+                merge_lock.wait_ci(REPO, 66, OLD, ['result'])
+
 
 if __name__ == '__main__':
     unittest.main()
