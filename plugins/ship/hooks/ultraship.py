@@ -2976,6 +2976,7 @@ def merge_selector(words):
     while at < len(words):  # bound: each step moves past one or two words
         if words[at] in MERGE_VALUE_FLAGS or words[at] in ('<', '>'):  # a flag value, or a redirect target
             at += 2
+        # shortcut: words carry no offsets, so `7 > log` reads 7 as a descriptor and refuses; pass offsets if it shows up.
         elif words[at].startswith('-') or words[at + 1:at + 2] in (['<'], ['>']):  # a redirect's descriptor, as in 2>&1
             at += 1
         else:
