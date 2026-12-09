@@ -135,8 +135,6 @@ else:
       python3 -I -c 'import json, sys; print(json.load(sys.stdin)["state"])' <<<"$found"
       ;;
     run)
-      # `gh repo view` reads through GraphQL too; it names the repository of the working directory.
-      [ -n "$repo" ] || repo="$(timeout 60 gh repo view --json nameWithOwner --jq .nameWithOwner)" || return
       if [ -n "$id" ]; then
         timeout 60 "${reader[@]}" run "$repo" "$id"
       else
@@ -163,6 +161,14 @@ temporary() {
 
 err="$(mktemp)" || finish 70
 trap 'rm -f "$err"' EXIT
+# `gh repo view` reads through GraphQL too; it names the repository of the working directory once.
+if [ "$mode" = run ] && [ -z "$repo" ]; then
+  repo="$(timeout 60 gh repo view --json nameWithOwner --jq .nameWithOwner 2>"$err")" || repo=''
+  if [ -z "$repo" ]; then
+    echo "$label: first read failed: the repository of the working directory is unknown: $(head -n 1 "$err")"
+    finish 4
+  fi
+fi
 deadline=$((SECONDS + timeout))
 last=''
 first=true

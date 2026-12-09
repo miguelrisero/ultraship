@@ -645,13 +645,13 @@ class PrStateTests(unittest.TestCase):
         self.assertEqual(len(snapshot['suites']), 5)
 
     @staticmethod
-    def branch(rules=(), classic=None, viewer=None, more=False):
+    def branch(rules=(), classic=None, viewer=None, more=False, enforced=True):
         """A GraphQL answer for one branch: ruleset contexts per rule, plus classic and non-admin contexts."""
         nodes = [{'type': 'PULL_REQUEST', 'parameters': {}}] + [
             {'type': 'REQUIRED_STATUS_CHECKS', 'parameters': {'requiredStatusChecks': [{'context': c} for c in rule]}}
             for rule in rules]
         return {'data': {'repository': {'ref': {
-            'branchProtectionRule': None if classic is None else {'requiresStatusChecks': bool(classic),
+            'branchProtectionRule': None if classic is None else {'requiresStatusChecks': enforced,
                                                                   'requiredStatusCheckContexts': list(classic)},
             'refUpdateRule': None if viewer is None else {'requiredStatusCheckContexts': list(viewer)},
             'rules': {'pageInfo': {'hasNextPage': more}, 'nodes': nodes}}}}}
@@ -686,7 +686,8 @@ class PrStateTests(unittest.TestCase):
         for answer, printed in ((self.branch(rules=[['rule']], classic=['classic'], viewer=['viewer']),
                                  'classic\nrule\nviewer\n'),
                                 # Classic contexts that GitHub does not enforce require nothing.
-                                (self.branch(classic=[]), ''),
+                                (self.branch(classic=['old'], enforced=False), ''),
+                                (self.branch(viewer=['viewer']), 'viewer\n'),
                                 (self.branch(), '')):
             with self.subTest(printed=printed):
                 self.queue('graphql', answer)
@@ -703,6 +704,7 @@ class PrStateTests(unittest.TestCase):
                 ({'data': {'repository': {'ref': None}}}, 4, 'o/r has no branch main'),
                 ({'data': {'repository': None}}, 4, 'o/r has no branch main'),
                 (self.branch(more=True), 4, 'more than 100 rules'),
+                (self.branch(viewer=[]), 4, 'a classic protection rule that this token cannot read'),
                 ({'data': {'repository': {'ref': {'rules': None}}}}, 4, 'the GitHub answer lacks')):
             with self.subTest(reason=reason):
                 self.queue('graphql', answer)

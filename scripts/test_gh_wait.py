@@ -263,10 +263,14 @@ class GhWaitTests(unittest.TestCase):
 
     def test_run_without_a_repository_names_the_working_directory_repository(self):
         result, calls = self.wait(['run', '5'], {'repo': ['0|{"nameWithOwner":"o/r"}'],
-                                                 'run': [RUN % 'completed success']})
+                                                 'run': [RUN % 'queued', RUN % 'completed success']})
         self.assert_exit(result, 0, 'run 5')
         self.assertTrue(calls[0].startswith('repo view --json nameWithOwner'))
-        self.assertEqual(calls[1], 'pr_state run o/r 5')
+        self.assertEqual(calls[1:], ['pr_state run o/r 5', 'pr_state run o/r 5'])
+        result, calls = self.wait(['run', '5'], {'repo': ['1||not a git repository']})
+        self.assert_exit(result, 4, 'run 5')
+        self.assertIn('first read failed: the repository of the working directory is unknown', result.stdout)
+        self.assertEqual(len(calls), 1)
 
     def test_run_by_workflow_waits_for_a_run_to_exist(self):
         args = ['run', '--workflow', 'ci.yml', '--commit', 'abc123', '-R', 'o/r']
@@ -306,6 +310,7 @@ class GhWaitTests(unittest.TestCase):
         self.assert_exit(result, 124, final)
         result, _ = self.wait(args, {'deploy': ['0|no deployment yet', TEMPORARY_READ, DEPLOYMENT % 'success']})
         self.assert_exit(result, 0, final)
+        self.assertIn('read failed', result.stdout)
 
     def test_checks_runs_watch_checks_with_the_same_arguments(self):
         scripts = self.fake / 'scripts'

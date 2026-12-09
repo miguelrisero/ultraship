@@ -505,10 +505,15 @@ def required_contexts(repo, base):
             raise ReadError(HARD, f'branch rules read failed: {repo} branch {base} has more than 100 rules')
         contexts = [check['context'] for rule in ref['rules']['nodes'] if rule['type'] == 'REQUIRED_STATUS_CHECKS'
                     for check in rule['parameters']['requiredStatusChecks']]
-        classic = ref['branchProtectionRule']
+        classic, viewer = ref['branchProtectionRule'], ref['refUpdateRule']
         if classic and classic['requiresStatusChecks']:
             contexts += classic['requiredStatusCheckContexts'] or []
-        contexts += (ref['refUpdateRule'] or {}).get('requiredStatusCheckContexts') or []
+        viewer_contexts = (viewer or {}).get('requiredStatusCheckContexts') or []
+        # A user who may bypass the rule sees it with no contexts; only an admin read tells the contexts then.
+        if classic is None and viewer is not None and not viewer_contexts:
+            raise ReadError(HARD, f'branch rules read failed: {repo} branch {base} has a classic protection rule '
+                                  'that this token cannot read')
+        contexts += viewer_contexts
     except (KeyError, TypeError) as error:
         raise ReadError(HARD, f'branch rules read failed: the GitHub answer lacks {type(error).__name__} {error}'
                         ) from None
@@ -548,7 +553,7 @@ RUN_QUERY = ('query($url: URI!) { resource(url: $url) { ... on WorkflowRun { dat
              'checkSuite { status conclusion } } } }')
 COMMIT_RUNS_QUERY = (
     'query($owner: String!, $repo: String!, $commit: String!) { repository(owner: $owner, name: $repo) { '
-    'object(expression: $commit) { ... on Commit { checkSuites(first: 100) { nodes { status conclusion '
+    'object(expression: $commit) { ... on Commit { checkSuites(last: 100) { nodes { status conclusion '
     'workflowRun { databaseId file { path } workflow { name } } } } } } } }')
 DEPLOY_QUERY = (
     'query($owner: String!, $repo: String!, $environment: String!) { repository(owner: $owner, name: $repo) { '
@@ -574,7 +579,7 @@ def commit_run(repo, workflow, commit):
     owner, name = repo.split('/')
     target = (graphql_data(COMMIT_RUNS_QUERY, owner=owner, repo=name, commit=commit).get('repository') or {}
               ).get('object')
-    # shortcut: the first 100 check suites of a commit only; read more pages if a commit ever carries more.
+    # shortcut: the newest 100 check suites of a commit only; read more pages if an older run ever matters.
     runs = [(suite['workflowRun']['databaseId'], suite) for suite in ((target or {}).get('checkSuites') or {}
                                                                       ).get('nodes', [])
             if suite.get('workflowRun') and workflow in (
