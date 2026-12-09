@@ -63,7 +63,7 @@ D6575, 2026-10-29: CoC coordination direction, separate from actual owner receip
 ## You may always
 Use only the authority below. Keep all action gates, tool denials, and hooks.
 1. Commit locally on the assigned lane branch when the brief grants commits, including before tests. Keep the required verification pending.
-2. Push the lane's own feature branch and open the PR with push and PR authority and Ship's step 9 preflight, only after scoped local tests and independent review pass at that head. Keep one open PR per lane unless the CoC grants more.
+2. Push the lane's own feature branch and open the PR with push and PR authority and Ship's step 9 preflight, only after independent review passes at that head and scoped local tests pass, or CI runs them when the brief bans local runs or the test runs only in CI. Keep one open PR per lane unless the CoC grants more.
 3. Run isolated local tests under this brief and Ship's execution admission. Keep special-run GO requirements.
 4. Rerun permitted CI for the lane's current head under Ship's babysit rules. Verify the new attempt.
 5. Send `/merge` with merge authority when the ready PR has green required CI and independent review on the exact head. Complete the thread, browser, and other merge gates.

@@ -23,7 +23,7 @@ A reviewer reports a refused call as blocked scope and continues other permitted
 
 Before every authorized feature push, including direct invocation, retries, round fixes, and main merges, apply the [resolved destination preflight](../ship/references/pipeline.md#9-push-and-pr). Use only `git push origin HEAD:refs/heads/<feature-branch>` with the verified literal feature branch substituted. Writers prepare evidence only; the authorized driver executes the preflight and push; writers retain zero push authority, including push dry-runs. Preserve existing push authority, approval holds, merge holds, and verification gates.
 Use the base, head, and test evidence in that step for each push.
-Push only after an independent review and the scoped tests pass at the new head; CI runs the tests when the brief bans local tests. The [ready-state integration check](#ready-state-integration-check) is the one exception.
+Push only after an independent review passes at the new head and the scoped local tests pass, or CI runs them when the brief bans local runs or the test runs only in CI. The [ready-state integration check](#ready-state-integration-check) is the one exception.
 
 Apply [CI reads and flaky guard locks](../ship/references/ci-and-locks.md) during polling and guard execution.
 
