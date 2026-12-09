@@ -13,7 +13,7 @@ Coordinate the task in `$ARGUMENTS` from the main session, at the session model.
 Use authority within the lane brief and your role. Route lane actions through the assigned writer or driver. Keep every hook and action gate.
 
 1. Allow local commits before tests when the brief grants commits on the assigned lane branch. Keep the required verification pending.
-2. Have the authorized driver push the lane's own feature branch for draft CI after Ship's step 9 preflight. Grant draft creation separately. Allow required CI and independent review to follow the draft push. Require both before marking ready or merging.
+2. Have the authorized driver push the lane's own feature branch after Ship's step 9 preflight, only after scoped local tests and independent review pass at that head. Grant PR creation separately. Keep one open PR per lane unless the CoC grants more.
 3. Have the assigned agent run isolated local tests under the brief and Ship's execution admission. Keep special-run GO requirements.
 4. Have the authorized driver rerun permitted CI on the lane's current head under Ship's babysit rules. Verify the new attempt.
 5. Send `/merge` with merge authority when the PR is ready, required CI is green, and independent review covers the exact head. Complete the thread, browser, and other [merge gates](references/landing.md#ready-and-merge-authority).

@@ -38,7 +38,7 @@ Scope: each existing row that the PR's failing anchor CI names, when the recorde
 4. Add: the writer adds rows for the PR's own new code, each with a claim, a designated test, a subject and a mutant.
    An Add or Retire handoff names the PR URL, row file, row IDs, full base and head SHAs and, for Retire, the `retire-rows.py` record file. The writer edits the row file by hand and commits it alone; steps 5 and 6 check the edit.
    For step 6 the driver gives the reviewer each changed row file from `git diff --name-only <base>...<head> -- ':(glob)**/tests/mutation/**'`, with its line ranges from `git diff -U0 <base>...<head> -- <row file> | grep -o '^@@ [^@]* @@'`.
-5. CI: the anchor guard requires each anchor count to equal the row's expected count. Use the existing authorized draft for CI.
+5. CI: the anchor guard requires each anchor count to equal the row's expected count.
 6. Review: one independent reviewer confirms that every changed, retired, restored or added row is not weaker, under the [lane-owned row review](../references/reviewer.md#lane-owned-row-review).
    The reviewer differs from the PR author and the writer, and reads rows only under its [reviewer admission record](../skills/ship/references/owner-decisions.md#reviewer-admission-record-for-protected-row-reads).
    The driver supplies read-only checkouts at the base and the frozen head. List each copy's row file in `row_files` only when it holds a row under review, including a `[[retired]]` table.
@@ -64,7 +64,7 @@ The writer then runs the rerun command below with `--head` set to the new full h
 The rerun changes zero statements and prints the record fields for the review.
 When the command or a hook prints a refusal, the writer stops and reports the exact text to the driver.
 The driver dispatches one independent not-weaker review at the new head.
-Anchor CI runs at the exact head on the existing draft. The repository's mutation CI runs the mutation proof after merge.
+Anchor CI runs at the exact head on the open PR. The repository's mutation CI runs the mutation proof after merge.
 ```
 
 Send these rows to the CoC: a new or changed mutant on an existing row, a changed designated test, a changed claim, a retirement without a replacement, and an existing row that the PR's own diff does not break.
