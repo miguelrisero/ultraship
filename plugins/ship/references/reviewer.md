@@ -36,7 +36,7 @@ For each tool re-anchor or restoration, require the generated record fields that
 Confirm that those fields name the frozen head, the row ID, the expected count and zero changed statements.
 For every record without `kind=adapt`, also confirm an unchanged mutant.
 For a record with `kind=adapt`, require the review brief to name the packet path and SHA-256, the decision path and SHA-256, the decision `head`, and the subject blob IDs at that `head` and at the frozen head.
-Confirm that the record's `adapt_sha256` and `decision_sha256` equal the brief's packet and decision SHA-256 values, and that the two subject blob IDs in the brief are equal, or that the record's `decision_head` equals the decision `head` and its `subject_blob_decided` and `subject_blob_head` equal the two blob IDs in the brief.
+Confirm that the record's `adapt_sha256` and `decision_sha256` equal the brief's packet and decision SHA-256 values, and that the two subject blob IDs in the brief are equal, or that the record's `decision_head` equals the decision `head` and its `subject_blob_decided` and `subject_blob_head` equal the two blob IDs in the brief. For a record with `decision_head`, confirm that the record's `base` equals the PR's merge base at the frozen head.
 Use Read to confirm that the packet's `decision` names that decision path and SHA-256, and that the decision names this PR, the row ID, that `head` and the packet path.
 Use Read to confirm that the packet entry for the row equals the row's changed fields at the frozen head.
 Confirm that every changed field is a packet key other than `id`, that every other field is equal at the base and the frozen head, and that `head_old_count` equals `expected_count`.

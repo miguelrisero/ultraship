@@ -1535,7 +1535,23 @@ class ToolTests(unittest.TestCase):
         entry = self.setup_carry()
         decided = self.head_sha
         options = self.carry(entry, decided)
-        self.merge_main(self.prepend)
+        # A lane commit that leaves the subject alone, a neighbor row change on main, and a conflict outside the subject.
+        extra = self.root / 'extra.txt'
+        extra.write_text('lane\n')
+        self.git('add', 'extra.txt')
+        self.commit()
+
+        def main_change():
+            self.prepend()
+            self.row.write_text(self.row.read_text().replace('"test_other"', '"test_other_2"'))
+            extra.write_text('main\n')
+            self.git('add', 'extra.txt')
+
+        def resolve():
+            extra.write_text('lane\n')
+            self.git('add', 'extra.txt')
+
+        self.merge_main(main_change, resolve)
         _, output = self.invoke(**options)
         self.assertIn('changed_statements=2', output.splitlines())
         # The writer's row-only commit after the merge keeps the decision.
@@ -1570,6 +1586,17 @@ class ToolTests(unittest.TestCase):
         def hand_edit(entry):
             self.merge_main(self.prepend, lambda: self.subject.write_text(self.subject.read_text() + 'hand\n'))
 
+        def octopus(entry):
+            lane = self.git('branch', '--show-current')
+            for name in ('side-a', 'side-b'):
+                self.git('checkout', '-q', '-b', name, self.base)
+                (self.root / (name + '.txt')).write_text(name + '\n')
+                self.git('add', name + '.txt')
+                self.git('commit', '-qm', name)
+                self.git('checkout', '-q', lane)
+            self.git('merge', '-q', '--no-ff', '-m', 'octopus', 'side-a', 'side-b')
+            self.head_sha = self.git('rev-parse', 'HEAD')
+
         def conflict(entry):
             kept = self.subject.read_text()
             self.merge_main(lambda: self.subject.write_text(self.subject.read_text().replace('guard(x)', 'guard(z)')),
@@ -1579,7 +1606,7 @@ class ToolTests(unittest.TestCase):
             self.merge_main(lambda: self.subject.write_text(self.subject.read_text() + entry['old']))
 
         def row_change(entry):
-            self.merge_main(lambda: self.row.write_text(self.row.read_text().replace('"test_other"', '"test_other_2"')))
+            self.merge_main(lambda: self.row.write_text(self.row.read_text().replace('"same guarantee"', '"new"')))
 
         def test_change(entry):
             self.merge_main(lambda: (self.root / 'other.txt').write_text('changed test\n'))
@@ -1588,9 +1615,10 @@ class ToolTests(unittest.TestCase):
                 ('a commit after the decision head changes the subject', lane_edit),
                 ('a merge after the decision head must merge a base commit', merge_outside_base),
                 ('a merge after the decision head changes the subject beyond the clean merge', hand_edit),
-                ('a merge after the decision head has a conflict', conflict),
+                ('a merge after the decision head has a conflict in the subject', conflict),
+                ('a commit after the decision head has more than two parents', octopus),
                 ('head old count must equal expect', second_copy),
-                ('the row file changed since the decision head', row_change),
+                ('the row changed since the decision head', row_change),
                 ('a designated test file changed since the decision head', test_change)):
             with self.subTest(reason=reason):
                 self.setUp()

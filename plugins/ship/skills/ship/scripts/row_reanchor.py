@@ -603,10 +603,12 @@ def run(args):
 
     def git(operation, *words, not_ancestor=None):
         try:
-            return subprocess.run([program, '-c', 'core.fsmonitor=false', '-C', str(row_file.parent), *words],
+            return subprocess.run([program, '--no-replace-objects', '-c', 'core.fsmonitor=false', '-C',
+                                   str(row_file.parent), *words],
                                   check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=git_env).stdout
         except subprocess.CalledProcessError as error:
-            if not_ancestor is not None and error.returncode == 1:
+            # `merge-base --is-ancestor` exits 1 for "no"; `merge-file` exits with its conflict count, below 128.
+            if not_ancestor is not None and 0 < error.returncode < 128:
                 raise Refused(not_ancestor) from None
             raise Refused(f'{operation} (Git exit {error.returncode})') from None
 
@@ -752,8 +754,9 @@ def run(args):
         return git(operation, 'rev-parse', '--verify', '--end-of-options', revision + ':' + path).decode().strip()
 
     def carried(decided_head, tests):
-        """Admit a decision frozen at an earlier head when every later first-parent commit only merged the base branch
-        cleanly or left the subject unchanged, and the row file and designated tests match the decided head."""
+        """Admit a decision frozen at an earlier head when every later first-parent commit merged a base commit with a
+        clean merge of the subject or left the subject unchanged, and the row and designated tests match the decided head.
+        """
         decided = commit_sha('resolve decision head', decided_head)
         git('check decision head ancestry', 'merge-base', '--is-ancestor', decided, head_sha,
             not_ancestor='decision head is not an ancestor of head')
@@ -769,15 +772,20 @@ def run(args):
                 continue
             git('check merged base commit', 'merge-base', '--is-ancestor', parents[1], base_sha,
                 not_ancestor='a merge after the decision head must merge a base commit')
-            tree = git('merge the parents again', 'merge-tree', '--write-tree', '--no-messages', *parents,
-                       not_ancestor='a merge after the decision head has a conflict').decode().split()[0]
-            require(object_id('read clean merge subject blob', tree, args.subject)
-                    == object_id('read merge subject blob', commit, args.subject),
+            bases = git('find the merge base', 'merge-base', '--all', *parents).decode().split()
+            require(len(bases) == 1, 'a merge after the decision head has more than one merge base')
+            # Merge only the subject, so a conflict elsewhere or a configured merge driver changes nothing here.
+            inputs = [object_id('read merge input subject blob', revision, args.subject)
+                      for revision in (parents[0], bases[0], parents[1])]
+            merged = git('merge the subject again', 'merge-file', '-p', '--object-id', *inputs,
+                         not_ancestor='a merge after the decision head has a conflict in the subject')
+            require(merged == blob('read merge subject blob', commit, args.subject),
                     'a merge after the decision head changes the subject beyond the clean merge')
-        decided_text = blob('read decision head row blob', decided, relative).decode('utf-8')
-        _, decided_fields, _ = row_statements(decided_text, args.row_id, True)
-        require(without_written(decided_text, decided_fields) == without_written(text, head_fields),
-                'the row file changed since the decision head')
+        _, decided_fields, _ = row_statements(blob('read decision head row blob', decided, relative).decode('utf-8'),
+                                              args.row_id, True)
+        require([field[2] for key, field in decided_fields.items() if key not in written]
+                == [field[2] for key, field in head_fields.items() if key not in written],
+                'the row changed since the decision head')
         for test in tests:
             require(object_id('read decision head test blob', decided, test)
                     == object_id('read head test blob', head_sha, test),
