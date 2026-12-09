@@ -17,6 +17,7 @@ RUN_LOG_LOOP = r'''for j in 145261015240 145081003209; do echo "== $j"; gh run v
 SLACK_REPLY = r'''D=/tmp/bc-b8fed386cf1140feb14f425e6331ee41; mkdir -p $D; printf '%s\n' "good call! agree, ci and queue waits should be a gh script, not the llm polling. share yours here when it's ready and we fold it into the ship plugin so every lane uses it 🙌" > $D/khuong-ci-wait.txt; S=/home/miguel/.claude/plugins/cache/better-plugin/chief-of-chiefs/2.1.23/skills/run/scripts; COC_CONFIG=/home/miguel/.vk-worktrees/.bettercoding-workspaces/b8fe-chief-coc-27-oct/.scratch/coc/config.json python3 $S/slack_post.py --channel C0AJ7696W1F --thread-ts 1796441543.479069 --text-file $D/khuong-ci-wait.txt'''
 PR_READY = r'''target=$(gh pr view https://github.com/bettergroupinc/patricia-monorepo/pull/10417 --json state,isDraft,headRefOid --jq '[.state,(.isDraft|tostring),.headRefOid]|@tsv') && test "$target" = $'OPEN\ttrue\t15efe4caaff9d00cce325af3086b18b283e9dcf9' && gh pr ready https://github.com/bettergroupinc/patricia-monorepo/pull/10417 && gh pr view https://github.com/bettergroupinc/patricia-monorepo/pull/10417 --json url,state,isDraft,headRefOid'''
 
+CHECKS_LOOP = r'''S=/home/miguel/.claude/plugins/cache/ultraship/ship/1.21.11/skills; for n in 704 705 706; do bash $S/ship/scripts/watch-checks.sh https://github.com/bettergroupinc/better-plugin/pull/$n 0 0 > /dev/null 2>&1; c=$?; t=$(bash $S/babysit/scripts/threads.sh https://github.com/bettergroupinc/better-plugin/pull/$n | wc -l); echo "$n checks_exit=$c threads=$t $(gh pr view $n -R bettergroupinc/better-plugin --json headRefOid,mergeStateStatus --jq '"\(.headRefOid[0:8]) \(.mergeStateStatus)"')"; done; date -u +%H:%MZ'''
 
 def heredoc_then_run(body, delimiter="'EOF'"):
     return f'cat > ../.scratch/tmp-bg/fix.py <<{delimiter}\n{body}\nEOF\npython3 -I ../.scratch/tmp-bg/fix.py'
@@ -27,7 +28,7 @@ SCRIPT_BODIES = (
     "text = text.replace(\"run `gh pr view`\", 'x')",
     'text = "gh pr view 7 --json x --jq .[].a"',
 )
-SAMPLES = (RUN_LOG_LOOP, SLACK_REPLY, PR_READY, *(heredoc_then_run(body) for body in SCRIPT_BODIES))
+SAMPLES = (RUN_LOG_LOOP, SLACK_REPLY, PR_READY, CHECKS_LOOP, *(heredoc_then_run(body) for body in SCRIPT_BODIES))
 
 
 class ThreadGuardScopeTests(unittest.TestCase):
