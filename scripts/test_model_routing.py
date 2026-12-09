@@ -186,9 +186,8 @@ class ModelRoutingTests(unittest.TestCase):
                 if seat == 'writer--fable52':
                     self.assertIn('only when the brief or the owner names Fable 5.2', row)
         # A driver or writer waits on CI and tests past the 5-minute cache; the 1-hour cache keeps its prefix.
-        for name in ('driver', 'writer--opus'):
-            self.assertEqual(checks.frontmatter((ship / 'agents' / (name + '.md')).read_text())['experimental'],
-                             'cacheTtl: 1h')
+        for name in ('driver', 'writer--opus', 'writer--fable52'):
+            self.assertRegex((ship / 'agents' / (name + '.md')).read_text(), r'(?m)^experimental:\n  cacheTtl: 1h$')
         for name in ('planner--opus', 'writer--opus', 'triage--opus'):
             opus = checks.frontmatter((ship / 'agents' / (name + '.md')).read_text())
             self.assertEqual((opus['model'], opus['effort']), ('claude-opus-5-5', 'xhigh'))
