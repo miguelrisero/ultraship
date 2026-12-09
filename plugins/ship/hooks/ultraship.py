@@ -2974,9 +2974,9 @@ def merge_selector(words):
     """Return the PR number that `gh pr merge` words name by number or PR URL; None for a branch or no selector."""
     at = words.index('merge') + 1 if 'merge' in words else len(words)
     while at < len(words):  # bound: each step moves past one or two words
-        if words[at] in MERGE_VALUE_FLAGS:
+        if words[at] in MERGE_VALUE_FLAGS or words[at] in ('<', '>'):  # a flag value, or a redirect target
             at += 2
-        elif words[at].startswith('-'):
+        elif words[at].startswith('-') or words[at + 1:at + 2] in (['<'], ['>']):  # a redirect's descriptor, as in 2>&1
             at += 1
         else:
             match = re.fullmatch(r'(?:https://github\.com/[\w.-]+/[\w.-]+/pull/)?(\d+)/?', words[at])
@@ -3032,7 +3032,7 @@ def merge_lock_denial(command, cwd):
                 remotes = subprocess.run(['git', '-C', folder, 'config', '--get-regexp', r'^remote\..*\.url$'],
                                          capture_output=True, text=True, timeout=5).stdout
             except (OSError, subprocess.SubprocessError):
-                continue
+                remotes = ''  # no repository is known, so the version check below refuses the merge
             repos = [line.split(None, 1)[1] for line in remotes.splitlines() if ' ' in line]
         # The host config names the locked repositories; merge_lock.py owns its format.
         spec = importlib.util.spec_from_file_location('merge_lock', MERGE_LOCK)

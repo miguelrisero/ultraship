@@ -137,6 +137,15 @@ class MergeLockTests(unittest.TestCase):
                 else:
                     self.assertEqual((code, merges), (1, []), err)
                     self.assertEqual(err, f'merge_lock: acme/app#7 {refusal}: merge main and bump again\n')
+        # A broken base file has no version to compare; a broken head file is named.
+        fake = self.plugin_fake(('1.21.7', None), ('1.21.6', None))
+        fake.blobs['base', 'plugins/ship/.claude-plugin/plugin.json'] = '{"version": '
+        self.assertEqual(self.run_main(fake, '7', '--repo', REPO)[0], 0)
+        fake = self.plugin_fake(('1.21.7', None), ('1.21.6', None))
+        fake.blobs['head', 'plugins/ship/.claude-plugin/plugin.json'] = '["1.21.7"]'
+        code, _, err = self.run_main(fake, '7', '--repo', REPO)
+        self.assertEqual((code, err), (1, 'merge_lock: acme/app#7 plugins/ship/.claude-plugin/plugin.json at the head '
+                                          'is not a JSON object: fix the file\n'))
         # A PR that changes no plugin reads no file.
         fake = self.plugin_fake(('1.0.0', '1.0.0'), ('2.0.0', '2.0.0'), files=('README.md', 'plugins'))
         self.assertEqual(self.run_main(fake, '7', '--repo', REPO)[0], 0)

@@ -672,7 +672,8 @@ class MergeLockRouteTests(unittest.TestCase):
                 check.assert_called_once_with(*expected)
         # Without one PR number and one repository the check cannot read the PR, so the merge is refused.
         for command, cwd in (('gh pr merge --squash --admin', 'other'), ('gh pr merge my-branch -R o/r', 'app'),
-                             ('gh pr merge 7 -R "$REPO"', 'app')):
+                             ('gh pr merge 7 -R "$REPO"', 'app'), ('gh pr merge --squash --admin 2>&1', 'other'),
+                             ('gh pr merge --squash 2>/dev/null', 'other')):
             with self.subTest(command=command), patch.object(ultraship, 'merge_version_denial') as check:
                 result = self.pre(command, cwd, 'ship:driver')
                 self.assertEqual(result.get('permissionDecision'), 'deny', result)

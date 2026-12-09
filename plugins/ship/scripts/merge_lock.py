@@ -259,7 +259,16 @@ def version_denial(repo, number, head=None, retry=True):
         texts = [(blobs.get(f'{side}{index}') or {}).get('text') for side in 'hb']
         if None in texts:  # a new or deleted file has no version to compare
             continue
-        new, old = (json.loads(text) for text in texts)
+        try:
+            new = json.loads(texts[0])
+            assert isinstance(new, dict)
+        except (ValueError, AssertionError):
+            return f'{repo}#{number} {path} at the head is not a JSON object: fix the file'
+        try:
+            old = json.loads(texts[1])
+            assert isinstance(old, dict)
+        except (ValueError, AssertionError):  # a broken base file has no version to compare
+            continue
         if plugin is not None:
             versions.append((f'{plugin} plugin.json', new.get('version'), old.get('version')))
             continue
