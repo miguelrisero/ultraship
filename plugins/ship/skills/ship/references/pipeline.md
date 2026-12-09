@@ -152,7 +152,7 @@ Apply the [writer brief rules](#3-slices) to every writer dispatched here.
 2. Record the feature head SHA and the fetched base SHA used for that head. Reuse the recorded base if this round needs no merge.
    If the branch has no base record, use step 1 to establish one and run the applicable checks.
    Bind the test results to that feature head. Record pending checks for an authorized [ready-state exception](../../babysit/SKILL.md#ready-state-integration-check).
-   Run the full lint and test suite locally when the brief admits it. When the brief bars local tests, use authorized CI or the coordinator's gated run for that proof. Keep any check that the repository requires before push.
+   Run the full lint and test suite locally when the brief admits it. When the brief bars local tests or a test runs only in CI, use authorized CI or the coordinator's gated run for that proof. Keep any check that the repository requires before push.
 3. Before every authorized feature push, including retries and later pushes, the driver performs this resolved destination preflight in the lane worktree.
    Writers prepare repository, branch, and command evidence only; the authorized driver executes the preflight and push.
    Preserve existing push authority, approval holds, merge holds, and verification gates; writers retain zero push authority, including push dry-runs.
