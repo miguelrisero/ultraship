@@ -45,11 +45,11 @@ error=${error#|}
 [ "$code" = 0 ] || echo "${error:-HTTP 502: fake outage}" >&2
 exit "$code"
 '''
-# The fake pr_state.py takes the next queued `<exit code>|<JSON>[|<error>]` line from the `snapshot` queue,
-# prints the JSON as is, and prints the error, by default a temporary outage, on a nonzero code.
+# The fake pr_state.py takes the next queued `<exit code>|<answer>[|<error>]` line from the queue of its subcommand,
+# prints the answer as is, and prints the error, by default a temporary outage, on a nonzero code.
 FAKE_READER = r'''#!/bin/sh
 printf 'pr_state %s\n' "$*" >> "$GH_FAKE/calls"
-queue="$GH_FAKE/snapshot"
+queue="$GH_FAKE/$1"
 line=$(head -n 1 "$queue")
 [ "$(wc -l < "$queue")" -le 1 ] || sed -i 1d "$queue"
 code=${line%%|*}
@@ -72,9 +72,9 @@ echo 'watch-checks output'
 exit "$FAKE_EXIT"
 '''
 OPEN, MERGED = '0|{"state":"OPEN","checks":[]}', '0|{"state":"MERGED","checks":[]}'
-RUN = '0|{"databaseId":5,"status":"%s","conclusion":"%s"}'
-LIST = '0|[{"databaseId":9,"status":"%s","conclusion":"%s"}]'
-STATUS = '0|[{"state":"%s"}]'
+RUN = '0|run 5 %s'
+LIST = '0|run 9 %s'
+DEPLOYMENT = '0|deployment 3 %s'
 FAILED = '1|'
 TEMPORARY_READ = '75|'
 
@@ -146,9 +146,9 @@ class GhWaitTests(unittest.TestCase):
         modes = (
             (['merged', '7'], 'snapshot', MERGED),
             (['check', '7', 'better-review/review'], 'snapshot', checks('SUCCESS', 'pass')),
-            (['run', '5'], 'run', RUN % ('completed', 'success')),
-            (['run', '--workflow', 'ci.yml', '--commit', 'abc123'], 'run', LIST % ('completed', 'success')),
-            (['deploy', 'o/r', 'abc123', 'Preview'], 'deploy', '0|[{"id":3}]'),
+            (['run', '5', '-R', 'o/r'], 'run', RUN % 'completed success'),
+            (['run', '--workflow', 'ci.yml', '--commit', 'abc123', '-R', 'o/r'], 'run', LIST % 'completed success'),
+            (['deploy', 'o/r', 'abc123', 'Preview'], 'deploy', DEPLOYMENT % 'success'),
         )
         # Every first-read error that is not known to be temporary ends the wait at once.
         for code, error in ((1, 'HTTP 404: Not Found'), (1, 'HTTP 401: Bad credentials'),
@@ -169,8 +169,7 @@ class GhWaitTests(unittest.TestCase):
                             (127, "timeout: failed to run command 'gh': No such file or directory")):
             for args, key, success in modes:
                 with self.subTest(error=error, args=args):
-                    result, calls = self.wait(args, {key: [f'{code}||{error}', success],
-                                                     'status': [STATUS % 'success']})
+                    result, calls = self.wait(args, {key: [f'{code}||{error}', success]})
                     self.assert_exit(result, 4, ' '.join(args))
                     self.assertIn(f'first read failed: {error}', result.stdout)
                     self.assertEqual(len(calls), 1)
@@ -187,8 +186,7 @@ class GhWaitTests(unittest.TestCase):
                             (1, 'Get "https://api.github.com/repos/o/r/actions/runs/5": EOF')):
             for args, key, success in modes:
                 with self.subTest(error=error, args=args):
-                    result, calls = self.wait(args, {key: [f'{code}||{error}', success],
-                                                     'status': [STATUS % 'success']})
+                    result, calls = self.wait(args, {key: [f'{code}||{error}', success]})
                     self.assert_exit(result, 0, ' '.join(args))
                     self.assertIn(f'read failed: {error}', result.stdout)
                     self.assertNotIn('first read failed', result.stdout)
@@ -249,60 +247,65 @@ class GhWaitTests(unittest.TestCase):
 
     def test_run_by_id(self):
         args = ['run', '5', '-R', 'o/r']
-        result, calls = self.wait(args, {'run': [RUN % ('queued', ''), RUN % ('completed', 'success')]})
+        result, calls = self.wait(args, {'run': [RUN % 'queued', RUN % 'completed success']})
         self.assert_exit(result, 0, 'run 5 -R o/r')
         self.assertEqual(result.stdout.splitlines()[:-1], ['run 5: run 5 queued', 'run 5: run 5 completed success'])
-        self.assertTrue(calls[0].startswith('run view 5 -R o/r --json databaseId,status,conclusion'))
+        self.assertEqual(calls[0], 'pr_state run o/r 5')
         for conclusion in ('failure', 'cancelled', 'timed_out'):
             with self.subTest(conclusion=conclusion):
-                result, _ = self.wait(args, {'run': [RUN % ('completed', conclusion)]})
+                result, _ = self.wait(args, {'run': [RUN % f'completed {conclusion}']})
                 self.assert_exit(result, 1, 'run 5 -R o/r')
-        result, _ = self.wait(args, {'run': [RUN % ('in_progress', '')]}, timeout='1')
+        result, _ = self.wait(args, {'run': [RUN % 'in_progress']}, timeout='1')
         self.assert_exit(result, 124, 'run 5 -R o/r')
-        result, _ = self.wait(args, {'run': [RUN % ('queued', ''), FAILED, RUN % ('completed', 'success')]})
+        result, _ = self.wait(args, {'run': [RUN % 'queued', TEMPORARY_READ, RUN % 'completed success']})
         self.assert_exit(result, 0, 'run 5 -R o/r')
         self.assertIn('read failed', result.stdout)
+
+    def test_run_without_a_repository_names_the_working_directory_repository(self):
+        result, calls = self.wait(['run', '5'], {'repo': ['0|{"nameWithOwner":"o/r"}'],
+                                                 'run': [RUN % 'completed success']})
+        self.assert_exit(result, 0, 'run 5')
+        self.assertTrue(calls[0].startswith('repo view --json nameWithOwner'))
+        self.assertEqual(calls[1], 'pr_state run o/r 5')
 
     def test_run_by_workflow_waits_for_a_run_to_exist(self):
         args = ['run', '--workflow', 'ci.yml', '--commit', 'abc123', '-R', 'o/r']
         final = ' '.join(args)
-        result, calls = self.wait(args, {'run': ['0|[]', '0|[]', LIST % ('completed', 'success')]})
+        result, calls = self.wait(args, {'run': ['0|no run yet', '0|no run yet', LIST % 'completed success']})
         self.assert_exit(result, 0, final)
         label = 'workflow ci.yml at abc123'
         self.assertEqual(result.stdout.splitlines()[:-1],
                          [f'{label}: no run yet', f'{label}: run 9 completed success'])
         self.assertEqual(len(calls), 3)
-        self.assertTrue(calls[0].startswith('run list --workflow ci.yml --commit abc123 --limit 1 -R o/r'))
-        result, _ = self.wait(args, {'run': [LIST % ('completed', 'failure')]})
+        self.assertEqual(calls[0], 'pr_state run o/r --workflow ci.yml --commit abc123')
+        result, _ = self.wait(args, {'run': [LIST % 'completed failure']})
         self.assert_exit(result, 1, final)
-        result, _ = self.wait(args, {'run': ['0|[]']}, timeout='1')
+        result, _ = self.wait(args, {'run': ['0|no run yet']}, timeout='1')
         self.assert_exit(result, 124, final)
-        result, _ = self.wait(args, {'run': ['0|[]', FAILED, LIST % ('completed', 'success')]})
+        result, _ = self.wait(args, {'run': ['0|no run yet', TEMPORARY_READ, LIST % 'completed success']})
         self.assert_exit(result, 0, final)
         self.assertIn('read failed', result.stdout)
 
     def test_deploy(self):
         args = ['deploy', 'o/r', 'abc123', 'Preview']
         final = ' '.join(args)
-        result, calls = self.wait(args, {'deploy': ['0|[]', '0|[{"id":3}]'],
-                                         'status': ['0|[]', STATUS % 'in_progress', STATUS % 'success']})
+        result, calls = self.wait(args, {'deploy': ['0|no deployment yet', DEPLOYMENT % 'pending',
+                                                    DEPLOYMENT % 'in_progress', DEPLOYMENT % 'success']})
         self.assert_exit(result, 0, final)
         label = 'deployment of abc123 in o/r (Preview)'
         self.assertEqual(result.stdout.splitlines()[:-1], [
             f'{label}: no deployment yet', f'{label}: deployment 3 pending',
             f'{label}: deployment 3 in_progress', f'{label}: deployment 3 success'])
-        self.assertTrue(calls[0].startswith(
-            'api -X GET repos/o/r/deployments -f sha=abc123 -f environment=Preview -f per_page=1'))
-        self.assertTrue(calls[2].startswith('api repos/o/r/deployments/3/statuses?per_page=1'))
+        self.assertEqual(calls[0], 'pr_state deploy o/r abc123 Preview')
+        self.assertFalse([call for call in calls if not call.startswith('pr_state ')], 'a REST read ran')
         for state in ('failure', 'error', 'inactive'):
             with self.subTest(state=state):
-                result, _ = self.wait(args, {'deploy': ['0|[{"id":3}]'], 'status': [STATUS % state]})
+                result, _ = self.wait(args, {'deploy': [DEPLOYMENT % state]})
                 self.assert_exit(result, 1, final)
-        result, _ = self.wait(args, {'deploy': ['0|[{"id":3}]'], 'status': [STATUS % 'queued']}, timeout='1')
+        result, _ = self.wait(args, {'deploy': [DEPLOYMENT % 'queued']}, timeout='1')
         self.assert_exit(result, 124, final)
-        result, _ = self.wait(args, {'deploy': ['0|[]', FAILED, '0|[{"id":3}]'], 'status': [STATUS % 'success']})
+        result, _ = self.wait(args, {'deploy': ['0|no deployment yet', TEMPORARY_READ, DEPLOYMENT % 'success']})
         self.assert_exit(result, 0, final)
-        self.assertIn('read failed', result.stdout)
 
     def test_checks_runs_watch_checks_with_the_same_arguments(self):
         scripts = self.fake / 'scripts'

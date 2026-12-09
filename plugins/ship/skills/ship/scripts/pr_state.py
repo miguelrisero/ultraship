@@ -4,12 +4,16 @@
 Usage:
   pr_state.py snapshot <PR URL or number> [--cache-since <UTC epoch seconds>]
   pr_state.py required <owner/repo> <base branch>
+  pr_state.py run <owner/repo> <run ID> | run <owner/repo> --workflow <file or name> --commit <SHA>
+  pr_state.py deploy <owner/repo> <SHA> <environment>
 
 `snapshot` reads live GitHub: one `gh api graphql` call with QUERY. A list with more than 100 items adds one call
 per page. With --cache-since, it first asks the BetterCoding server cache and uses an answer polled at or after
 that time and at most 180 seconds ago.
 `required` prints the base branch's required contexts, one per line, from a one-hour cache or from one GitHub
-GraphQL call. No read here uses the REST budget, which other tools on a host can spend.
+GraphQL call. `run` prints `run <ID> <status> [<conclusion>]`, or `no run yet` for a commit with no run of the
+workflow. `deploy` prints `deployment <ID> <state>`, or `no deployment yet`. No read here uses the REST budget, which
+other tools on a host can spend.
 PR_STATE_SOURCE=github skips the server cache and the required-context cache.
 Exit 0 with the answer; 4 with a reason on a hard error; 75 on a temporary error (HTTP 5xx or 429,
 a rate limit, a network error or a timeout); 64 on a usage error. The reason goes to stderr first,
@@ -540,6 +544,58 @@ def required(repo, base):
     return contexts
 
 
+RUN_QUERY = ('query($url: URI!) { resource(url: $url) { ... on WorkflowRun { databaseId '
+             'checkSuite { status conclusion } } } }')
+COMMIT_RUNS_QUERY = (
+    'query($owner: String!, $repo: String!, $commit: String!) { repository(owner: $owner, name: $repo) { '
+    'object(expression: $commit) { ... on Commit { checkSuites(first: 100) { nodes { status conclusion '
+    'workflowRun { databaseId file { path } workflow { name } } } } } } } }')
+DEPLOY_QUERY = (
+    'query($owner: String!, $repo: String!, $environment: String!) { repository(owner: $owner, name: $repo) { '
+    'deployments(environments: [$environment], first: 100, orderBy: {field: CREATED_AT, direction: DESC}) { '
+    'nodes { databaseId commitOid latestStatus { state } } } } }')
+
+
+def run_line(run_id, suite):
+    """The line `gh run view --json databaseId,status,conclusion` gave, in lower case."""
+    words = ('run', str(run_id), (suite['status'] or '').lower(), (suite['conclusion'] or '').lower())
+    return ' '.join(word for word in words if word)
+
+
+def workflow_run(repo, run_id):
+    run = graphql_data(RUN_QUERY, url=f'https://github.com/{repo}/actions/runs/{run_id}').get('resource')
+    if not run or run.get('databaseId') != int(run_id):
+        raise ReadError(HARD, f'run {run_id} not found in {repo}')
+    return run_line(run_id, run['checkSuite'])
+
+
+def commit_run(repo, workflow, commit):
+    """The newest run of `workflow` (its file name or its name) at `commit`, as `gh run list --limit 1` gave it."""
+    owner, name = repo.split('/')
+    target = (graphql_data(COMMIT_RUNS_QUERY, owner=owner, repo=name, commit=commit).get('repository') or {}
+              ).get('object')
+    # shortcut: the first 100 check suites of a commit only; read more pages if a commit ever carries more.
+    runs = [(suite['workflowRun']['databaseId'], suite) for suite in ((target or {}).get('checkSuites') or {}
+                                                                      ).get('nodes', [])
+            if suite.get('workflowRun') and workflow in (
+                ((suite['workflowRun'].get('file') or {}).get('path') or '').rsplit('/', 1)[-1],
+                (suite['workflowRun'].get('workflow') or {}).get('name'))]
+    return run_line(*max(runs, key=lambda run: run[0])) if runs else 'no run yet'
+
+
+def deployment(repo, sha, environment):
+    """The newest deployment of `sha` in `environment` with its latest state, as the REST reads gave it."""
+    owner, name = repo.split('/')
+    nodes = (((graphql_data(DEPLOY_QUERY, owner=owner, repo=name, environment=environment).get('repository') or {})
+              .get('deployments') or {}).get('nodes') or [])
+    # shortcut: the newest 100 deployments of the environment only; page further if one ever needs an older one.
+    found = next((node for node in nodes if (node.get('commitOid') or '').startswith(sha.lower())), None)
+    if found is None:
+        return 'no deployment yet'
+    state = (found.get('latestStatus') or {}).get('state') or 'pending'
+    return f'deployment {found["databaseId"]} {state.lower()}'
+
+
 def main(argv):
     notes, code = [], 0
     try:
@@ -550,9 +606,20 @@ def main(argv):
               and argv[3]):
             for context in required(argv[2], argv[3]):
                 print(context)
+        elif (len(argv) == 4 and argv[1] == 'run' and re.fullmatch(rf'{NAME}/{NAME}', argv[2])
+              and re.fullmatch(r'[1-9][0-9]*', argv[3])):
+            print(workflow_run(argv[2], argv[3]))
+        elif (len(argv) == 7 and argv[1] == 'run' and re.fullmatch(rf'{NAME}/{NAME}', argv[2])
+              and argv[3] == '--workflow' and argv[4] and argv[5] == '--commit' and argv[6]):
+            print(commit_run(argv[2], argv[4], argv[6]))
+        elif (len(argv) == 5 and argv[1] == 'deploy' and re.fullmatch(rf'{NAME}/{NAME}', argv[2])
+              and re.fullmatch(r'[0-9a-fA-F]{7,40}', argv[3]) and argv[4]):
+            print(deployment(argv[2], argv[3], argv[4]))
         else:
             print('usage: pr_state.py snapshot <PR URL or number> [--cache-since <UTC epoch seconds>]'
-                  ' | required <owner/repo> <base branch>', file=sys.stderr)
+                  ' | required <owner/repo> <base branch> | run <owner/repo> <run ID>'
+                  ' | run <owner/repo> --workflow <file or name> --commit <SHA>'
+                  ' | deploy <owner/repo> <SHA> <environment>', file=sys.stderr)
             return 64
     except ReadError as error:
         # The reason comes first, so a caller that shows one line shows it.

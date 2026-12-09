@@ -711,5 +711,55 @@ class PrStateTests(unittest.TestCase):
                 self.assertIn(reason, err)
         self.assertEqual(self.run_main('required', 'not-a-repo', 'main')[0], 64)
 
+    def test_a_workflow_run_reads_through_graphql(self):
+        self.queue('graphql', {'data': {'resource': {'databaseId': 5, 'checkSuite': {
+            'status': 'COMPLETED', 'conclusion': 'TIMED_OUT'}}}})
+        self.assertEqual(self.run_main('run', 'o/r', '5'), (0, 'run 5 completed timed_out\n', ''))
+        self.assertIn('url=https://github.com/o/r/actions/runs/5', self.gh_calls()[0])
+        self.queue('graphql', {'data': {'resource': {'databaseId': 5, 'checkSuite': {
+            'status': 'QUEUED', 'conclusion': None}}}})
+        self.assertEqual(self.run_main('run', 'o/r', '5')[:2], (0, 'run 5 queued\n'))
+        self.queue('graphql', {'data': {'resource': None}})
+        code, _, err = self.run_main('run', 'o/r', '5')
+        self.assertEqual(code, 4)
+        self.assertIn('run 5 not found in o/r', err)
+
+    def test_the_newest_run_of_a_workflow_at_a_commit(self):
+        def suite(run, path, name, status='COMPLETED', conclusion='SUCCESS'):
+            return {'status': status, 'conclusion': conclusion, 'workflowRun': {
+                'databaseId': run, 'file': {'path': path}, 'workflow': {'name': name}}}
+        nodes = [suite(7, '.github/workflows/ci.yml', 'CI', conclusion='FAILURE'),
+                 suite(9, '.github/workflows/ci.yml', 'CI'),
+                 suite(11, '.github/workflows/deploy.yml', 'Deploy', 'IN_PROGRESS', None),
+                 {'status': 'QUEUED', 'conclusion': None, 'workflowRun': None}]
+        answer = {'data': {'repository': {'object': {'checkSuites': {'nodes': nodes}}}}}
+        for workflow, printed in (('ci.yml', 'run 9 completed success'), ('CI', 'run 9 completed success'),
+                                  ('Deploy', 'run 11 in_progress'), ('lint.yml', 'no run yet')):
+            with self.subTest(workflow=workflow):
+                self.queue('graphql', answer)
+                self.assertEqual(self.run_main('run', 'o/r', '--workflow', workflow, '--commit', 'abc123'),
+                                 (0, printed + '\n', ''))
+        # A commit that GitHub does not know yet has no run yet.
+        self.queue('graphql', {'data': {'repository': {'object': None}}})
+        self.assertEqual(self.run_main('run', 'o/r', '--workflow', 'ci.yml', '--commit', 'abc123')[:2],
+                         (0, 'no run yet\n'))
+
+    def test_the_newest_deployment_of_a_commit_in_an_environment(self):
+        nodes = [{'databaseId': 4, 'commitOid': 'f' * 40, 'latestStatus': {'state': 'SUCCESS'}},
+                 {'databaseId': 3, 'commitOid': 'abc1234' + '0' * 33, 'latestStatus': {'state': 'IN_PROGRESS'}},
+                 {'databaseId': 2, 'commitOid': 'abc1234' + '0' * 33, 'latestStatus': {'state': 'FAILURE'}}]
+        answer = {'data': {'repository': {'deployments': {'nodes': nodes}}}}
+        self.queue('graphql', answer)
+        self.assertEqual(self.run_main('deploy', 'o/r', 'ABC1234', 'Preview'), (0, 'deployment 3 in_progress\n', ''))
+        self.assertIn('environment=Preview', self.gh_calls()[0])
+        nodes[1]['latestStatus'] = None
+        self.queue('graphql', answer)
+        self.assertEqual(self.run_main('deploy', 'o/r', 'abc1234', 'Preview')[:2], (0, 'deployment 3 pending\n'))
+        self.queue('graphql', answer)
+        self.assertEqual(self.run_main('deploy', 'o/r', 'bbbbbbb', 'Preview')[:2], (0, 'no deployment yet\n'))
+        for args in (('run', 'o/r', 'x'), ('run', 'o/r', '--workflow', 'ci.yml'), ('deploy', 'o/r', 'not-a-sha', 'e')):
+            with self.subTest(args=args):
+                self.assertEqual(self.run_main(*args)[0], 64)
+
 if __name__ == '__main__':
     unittest.main()
