@@ -126,7 +126,6 @@ interval="${GH_WAIT_INTERVAL:-300}"
 timeout="${GH_WAIT_TIMEOUT:-10800}"
 [[ "$interval" =~ ^(0|[1-9][0-9]*)$ && "$timeout" =~ ^(0|[1-9][0-9]*)$ ]] || usage
 
-run_state='"run \(.databaseId) \(.status) \(.conclusion // "")" | rtrimstr(" ")'
 reader=(python3 "$(dirname -- "${BASH_SOURCE[0]}")/pr_state.py")
 [ -z "${PR_STATE_CMD:-}" ] || reader=("$PR_STATE_CMD")
 started="$(date +%s)"
@@ -156,22 +155,13 @@ else:
       ;;
     run)
       if [ -n "$id" ]; then
-        timeout 60 gh run view "$id" ${repo:+-R "$repo"} --json databaseId,status,conclusion --jq "$run_state"
+        timeout 60 "${reader[@]}" run "$repo" "$id"
       else
-        found="$(timeout 60 gh run list --workflow "$workflow" --commit "$commit" --limit 1 ${repo:+-R "$repo"} \
-          --json databaseId,status,conclusion --jq ".[] | $run_state")" || return
-        echo "${found:-no run yet}"
+        timeout 60 "${reader[@]}" run "$repo" --workflow "$workflow" --commit "$commit"
       fi
       ;;
     deploy)
-      found="$(timeout 60 gh api -X GET "repos/$repo/deployments" -f sha="$sha" -f environment="$environment" \
-        -f per_page=1 --jq '.[0].id // empty')" || return
-      if [ -z "$found" ]; then
-        echo 'no deployment yet'
-        return
-      fi
-      state="$(timeout 60 gh api "repos/$repo/deployments/$found/statuses?per_page=1" --jq '.[0].state // empty')" || return
-      echo "deployment $found ${state:-pending}"
+      timeout 60 "${reader[@]}" deploy "$repo" "$sha" "$environment"
       ;;
   esac
 }
@@ -201,7 +191,11 @@ fi
 while :; do # bound: the deadline exits the loop with 124
   code=''
   limited=''
-  if state="$(sample 2>"$err")"; then
+  # A run without -R names the repository of the working directory once, outside sample's subshell, through
+  # `gh repo view` (GraphQL); a failed lookup is a failed read with the same retry rules.
+  if { [ "$mode" != run ] || [ -n "$repo" ] ||
+    repo="$(timeout 60 gh repo view --json nameWithOwner --jq .nameWithOwner 2>"$err")"; } &&
+    state="$(sample 2>"$err")"; then
     cache=(--cache-since "$started")
     case "$mode $state" in
       'merged MERGED' | 'run '*' completed success' | 'deploy '*' success' | 'check pass '*) code=0 ;;
