@@ -437,6 +437,18 @@ class MergeCommentGateTests(unittest.TestCase):
         self.checks_exit = 5
         self.assert_refused(self.command, 'the branch conflicts with its base; merge the base branch', wait=False)
 
+    def test_a_failed_check_read_is_named_and_never_called_red(self):
+        limit = ('required contexts read failed: classic protection read failed: gh: API rate limit exceeded '
+                 'for user ID 1. (HTTP 403)')
+        for line in (limit, 'PR state read failed: gh: Server Error (HTTP 502)'):
+            with self.subTest(line=line):
+                self.checks_exit, self.checks_out = 3, f'head abc123\nchecks still pending after 0s\n{line}\n'
+                text = self.assert_refused(self.command, f'the required checks could not be read at abc123: {line}.')
+                self.assertNotIn('not green', text)
+        # A red required check still blocks, whatever the queue gate shows.
+        self.checks_exit, self.checks_out = 1, 'head abc123\nfail\tbuild\turl\n'
+        self.assert_refused(self.command, 'required checks are not green at abc123')
+
     def test_only_the_watchers_own_draft_run_line_is_relayed(self):
         remedy = 'run 42 started while the PR was a draft and skipped a job; start a run while the PR is ready'
         self.checks_exit, self.checks_out = 3, f'pass\tci-gate\thttps://x/actions/runs/42\nchecks still pending after 0s\n{remedy}\n'

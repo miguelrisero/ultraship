@@ -274,6 +274,17 @@ class WatchChecksTests(unittest.TestCase):
         result = self.watch([snapshot([check('pass', 'build')])], listed, ignore='Merge Queue')
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
 
+    def test_a_stale_queue_gate_never_holds_a_merge_and_a_red_required_check_still_does(self):
+        # A cancelled queue entry leaves its gate pending with no run link on the head.
+        listed = [required('build', 'Merge Queue Gate')]
+        stale = check('pending', 'Merge Queue Gate')
+        result = self.watch([snapshot([check('pass', 'build'), stale], draft=False)], listed, ignore='Merge Queue Gate')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertNotIn('Merge Queue Gate', result.stdout)
+        result = self.watch([snapshot([check('fail', 'build'), stale], draft=False)], listed, ignore='Merge Queue Gate')
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn('fail\tbuild', result.stdout)
+
     def test_ignore_that_empties_the_required_set_fails_closed(self):
         result = self.watch([snapshot()], [required('Merge Queue Gate')], ignore='Merge Queue Gate')
         self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
