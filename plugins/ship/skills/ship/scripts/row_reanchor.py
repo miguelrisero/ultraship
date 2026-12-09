@@ -19,6 +19,7 @@ import uuid
 
 PAIR_BYTES = 1024 * 1024
 ADAPT_KEYS = {'id', 'old', 'new', 'test', 'expect', 'failure_contains', 'claim'}
+FULL_SHA = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 # Only these same-mutant refusals show that the PR removed, moved or rewrote the mutant site, or that main lacks one copy.
 ADAPT_NEEDS = {'base old count must be 1', 'edit site missing at head', 'anchor does not map to its base equal block',
                'whole-file mutant hunks differ'}
@@ -360,6 +361,11 @@ def site_kept(base, mutant, head, head_mutant):
     return False
 
 
+def repository_path(value):
+    path = PurePosixPath(value)
+    return not path.is_absolute() and value == path.as_posix() and '..' not in path.parts and bool(path.parts)
+
+
 def frozen_bytes(path, digest, name):
     """Read a frozen file; the admission record binds a packet's path and digest, and the packet binds its decision."""
     require(isinstance(path, str) and os.path.isabs(path) and os.path.realpath(path) == path,
@@ -392,10 +398,14 @@ def exact_pair(path, digest, row_file, row_id):
 
 
 def adapt_packet(path, digest, row_file, row_id):
-    """Read the CoC-approved fields for one row and verify the frozen decision and the optional frozen review."""
+    """Read the CoC-approved fields for one row and verify the frozen decision and the optional frozen review.
+
+    The optional `head` (the decided head) and `tests` (the designated test files) let the decision outlive main merges.
+    """
     value, entries = frozen_rows(path, digest, row_file, row_id, 'adapt packet')
     decision, review = value.get('decision'), value.get('review')
-    require(value.keys() - {'review'} == {'row_file', 'decision', 'rows'}
+    require(value.keys() - {'review', 'head', 'tests'} == {'row_file', 'decision', 'rows'}
+            and ('head' in value) == ('tests' in value)
             and all(isinstance(item, dict) and item.keys() == {'path', 'sha256'}
                     for item in (decision, *(() if 'review' not in value else (review,))))
             and all(isinstance(entry, dict) and {'id', 'old', 'new'} <= entry.keys() <= ADAPT_KEYS
@@ -406,13 +416,20 @@ def adapt_packet(path, digest, row_file, row_id):
     require(type(expect) is int and expect >= 1 and fields['old'] != fields['new']
             and all(isinstance(fields[key], str) and fields[key] for key in fields.keys() - {'expect'}),
             'adapt packet holds an invalid value')
+    carry = None
+    if 'head' in value:
+        head, tests = value['head'], value['tests']
+        require(isinstance(head, str) and FULL_SHA.fullmatch(head) and isinstance(tests, list) and tests
+                and all(isinstance(test, str) and repository_path(test) for test in tests)
+                and len(set(tests)) == len(tests), 'adapt packet holds an invalid value')
+        carry = head, tests
     frozen_bytes(decision['path'], decision['sha256'], 'decision file')
     if review is None:
-        return fields, decision['sha256'], None
+        return fields, decision['sha256'], None, carry
     require(review['path'] != decision['path'] and review['sha256'] != decision['sha256'],
             'the review file must differ from the decision file')
     text = frozen_bytes(review['path'], review['sha256'], 'review file').decode('utf-8', 'replace')
-    return fields, decision['sha256'], ' '.join(text.split())
+    return fields, decision['sha256'], ' '.join(text.split()), carry
 
 
 def adapt_need(row, fields, base, head):
@@ -586,10 +603,12 @@ def run(args):
 
     def git(operation, *words, not_ancestor=None):
         try:
-            return subprocess.run([program, '-c', 'core.fsmonitor=false', '-C', str(row_file.parent), *words],
+            return subprocess.run([program, '--no-replace-objects', '-c', 'core.fsmonitor=false', '-C',
+                                   str(row_file.parent), *words],
                                   check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=git_env).stdout
         except subprocess.CalledProcessError as error:
-            if not_ancestor is not None and error.returncode == 1:
+            # `merge-base --is-ancestor` exits 1 for "no"; `merge-file` exits with its conflict count, below 128.
+            if not_ancestor is not None and 0 < error.returncode < 128:
                 raise Refused(not_ancestor) from None
             raise Refused(f'{operation} (Git exit {error.returncode})') from None
 
@@ -598,9 +617,7 @@ def run(args):
 
     root = Path(git('find worktree root', 'rev-parse', '--show-toplevel').decode().strip()).resolve()
     relative = row_file.relative_to(root).as_posix()
-    subject = PurePosixPath(args.subject)
-    require(not subject.is_absolute() and args.subject == subject.as_posix()
-            and '..' not in subject.parts and subject.parts, 'subject must be repository-relative')
+    require(repository_path(args.subject), 'subject must be repository-relative')
     lane = git('read lane branch', 'branch', '--show-current').decode().rstrip('\n')
     require(lane, 'lane branch required')
     base_sha = commit_sha('resolve base commit', args.base)
@@ -732,6 +749,51 @@ def run(args):
 
     require(without_written(text, head_fields) == without_written(edited_text, edited_fields),
             'bytes outside written statements differ')
+
+    def object_id(operation, revision, path):
+        return git(operation, 'rev-parse', '--verify', '--end-of-options', revision + ':' + path).decode().strip()
+
+    def carried(decided_head, tests):
+        """Admit a decision frozen at an earlier head when every later first-parent commit merged a base commit with a
+        clean merge of the subject or left the subject unchanged, and the row and designated tests match the decided head.
+        """
+        decided = commit_sha('resolve decision head', decided_head)
+        git('check decision head ancestry', 'merge-base', '--is-ancestor', decided, head_sha,
+            not_ancestor='decision head is not an ancestor of head')
+        walk = [line.split() for line in git('list commits after the decision head', 'rev-list', '--first-parent',
+                                             '--parents', decided + '..' + head_sha).decode().splitlines()]
+        require(not walk or walk[-1][1] == decided, 'decision head is not on the first-parent chain of head')
+        for commit, *parents in walk:
+            require(len(parents) <= 2, 'a commit after the decision head has more than two parents')
+            if len(parents) == 1:
+                require(object_id('read later subject blob', commit, args.subject)
+                        == object_id('read later subject blob', parents[0], args.subject),
+                        'a commit after the decision head changes the subject')
+                continue
+            git('check merged base commit', 'merge-base', '--is-ancestor', parents[1], base_sha,
+                not_ancestor='a merge after the decision head must merge a base commit')
+            bases = git('find the merge base', 'merge-base', '--all', *parents).decode().split()
+            require(len(bases) == 1, 'a merge after the decision head has more than one merge base')
+            # Merge only the subject, so a conflict elsewhere or a configured merge driver changes nothing here.
+            inputs = [object_id('read merge input subject blob', revision, args.subject)
+                      for revision in (parents[0], bases[0], parents[1])]
+            merged = git('merge the subject again', 'merge-file', '-p', '--object-id', *inputs,
+                         not_ancestor='a merge after the decision head has a conflict in the subject')
+            require(merged == blob('read merge subject blob', commit, args.subject),
+                    'a merge after the decision head changes the subject beyond the clean merge')
+        _, decided_fields, _ = row_statements(blob('read decision head row blob', decided, relative).decode('utf-8'),
+                                              args.row_id, True)
+        require([field[2] for key, field in decided_fields.items() if key not in written]
+                == [field[2] for key, field in head_fields.items() if key not in written],
+                'the row changed since the decision head')
+        for test in tests:
+            require(object_id('read decision head test blob', decided, test)
+                    == object_id('read head test blob', head_sha, test),
+                    'a designated test file changed since the decision head')
+        return {'decision_head': decided, 'subject_blob_decided': object_id('read decision head subject blob', decided,
+                                                                            args.subject),
+                'subject_blob_head': object_id('read head subject blob', head_sha, args.subject)}
+
     result = edited_text.encode('utf-8')
     adapt_fields = {}
     if adapt is not None:
@@ -742,6 +804,8 @@ def run(args):
 
         adapt_fields = {'adapt_sha256': adapt_digest, 'decision_sha256': adapt[1],
                         'row_blob_before': blob_id(base_row), 'row_blob_after': blob_id(result)}
+        if adapt[3] is not None:
+            adapt_fields.update(carried(*adapt[3]))
     entry = {'row_file': relative, 'row_id': args.row_id, 'subject': args.subject,
              **({} if adapt is None else {'kind': 'adapt'}),
              'expected_count': expect, 'head_old_count': head.count(old),

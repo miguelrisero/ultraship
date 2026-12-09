@@ -1497,6 +1497,155 @@ class ToolTests(unittest.TestCase):
         self.assertFalse(self.record_path().parent.exists())
         self.invoke(**good)
 
+    def setup_carry(self):
+        """Commit a head whose own change rewrote the mutant site; return the packet row entry for it."""
+        head_old = SENTINEL + '\nguard_v2(x, y)\n'
+        self.setup_adapt('start()\n' + head_old + 'end()\n')
+        return {'id': 'target', 'old': head_old, 'new': SENTINEL + '\nguard_v2(y, x)\n'}
+
+    def carry(self, entry, head):
+        return self.freeze_adapt([entry], top={'head': head, 'tests': ['other.txt']})
+
+    def side_commit(self, change):
+        """Commit `change` on a branch from the base, return to the lane branch, and return the side commit."""
+        lane = self.git('branch', '--show-current')
+        self.git('checkout', '-q', '-b', 'main-side', self.base)
+        change()
+        side = self.commit()
+        self.git('checkout', '-q', lane)
+        return side
+
+    def merge_main(self, change, resolve=None):
+        """Merge a base-branch change into the lane head; the merged base commit becomes the run's base."""
+        self.base = self.side_commit(change)
+        try:
+            self.git('merge', '-q', '--no-commit', '--no-ff', 'main-side')
+        except subprocess.CalledProcessError:
+            self.assertIsNotNone(resolve)
+        if resolve:
+            resolve()
+        self.git('add', '--', 'rows.toml', 'subject.txt', 'other.txt')
+        self.git('commit', '-q', '--no-edit')
+        self.head_sha = self.git('rev-parse', 'HEAD')
+
+    def prepend(self):
+        self.subject.write_text('main_line\n' + self.subject.read_text())
+
+    def test_adapt_decision_outlives_a_clean_base_merge(self):
+        entry = self.setup_carry()
+        decided = self.head_sha
+        options = self.carry(entry, decided)
+        # A lane commit that leaves the subject alone, a neighbor row change on main, and a conflict outside the subject.
+        extra = self.root / 'extra.txt'
+        extra.write_text('lane\n')
+        self.git('add', 'extra.txt')
+        self.commit()
+
+        def main_change():
+            self.prepend()
+            self.row.write_text(self.row.read_text().replace('"test_other"', '"test_other_2"'))
+            extra.write_text('main\n')
+            self.git('add', 'extra.txt')
+
+        def resolve():
+            extra.write_text('lane\n')
+            self.git('add', 'extra.txt')
+
+        self.merge_main(main_change, resolve)
+        _, output = self.invoke(**options)
+        self.assertIn('changed_statements=2', output.splitlines())
+        # The writer's row-only commit after the merge keeps the decision.
+        self.head_sha = self.commit()
+        _, output = self.invoke(**options)
+        record, = json.loads(self.record_path().read_bytes())['rows']
+        subject = {name: self.git('rev-parse', sha + ':subject.txt') for name, sha in
+                   (('subject_blob_decided', decided), ('subject_blob_head', self.head_sha))}
+        self.assertEqual({key: record[key] for key in ('decision_head', *subject)}, {'decision_head': decided, **subject})
+        self.assertNotEqual(subject['subject_blob_decided'], subject['subject_blob_head'])
+        for key, value in {'decision_head': decided, **subject}.items():
+            self.assertIn(key + '=' + value, output.splitlines())
+        # Without `head` and `tests`, the record names no decision head.
+        self.setUp()
+        options = self.freeze_adapt([self.setup_carry()])
+        self.invoke(**options)
+        self.head_sha = self.commit()
+        self.invoke(**options)
+        record, = json.loads(self.record_path().read_bytes())['rows']
+        self.assertFalse({'decision_head', 'subject_blob_decided', 'subject_blob_head'} & record.keys())
+
+    def test_adapt_decision_needs_a_re_freeze_unless_the_later_head_only_merged_the_base(self):
+        def lane_edit(entry):
+            self.subject.write_text(self.subject.read_text() + 'lane_line\n')
+            self.head_sha = self.commit()
+
+        def merge_outside_base(entry):
+            base = self.base
+            self.merge_main(self.prepend)
+            self.base = base
+
+        def hand_edit(entry):
+            self.merge_main(self.prepend, lambda: self.subject.write_text(self.subject.read_text() + 'hand\n'))
+
+        def octopus(entry):
+            lane = self.git('branch', '--show-current')
+            for name in ('side-a', 'side-b'):
+                self.git('checkout', '-q', '-b', name, self.base)
+                (self.root / (name + '.txt')).write_text(name + '\n')
+                self.git('add', name + '.txt')
+                self.git('commit', '-qm', name)
+                self.git('checkout', '-q', lane)
+            self.git('merge', '-q', '--no-ff', '-m', 'octopus', 'side-a', 'side-b')
+            self.head_sha = self.git('rev-parse', 'HEAD')
+
+        def conflict(entry):
+            kept = self.subject.read_text()
+            self.merge_main(lambda: self.subject.write_text(self.subject.read_text().replace('guard(x)', 'guard(z)')),
+                            lambda: self.subject.write_text(kept))
+
+        def second_copy(entry):
+            self.merge_main(lambda: self.subject.write_text(self.subject.read_text() + entry['old']))
+
+        def row_change(entry):
+            self.merge_main(lambda: self.row.write_text(self.row.read_text().replace('"same guarantee"', '"new"')))
+
+        def test_change(entry):
+            self.merge_main(lambda: (self.root / 'other.txt').write_text('changed test\n'))
+
+        for reason, scenario in (
+                ('a commit after the decision head changes the subject', lane_edit),
+                ('a merge after the decision head must merge a base commit', merge_outside_base),
+                ('a merge after the decision head changes the subject beyond the clean merge', hand_edit),
+                ('a merge after the decision head has a conflict in the subject', conflict),
+                ('a commit after the decision head has more than two parents', octopus),
+                ('head old count must equal expect', second_copy),
+                ('the row changed since the decision head', row_change),
+                ('a designated test file changed since the decision head', test_change)):
+            with self.subTest(reason=reason):
+                self.setUp()
+                entry = self.setup_carry()
+                options = self.carry(entry, self.head_sha)
+                scenario(entry)
+                self.invoke(2, reason, **options)
+        # The decided head must sit on the head's own first-parent chain.
+        self.setUp()
+        entry = self.setup_carry()
+        side = self.side_commit(self.prepend)
+        self.invoke(2, 'decision head is not an ancestor of head', **self.carry(entry, side))
+        self.git('branch', '-q', '-D', 'main-side')
+        self.merge_main(self.prepend)
+        self.invoke(2, 'decision head is not on the first-parent chain of head', **self.carry(entry, self.base))
+        keys, invalid = 'adapt packet has unknown or missing keys', 'adapt packet holds an invalid value'
+        for reason, top in ((keys, {'head': self.head_sha}), (keys, {'tests': ['other.txt']}),
+                            (invalid, {'head': self.head_sha[:12], 'tests': ['other.txt']}),
+                            (invalid, {'head': self.head_sha.upper(), 'tests': ['other.txt']}),
+                            (invalid, {'head': self.head_sha, 'tests': []}),
+                            (invalid, {'head': self.head_sha, 'tests': 'other.txt'}),
+                            (invalid, {'head': self.head_sha, 'tests': ['../other.txt']}),
+                            (invalid, {'head': self.head_sha, 'tests': ['/other.txt']}),
+                            (invalid, {'head': self.head_sha, 'tests': ['other.txt', 'other.txt']})):
+            with self.subTest(reason=reason, top=top):
+                self.invoke(2, reason, **self.freeze_adapt([entry], top=top))
+
 
 class HookTests(unittest.TestCase):
     def setUp(self):
