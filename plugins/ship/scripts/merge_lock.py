@@ -26,10 +26,18 @@ PR_STATE = Path(__file__).resolve().parents[1] / 'skills/ship/scripts/pr_state.p
 POLL = 60  # seconds between CI reads and between lock-wait lines
 CI_LIMIT = 75 * 60
 RETRIES = 3  # times the run updates the branch again when the base moves during CI
+RATE_LIMIT_WAITS = 2  # GitHub API rate-limit windows one gh call waits out before the run stops
 
 
 class Stop(Exception):
     """Ends the run with one plain line that says why."""
+
+
+class RateLimited(Stop):
+    """GitHub refused a gh call on its API rate limit."""
+
+
+RATE_LIMIT = re.compile(r'(?:secondary|API) rate limit', re.I)
 
 
 def state_dir():
@@ -54,16 +62,50 @@ def config():
     return repos
 
 
-def gh(*args):
-    """Run one gh command with an argv list and return its stdout; the tests replace this function."""
+def rate_limit_reset():
+    """Seconds to wait for the GitHub API: until the reset of a spent REST or GraphQL budget, at most 65 minutes,
+    or 60 seconds for a secondary limit, which leaves both budgets unspent. Reading the limits costs no quota."""
     try:
-        result = subprocess.run(['gh', *args], capture_output=True, text=True, timeout=120)
-    except (OSError, subprocess.TimeoutExpired) as error:
-        raise Stop(f'gh {" ".join(args[:2])} could not run: {error}') from None
-    if result.returncode:
+        reset = subprocess.run(
+            ['gh', 'api', 'rate_limit', '--jq',
+             '[.resources.core, .resources.graphql] | map(select(.remaining == 0) | .reset) | max // empty'],
+            capture_output=True, text=True, timeout=60).stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return 60
+    try:
+        return max(60, min(int(reset) - time.time(), 65 * 60)) if reset else 60
+    except ValueError:
+        return 60
+
+
+def wait_for_rate_limit():
+    pause = rate_limit_reset() + 5
+    print(f'the GitHub API rate limit is reached; waiting {int(pause // 60)} min for its reset', flush=True)
+    time.sleep(pause)
+    return pause
+
+
+def gh(*args, retry=True):
+    """Run one gh command with an argv list and return its stdout; the tests replace this function.
+
+    A rate-limit refusal waits for the reset and runs the command again: every session on the host shares the
+    owner's API budget, and the run keeps its lock while it waits. `retry=False` raises RateLimited at once.
+    """
+    for waited in range(RATE_LIMIT_WAITS + 1):
+        try:
+            result = subprocess.run(['gh', *args], capture_output=True, text=True, timeout=120)
+        except (OSError, subprocess.TimeoutExpired) as error:
+            raise Stop(f'gh {" ".join(args[:2])} could not run: {error}') from None
+        if not result.returncode:
+            return result.stdout
         lines = (result.stderr or result.stdout).strip().splitlines()
-        raise Stop(f'gh {" ".join(args[:2])} failed: {lines[-1] if lines else f"exit {result.returncode}"}')
-    return result.stdout
+        reason = lines[-1] if lines else f'exit {result.returncode}'
+        if not RATE_LIMIT.search(result.stderr or ''):
+            raise Stop(f'gh {" ".join(args[:2])} failed: {reason}')
+        if not retry or waited == RATE_LIMIT_WAITS:
+            raise RateLimited(f'gh {" ".join(args[:2])} failed: {reason}')
+        wait_for_rate_limit()
+    raise AssertionError('unreachable')
 
 
 def snapshot(repo, number):
@@ -102,7 +144,7 @@ def host_lock(repo, number):
     holder = Path(f'{path}.holder')
     with open(path, 'a') as handle:
         started, report = time.monotonic(), 0
-        while True:  # bound: waits for the holder, which ends after at most 4 CI waits of 75 minutes or dies
+        while True:  # bound: waits for the holder, which ends after its CI and rate-limit waits, or dies
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
                 break
@@ -122,14 +164,40 @@ def host_lock(repo, number):
         yield
 
 
+# Every read and write here uses GraphQL: its budget is apart from REST, which other host tools spend.
+COMPARE = ('query($owner: String!, $name: String!, $base: String!, $head: String!) '
+           '{ repository(owner: $owner, name: $name) { ref(qualifiedName: $base) { compare(headRef: $head) '
+           '{ behindBy } } } }')
+PULL_REQUEST_ID = ('query($owner: String!, $name: String!, $number: Int!) '
+                   '{ repository(owner: $owner, name: $name) { pullRequest(number: $number) { id } } }')
+UPDATE_BRANCH = ('mutation($id: ID!) { updatePullRequestBranch(input: {pullRequestId: $id, updateMethod: MERGE}) '
+                 '{ pullRequest { headRefOid } } }')
+
+
+def graphql(query, **fields):
+    """Run one GraphQL call and return its data; an integer field goes as a number."""
+    args = ['api', 'graphql', '-f', f'query={query}']
+    for key, value in fields.items():
+        args += ['-F' if isinstance(value, int) else '-f', f'{key}={value}']
+    return json.loads(gh(*args))['data']
+
+
 def behind(repo, base, head):
-    return int(gh('api', f'repos/{repo}/compare/{base}...{head}', '--jq', '.behind_by').strip() or 0)
+    owner, name = repo.split('/')
+    ref = graphql(COMPARE, owner=owner, name=name, base=f'refs/heads/{base}', head=head)['repository']['ref']
+    if ref is None:
+        raise Stop(f'{repo} has no branch {base}')
+    return int(ref['compare']['behindBy'])
 
 
 def update_branch(repo, number, head):
     """Merge the base into the PR on GitHub and return the new head."""
+    owner, name = repo.split('/')
     try:
-        gh('api', '-X', 'PUT', f'repos/{repo}/pulls/{number}/update-branch', '-f', f'expected_head_sha={head}')
+        pull_request = graphql(PULL_REQUEST_ID, owner=owner, name=name, number=int(number))['repository']
+        # shortcut: no expectedHeadOid, whose documented meaning is unclear; the CI wait and
+        # --match-head-commit still stop a head that moves after the update.
+        graphql(UPDATE_BRANCH, id=pull_request['pullRequest']['id'])
     except Stop as error:
         if 'conflict' in str(error).lower():
             raise Stop(f'{repo}#{number} conflicts with its base; merge the base into the branch, push, '
@@ -158,12 +226,31 @@ def prepare(repo, number):
     return pr['baseRefName'], head
 
 
+def pr_state_after_limit(repo, number):
+    """The PR state, read up to 5 times a minute apart; None when no read succeeds."""
+    for attempt in range(5):  # bound: 5 reads
+        pr = snapshot(repo, number)
+        if pr is not None:
+            return pr['state']
+        if attempt < 4:
+            time.sleep(POLL)
+    return None
+
+
 def wait_ci(repo, number, head, required):
     """Return when every check at the head passed and every required check exists; raise on a failure."""
-    deadline, missing = time.monotonic() + CI_LIMIT, required
-    while True:  # bound: the 75-minute deadline below
+    deadline, missing, waits = time.monotonic() + CI_LIMIT, required, 0
+    while True:  # bound: the 75-minute deadline below, moved only by at most RATE_LIMIT_WAITS reset waits
         pr = snapshot(repo, number)
         if pr is None:
+            # pr_state.py reports a rate limit as a temporary error; a reset wait does not count as CI time.
+            pause = rate_limit_reset()
+            if pause > POLL:
+                if waits == RATE_LIMIT_WAITS:
+                    raise Stop(f'the GitHub API rate limit stopped the CI read of {repo}#{number} '
+                               f'{waits + 1} times; run merge_lock.py again')
+                waits += 1
+                deadline += wait_for_rate_limit()
             print('retrying the CI read after a temporary error', flush=True)
         else:
             if pr['headRefOid'] != head:
@@ -189,8 +276,28 @@ def merge(repo, number, extra, required):
         base, head = prepare(repo, number)
         print(f'waiting for CI at {head}', flush=True)
         wait_ci(repo, number, head, required)
-        if not behind(repo, base, head):
-            gh('pr', 'merge', number, '-R', repo, '--merge', '--match-head-commit', head, *extra)
+        merged = False
+        while not behind(repo, base, head):  # bound: RATE_LIMIT_WAITS + 1 merge calls below
+            for waited in range(RATE_LIMIT_WAITS + 1):
+                try:
+                    gh('pr', 'merge', number, '-R', repo, '--merge', '--match-head-commit', head, *extra, retry=False)
+                    merged = True
+                    break
+                except RateLimited:
+                    # gh pr merge makes several calls; the merge may have landed before a later one hit the limit.
+                    # The state read uses the same budget, so it runs after the reset wait.
+                    wait_for_rate_limit()
+                    state = pr_state_after_limit(repo, number)
+                    if state == 'MERGED':
+                        merged = True
+                        break
+                    if state != 'OPEN' or waited == RATE_LIMIT_WAITS:
+                        raise
+                    # The base can move during the wait; CI at this head checked the old base only.
+                    if behind(repo, base, head):
+                        break
+            break
+        if merged:
             for _ in range(5):  # bound: GitHub sets the merge commit within seconds of the merge
                 with contextlib.suppress(Stop):  # the merge succeeded; a failed read must not report a failure
                     commit = (snapshot(repo, number) or {}).get('mergeCommitOid')
@@ -198,7 +305,7 @@ def merge(repo, number, extra, required):
                         return commit
                 time.sleep(5)
             return 'with an unread merge commit; read it on the PR'
-        print(f'{base} moved while CI ran; updating {repo}#{number} again', flush=True)
+        print(f'{base} moved while CI ran or the merge waited; updating {repo}#{number} again', flush=True)
     raise Stop(f'{base} moved {RETRIES + 1} times while CI ran; run merge_lock.py again')
 
 
