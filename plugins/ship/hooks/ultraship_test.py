@@ -253,6 +253,79 @@ class PreInputTests(unittest.TestCase):
                                      'else to your superior.')
 
 
+class LoadedVersionRecordTests(unittest.TestCase):
+    payload = {'session_id': 'abc-123_X', 'tool_name': 'Read', 'tool_input': {'file_path': '/r/src/app.py'}}
+
+    def setUp(self):
+        home = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.env = {**os.environ, 'HOME': str(home), 'XDG_STATE_HOME': str(home / 'state')}
+        self.sessions = home / 'state/ultraship/sessions'
+        self.version = json.loads((HOOK.parents[1] / '.claude-plugin/plugin.json').read_text())['version']
+
+    def pre(self, payload, env=None):
+        return run([sys.executable, str(HOOK), 'pre'], payload, env=env or self.env)
+
+    def test_pre_records_the_loaded_version(self):
+        self.assertEqual(self.pre(self.payload).returncode, 0)
+        self.assertEqual(json.loads((self.sessions / 'abc-123_X.json').read_text()),
+                         {'session_id': 'abc-123_X', 'ship_version': self.version})
+        self.assertEqual(self.sessions.stat().st_mode & 0o777, 0o700)
+
+    def test_reload_rewrites_a_stale_record(self):
+        self.sessions.mkdir(parents=True)
+        record = self.sessions / 'abc-123_X.json'
+        record.write_text(json.dumps({'session_id': 'abc-123_X', 'ship_version': '1.18.36'}))
+        self.pre(self.payload)
+        self.assertEqual(json.loads(record.read_text())['ship_version'], self.version)
+
+    def test_matching_record_is_not_rewritten(self):
+        self.pre(self.payload)
+        before = (self.sessions / 'abc-123_X.json').stat()
+        self.pre(self.payload)
+        after = (self.sessions / 'abc-123_X.json').stat()
+        self.assertEqual((before.st_ino, before.st_mtime_ns), (after.st_ino, after.st_mtime_ns))
+        self.assertEqual(sorted(path.name for path in self.sessions.iterdir()), ['abc-123_X.json'])
+
+    def test_pipe_at_the_record_path_is_replaced_without_hanging(self):
+        self.sessions.mkdir(parents=True)
+        record = self.sessions / 'abc-123_X.json'
+        os.mkfifo(record)
+        piped = subprocess.run([sys.executable, str(HOOK), 'pre'], input=json.dumps(self.payload),
+                               capture_output=True, text=True, env=self.env, timeout=10)
+        self.assertTrue(record.is_file())
+        self.assertEqual(json.loads(record.read_text())['ship_version'], self.version)
+        normal = self.pre(self.payload)
+        self.assertEqual((piped.returncode, piped.stdout), (normal.returncode, normal.stdout))
+
+    def test_failed_replace_leaves_no_temporary_file(self):
+        (self.sessions / 'abc-123_X.json').mkdir(parents=True)
+        self.assertEqual(self.pre(self.payload).returncode, 0)
+        self.assertEqual([path.name for path in self.sessions.iterdir()], ['abc-123_X.json'])
+
+    def test_unsafe_or_missing_session_id_writes_nothing(self):
+        for session in ('../x', 'a/b', '..', '', 'abc\n', 'é', 7, None):
+            with self.subTest(session=session):
+                self.pre({**self.payload, 'session_id': session})
+                self.assertFalse(self.sessions.parent.exists())
+        self.pre({key: value for key, value in self.payload.items() if key != 'session_id'})
+        self.assertFalse(self.sessions.parent.exists())
+
+    def test_unwritable_state_keeps_the_hook_decision(self):
+        blocked = Path(self.env['HOME']) / 'state-file'
+        blocked.write_text('')
+        for payload in (self.payload, {**self.payload, 'agent_type': 'ship:writer--sol', 'agent_id': 'w1',
+                                       'tool_name': 'Bash', 'tool_input': {'command': 'git push origin HEAD'}}):
+            with self.subTest(tool=payload['tool_name']):
+                record = self.sessions / 'abc-123_X.json'
+                record.unlink(missing_ok=True)
+                writable = self.pre(payload)
+                decision = json.loads(writable.stdout or '{}').get('hookSpecificOutput', {}).get('permissionDecision')
+                self.assertEqual(decision == 'deny', payload['tool_name'] == 'Bash')
+                self.assertEqual(json.loads(record.read_text())['ship_version'], self.version)
+                unwritable = self.pre(payload, {**self.env, 'XDG_STATE_HOME': str(blocked)})
+                self.assertEqual((unwritable.returncode, unwritable.stdout), (writable.returncode, writable.stdout))
+
+
 class CompoundReadHookTests(unittest.TestCase):
     search = ('''ls /workspace/reports; grep -rl "sample notices" /workspace/reports --include="*.py" '''
               '''2>/dev/null | grep -v "/tests/" | awk -F/ '{print $7"/"$8"/"$9" :: "$NF}' | sort -u | tail -15''')
