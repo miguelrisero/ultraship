@@ -2916,11 +2916,11 @@ def pin_only_conflict(repo, base, head, cwd):
         remotes = git('config', '--get-regexp', r'^remote\..*\.url$').stdout.splitlines()
         remote = next((key[len('remote.'):-len('.url')] for key, _, url in (line.partition(' ') for line in remotes)
                        if github_repo(url) == repo.casefold()), None)
-        # A private ref keeps the lane's own remote-tracking branches where its last fetch left them.
+        # A per-worktree private ref keeps the lane's remote-tracking branches and other worktrees' checks apart.
         if remote is None or git('fetch', '--no-tags', '--no-write-fetch-head', '--refmap=', '-q', '--', remote, head,
-                                 f'+refs/heads/{base}:refs/ship/pin-base').returncode:
+                                 f'+refs/heads/{base}:refs/worktree/ship-pin-base').returncode:
             return None
-        merged = git('merge-tree', '--write-tree', '--name-only', '--no-messages', 'refs/ship/pin-base', head)
+        merged = git('merge-tree', '--write-tree', '--name-only', '--no-messages', 'refs/worktree/ship-pin-base', head)
     except (OSError, subprocess.SubprocessError):
         return None
     return pin if merged.returncode == 1 and merged.stdout.splitlines()[1:] == [pin] else None
