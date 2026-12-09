@@ -2,9 +2,9 @@
 
 ## GitHub quota
 
-`watch-checks.sh`, `gh-wait check`, `gh-wait merged` and Babysit's `threads.sh` read PR and check state through `pr_state.py`, as [PR state snapshot](pr-state.md) defines.
+`watch-checks.sh`, every `gh-wait` mode and Babysit's `threads.sh` read GitHub through `pr_state.py`, as [PR state snapshot](pr-state.md) defines. Its reads use GraphQL only, so a host whose REST budget is spent still waits, gates and merges.
 Each wait reads live GitHub until one read succeeds. A later read of the same wait can use the BetterCoding server cache, which the server's PR monitor fills with one GraphQL query per open PR per cycle. It uses a cached answer only when the server polled it after the wait started and at most 180 seconds ago.
-A one-shot snapshot such as `watch-checks.sh <PR> 0 0`, `threads.sh`, and the hook's `/merge` gate always read live GitHub; the gate also sets `PR_STATE_SOURCE=github`. The required contexts of a base branch come from classic protection and branch rules through a one-hour cache.
+A one-shot snapshot such as `watch-checks.sh <PR> 0 0`, `threads.sh`, and the hook's `/merge` gate always read live GitHub; the gate also sets `PR_STATE_SOURCE=github`. The required contexts of a base branch come from classic protection, the branch's active rulesets and the rules a non-admin sees, through a one-hour cache.
 Waits read every 300 seconds, which limits the model tokens that each wake costs. Run one CI reader at a time during babysit, including Better Review reads and `watch-checks.sh`.
 One-shot completion-gate reads in `skills/ship/SKILL.md` are exempt from this interval. Never use `gh run watch`, a check-runs loop, job polling, or repeated status comments.
 `gh run view <id>` without `--json`, `--log` or `--log-failed` reads every job's annotations, about one REST call per job and about 100 on a monorepo run. Read a run with `gh run view <id> --json status,conclusion,jobs`, or wait for it with `gh-wait`, at 300 s or more.

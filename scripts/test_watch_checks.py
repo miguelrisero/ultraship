@@ -50,13 +50,19 @@ def suite(conclusion, run=7, status='COMPLETED'):
 
 # A gh stand-in for the real pr_state.py: one GraphQL answer from $ANSWER, and the protection reads from $CLASSIC.
 FAKE_GH = '''#!/usr/bin/env python3
-import os, sys
-if sys.argv[1:3] == ['api', 'graphql']:
+import json, os, sys
+query = next((word for word in sys.argv if word.startswith('query=')), '')
+if sys.argv[1:3] != ['api', 'graphql']:
+    sys.exit('gh: REST call refused by the fake')
+if 'ref(qualifiedName' in query:
+    classic = os.environ['CLASSIC']
+    rule = (None if classic == 'NOTPROTECTED'
+            else {'requiresStatusChecks': True, 'requiredStatusCheckContexts': [classic]})
+    print(json.dumps({'data': {'repository': {'ref': {
+        'branchProtectionRule': rule, 'refUpdateRule': None,
+        'rules': {'pageInfo': {'hasNextPage': False}, 'nodes': []}}}}}))
+else:
     print(open(os.environ['ANSWER']).read())
-elif '/protection/' in sys.argv[2]:
-    if os.environ['CLASSIC'] == 'NOTPROTECTED':
-        sys.exit('gh: Branch not protected (HTTP 404)')
-    print(os.environ['CLASSIC'])
 '''
 
 
