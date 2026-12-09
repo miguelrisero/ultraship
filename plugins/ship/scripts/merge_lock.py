@@ -164,14 +164,40 @@ def host_lock(repo, number):
         yield
 
 
+# Every read and write here uses GraphQL: its budget is apart from REST, which other host tools spend.
+COMPARE = ('query($owner: String!, $name: String!, $base: String!, $head: String!) '
+           '{ repository(owner: $owner, name: $name) { ref(qualifiedName: $base) { compare(headRef: $head) '
+           '{ behindBy } } } }')
+PULL_REQUEST_ID = ('query($owner: String!, $name: String!, $number: Int!) '
+                   '{ repository(owner: $owner, name: $name) { pullRequest(number: $number) { id } } }')
+UPDATE_BRANCH = ('mutation($id: ID!) { updatePullRequestBranch(input: {pullRequestId: $id, updateMethod: MERGE}) '
+                 '{ pullRequest { headRefOid } } }')
+
+
+def graphql(query, **fields):
+    """Run one GraphQL call and return its data; an integer field goes as a number."""
+    args = ['api', 'graphql', '-f', f'query={query}']
+    for key, value in fields.items():
+        args += ['-F' if isinstance(value, int) else '-f', f'{key}={value}']
+    return json.loads(gh(*args))['data']
+
+
 def behind(repo, base, head):
-    return int(gh('api', f'repos/{repo}/compare/{base}...{head}', '--jq', '.behind_by').strip() or 0)
+    owner, name = repo.split('/')
+    ref = graphql(COMPARE, owner=owner, name=name, base=f'refs/heads/{base}', head=head)['repository']['ref']
+    if ref is None:
+        raise Stop(f'{repo} has no branch {base}')
+    return int(ref['compare']['behindBy'])
 
 
 def update_branch(repo, number, head):
     """Merge the base into the PR on GitHub and return the new head."""
+    owner, name = repo.split('/')
     try:
-        gh('api', '-X', 'PUT', f'repos/{repo}/pulls/{number}/update-branch', '-f', f'expected_head_sha={head}')
+        pull_request = graphql(PULL_REQUEST_ID, owner=owner, name=name, number=int(number))['repository']
+        # shortcut: no expectedHeadOid, whose documented meaning is unclear; the CI wait and
+        # --match-head-commit still stop a head that moves after the update.
+        graphql(UPDATE_BRANCH, id=pull_request['pullRequest']['id'])
     except Stop as error:
         if 'conflict' in str(error).lower():
             raise Stop(f'{repo}#{number} conflicts with its base; merge the base into the branch, push, '

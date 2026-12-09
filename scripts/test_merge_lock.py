@@ -44,13 +44,18 @@ class FakeGitHub:
     def gh(self, *args, retry=True):
         self.calls.append(args)
         joined = ' '.join(args)
-        if '/compare/' in joined:
-            return f'{self.behind.pop(0) if self.behind else 0}\n'
-        if 'update-branch' in joined:
+        if args[:2] != ('api', 'graphql') and args[:2] != ('pr', 'merge'):
+            raise AssertionError(f'REST call {args}; the lock must use GraphQL only')
+        if 'compare(headRef' in joined:
+            behind = self.behind.pop(0) if self.behind else 0
+            return json.dumps({'data': {'repository': {'ref': {'compare': {'behindBy': behind}}}}})
+        if 'pullRequest(number' in joined:
+            return json.dumps({'data': {'repository': {'pullRequest': {'id': 'PR_node'}}}})
+        if 'updatePullRequestBranch' in joined:
             if self.conflict:
-                raise merge_lock.Stop('gh api -X failed: gh: merge conflict between base and head (HTTP 422)')
+                raise merge_lock.Stop('gh api graphql failed: gh: merge conflict between base and head')
             self.head = NEW
-            return '{}'
+            return json.dumps({'data': {'updatePullRequestBranch': {'pullRequest': {'headRefOid': NEW}}}})
         if args[:2] == ('pr', 'merge'):
             if self.merge_limits:
                 self.merge_limits -= 1
@@ -111,8 +116,11 @@ class MergeLockTests(unittest.TestCase):
         fake = FakeGitHub(behind=[2])
         code, out, err = self.run_main(fake, '66', '--repo', REPO, '--', '--admin')
         self.assertEqual((code, err), (0, ''))
-        self.assertIn(('api', '-X', 'PUT', f'repos/{REPO}/pulls/66/update-branch', '-f', f'expected_head_sha={OLD}'),
-                      fake.calls)
+        self.assertIn(('api', 'graphql', '-f', f'query={merge_lock.PULL_REQUEST_ID}', '-f', 'owner=acme',
+                       '-f', 'name=app', '-F', 'number=66'), fake.calls)
+        self.assertIn(('api', 'graphql', '-f', f'query={merge_lock.UPDATE_BRANCH}', '-f', 'id=PR_node'), fake.calls)
+        self.assertIn(('api', 'graphql', '-f', f'query={merge_lock.COMPARE}', '-f', 'owner=acme', '-f', 'name=app',
+                       '-f', 'base=refs/heads/main', '-f', f'head={OLD}'), fake.calls)
         self.assertIn(('pr', 'merge', '66', '-R', REPO, '--merge', '--match-head-commit', NEW, '--admin'), fake.calls)
         self.assertTrue(out.endswith(f'merged 66 {MERGED}\n'), out)
 
