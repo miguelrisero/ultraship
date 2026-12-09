@@ -36,6 +36,14 @@ def denied(result):
 spec = importlib.util.spec_from_file_location('ultraship', HOOK)
 ultraship = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(ultraship)
+REAL_MERGE_VERSION_DENIAL = ultraship.merge_version_denial
+
+
+def setUpModule():
+    # A direct merge reads plugin versions from GitHub; the version tests call the real check with a stubbed process.
+    patcher = patch.object(ultraship, 'merge_version_denial', return_value=None)
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
 started = time.monotonic()
 assert not ultraship.git_push('git ' + '-Cc ' * 200 + 'status')
 assert ultraship.git_push('git ' + '-Cc ' * 200 + 'push')
@@ -570,6 +578,37 @@ class MergeLockRouteTests(unittest.TestCase):
                              'deny')
         self.config.unlink()
         self.assertEqual(self.pre('gh pr merge 66 -R acme/app --merge', 'other', 'ship:driver'), {})
+
+    def test_a_direct_merge_needs_plugin_versions_above_the_base(self):
+        reason = ("o/r#7 ship plugin.json: version 1.21.5 is not above main's 1.21.6: merge main and bump again. "
+                  'Rule: plugin version rule.')
+        command = 'gh pr merge https://github.com/o/r/pull/7 --squash --admin --match-head-commit abc1234'
+        with patch.object(ultraship, 'merge_version_denial', return_value=reason) as check:
+            result = self.pre(command, 'app', 'ship:driver')
+        self.assertEqual(result.get('permissionDecision'), 'deny', result)
+        self.assertIn(reason, result['permissionDecisionReason'])
+        check.assert_called_once_with('o/r', '7', 'abc1234')
+        # A locked repository keeps the merge lock route, and the lock runs the same check before its merge.
+        with patch.object(ultraship, 'merge_version_denial') as check:
+            self.pre('gh pr merge 66 -R acme/app --merge', 'other', 'ship:driver')
+        check.assert_not_called()
+
+    def test_the_version_check_runs_the_merge_lock_check_and_names_its_result(self):
+        refusal = "o/r#7 ship plugin.json: version 1.21.5 is not above main's 1.21.6: merge main and bump again"
+        for code, out, err, expected in (
+                (0, 'version check: pass\n', '', None),
+                (3, refusal + '\n', '', refusal + '. Rule: plugin version rule.'),
+                (1, '', 'merge_lock: gh api graphql failed: HTTP 502\n',
+                 'the plugin version check could not read GitHub: merge_lock: gh api graphql failed: HTTP 502. '
+                 'Run the merge again.')):
+            with self.subTest(code=code), patch.object(ultraship.subprocess, 'run', return_value=subprocess.CompletedProcess(
+                    [], code, out, err)) as run:
+                self.assertEqual(REAL_MERGE_VERSION_DENIAL('o/r', '7', 'abc1234'), expected)
+                self.assertEqual(run.call_args[0][0][1:], [str(ultraship.MERGE_LOCK), '7', '--repo', 'o/r',
+                                                          '--check-version', '--head', 'abc1234'])
+        with patch.object(ultraship.subprocess, 'run', side_effect=subprocess.TimeoutExpired(['x'], 30)):
+            self.assertEqual(REAL_MERGE_VERSION_DENIAL('o/r', '7', None),
+                             'the plugin version check could not run: TimeoutExpired. Run the merge again.')
 
     def test_a_bad_config_line_refuses_the_merge(self):
         self.config.write_text("acme/app 'result\n")

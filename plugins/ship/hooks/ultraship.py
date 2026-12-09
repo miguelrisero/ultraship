@@ -2966,6 +2966,21 @@ def github_repo(value):
     return match[1].casefold() if match else ''
 
 
+def merge_version_denial(repo, number, head):
+    """Refuse a direct merge when a plugin the PR changes carries no version above its base branch's."""
+    try:
+        result = subprocess.run([sys.executable, str(MERGE_LOCK), number, '--repo', repo, '--check-version',
+                                 *(['--head', head] if head else [])], capture_output=True, text=True, timeout=30)
+    except (OSError, subprocess.SubprocessError) as error:
+        return f'the plugin version check could not run: {type(error).__name__}. Run the merge again.'
+    if result.returncode == 0:
+        return None
+    line = ((result.stdout + result.stderr).strip().splitlines() or [''])[-1][:300]
+    if result.returncode == 3:
+        return f'{line}. Rule: plugin version rule.'
+    return f'the plugin version check could not read GitHub: {line}. Run the merge again.'
+
+
 # shortcut: reads plain shell words, so `bash -c`, scripts, aliases, GraphQL merges and command words built from
 # variables pass; upgrade to a GitHub-side merge bot if a direct merge shows up live.
 def merge_lock_denial(command, cwd):
@@ -3018,6 +3033,13 @@ def merge_lock_denial(command, cwd):
                         '`-- <gh pr merge flags>` such as `-- --admin` when needed. It waits for the lock and for '
                         'CI, brings the PR up to date, merges with --match-head-commit and prints '
                         '`merged <PR> <merge commit>`. Rule: merge lock rule.')
+        number = re.search(r'(?:merge |pulls?/)(\d+)\b', args)
+        targets = set(map(github_repo, repos)) - {''}
+        if number and len(targets) == 1:
+            head = re.search(r'--match-head-commit[ =]([0-9a-f]{7,64})\b', args)
+            reason = merge_version_denial(targets.pop(), number[1], head and head[1])
+            if reason:
+                return reason
     return None
 
 

@@ -2,12 +2,17 @@
 """Merge one pull request to a busy main through one host merge lock per repository.
 
 Usage: python3 merge_lock.py <PR number> --repo <owner/repo> [-- <extra gh pr merge flags, e.g. --admin>]
+       python3 merge_lock.py <PR number> --repo <owner/repo> --check-version [--head <SHA>]
 
 When main requires green checks on an up-to-date branch, each merge makes the running final CI run of the next PR
 stale. Every merge on this host therefore waits for the lock, brings its PR up to date, waits for green CI at the
 head and merges with `--match-head-commit`. The host config names the repositories and their required checks:
 `${SHIP_MERGE_LOCK_CONFIG:-${XDG_STATE_HOME:-$HOME/.local/state}/ship/merge-lock}`, one line per repository,
 `<owner>/<repo> [required-check-name ...]`, with blank lines and `#` comments allowed.
+
+Before each merge, every plugin the PR changes must carry a `plugin.json` and `marketplace.json` version above its base
+branch's, so two PRs never ship the same plugin version. `--check-version` runs only that check: it prints the refusal
+and exits 3, or prints `version check: pass`; the Ship hook runs it before a direct `gh pr merge`.
 """
 import argparse
 import contextlib
@@ -174,6 +179,11 @@ UPDATE_BRANCH = ('mutation($id: ID!) { updatePullRequestBranch(input: {pullReque
                  '{ pullRequest { headRefOid } } }')
 
 
+VERSION_FILES = ('query($owner: String!, $name: String!, $number: Int!, $after: String) '
+                 '{ repository(owner: $owner, name: $name) { pullRequest(number: $number) { baseRefName headRefOid '
+                 'files(first: 100, after: $after) { nodes { path } pageInfo { hasNextPage endCursor } } } } }')
+
+
 def graphql(query, **fields):
     """Run one GraphQL call and return its data; an integer field goes as a number."""
     args = ['api', 'graphql', '-f', f'query={query}']
@@ -212,6 +222,55 @@ def update_branch(repo, number, head):
     raise Stop(f'GitHub accepted the update of {repo}#{number}, but its head stayed {head} for 5 minutes')
 
 
+def version_key(version):
+    return tuple(map(int, version.split('.'))) if isinstance(version, str) and re.fullmatch(r'\d+(?:\.\d+)*',
+                                                                                            version) else None
+
+
+def version_denial(repo, number, head=None):
+    """Name a plugin the PR changes whose plugin.json or marketplace.json version is not above its base branch's."""
+    owner, name = repo.split('/')
+    plugins, after = set(), None
+    while True:  # bound: one page per 100 changed files
+        pr = graphql(VERSION_FILES, owner=owner, name=name, number=int(number),
+                     **({} if after is None else {'after': after}))['repository']['pullRequest']
+        plugins.update(path.split('/')[1] for path in (node['path'] for node in pr['files']['nodes'])
+                       if path.startswith('plugins/') and path.count('/') >= 2)
+        if not pr['files']['pageInfo']['hasNextPage']:
+            break
+        after = pr['files']['pageInfo']['endCursor']
+    if not plugins:
+        return None
+    head, base = head or pr['headRefOid'], pr['baseRefName']
+    paths = {'.claude-plugin/marketplace.json': None,
+             **{f'plugins/{plugin}/.claude-plugin/plugin.json': plugin for plugin in sorted(plugins)}}
+    expressions = {}
+    for index, path in enumerate(paths):
+        expressions[f'h{index}'], expressions[f'b{index}'] = f'{head}:{path}', f'refs/heads/{base}:{path}'
+    query = ('query($owner: String!, $name: String!, ' + ', '.join(f'${key}: String!' for key in expressions)
+             + ') { repository(owner: $owner, name: $name) { '
+             + ' '.join(f'{key}: object(expression: ${key}) {{ ... on Blob {{ text }} }}' for key in expressions)
+             + ' } }')
+    blobs = graphql(query, owner=owner, name=name, **expressions)['repository']
+    versions = []
+    for index, (path, plugin) in enumerate(paths.items()):
+        texts = [(blobs.get(f'{side}{index}') or {}).get('text') for side in 'hb']
+        if None in texts:  # a new or deleted file has no version to compare
+            continue
+        new, old = (json.loads(text) for text in texts)
+        if plugin is not None:
+            versions.append((f'{plugin} plugin.json', new.get('version'), old.get('version')))
+            continue
+        new, old = ({entry.get('name'): entry.get('version') for entry in value.get('plugins', [])
+                     if isinstance(entry, dict)} for value in (new, old))
+        versions += [(f'{plugin} marketplace.json', new[plugin], old[plugin])
+                     for plugin in sorted(plugins) if plugin in new and plugin in old]
+    for label, new, old in versions:
+        if version_key(new) is None or version_key(old) is None or version_key(new) <= version_key(old):
+            return f'{repo}#{number} {label}: version {new} is not above {base}\'s {old}: merge {base} and bump again'
+    return None
+
+
 def prepare(repo, number):
     """Make the PR open, ready and up to date with its base; return the base name and head SHA."""
     pr = read(repo, number)
@@ -221,6 +280,10 @@ def prepare(repo, number):
         raise Stop(f'{repo}#{number} is a draft; a draft stays unmerged. Mark it ready when it may merge, '
                    'then run merge_lock.py again')
     head = pr['headRefOid']
+    # Each round reads the base again, so a version that main took during CI stops the merge here.
+    reason = version_denial(repo, number, head)
+    if reason:
+        raise Stop(reason)
     if behind(repo, pr['baseRefName'], head):
         head = update_branch(repo, number, head)
     return pr['baseRefName'], head
@@ -315,9 +378,22 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument('pr', type=int, help='pull request number')
     parser.add_argument('--repo', required=True, help='owner/repo')
+    parser.add_argument('--check-version', action='store_true', help='run only the plugin version check')
+    parser.add_argument('--head', help='the head SHA the version check reads; default: the PR head')
     args = parser.parse_args(argv[:split])
     if not re.fullmatch(r'[\w.-]+/[\w.-]+', args.repo):
         parser.error('--repo needs the form owner/repo')
+    if args.head is not None and not (args.check_version and re.fullmatch(r'[0-9a-f]{7,64}', args.head)):
+        parser.error('--head needs --check-version and a hexadecimal SHA')
+    if args.check_version:
+        try:
+            reason = version_denial(args.repo, args.pr, args.head)
+        except Exception as error:  # every failure ends with one plain line
+            print(f'merge_lock: {error}' if isinstance(error, Stop) else f'merge_lock: {type(error).__name__}: {error}',
+                  file=sys.stderr, flush=True)
+            return 1
+        print(reason or 'version check: pass', flush=True)
+        return 3 if reason else 0
     try:
         required = config().get(args.repo.casefold(), [])
         if not required:
