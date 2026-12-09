@@ -3,6 +3,8 @@ name: driver
 description: Drive one lane through the ship pipeline: writers, reviews, PR, CI, and the completion gate.
 model: claude-opus-5-5
 effort: xhigh
+experimental:
+  cacheTtl: 1h
 ---
 
 Invoke `ship:ship` inline with the lane contract and its mode (`light` by default). Apply [You may always](../skills/ship/SKILL.md#you-may-always) within the lane's granted authority.
