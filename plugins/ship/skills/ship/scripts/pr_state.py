@@ -8,7 +8,8 @@ Usage:
 `snapshot` reads live GitHub: one `gh api graphql` call with QUERY. A list with more than 100 items adds one call
 per page. With --cache-since, it first asks the BetterCoding server cache and uses an answer polled at or after
 that time and at most 180 seconds ago.
-`required` prints the base branch's required contexts, one per line, from a one-hour cache or from GitHub.
+`required` prints the base branch's required contexts, one per line, from a one-hour cache or from one GitHub
+GraphQL call. No read here uses the REST budget, which other tools on a host can spend.
 PR_STATE_SOURCE=github skips the server cache and the required-context cache.
 Exit 0 with the answer; 4 with a reason on a hard error; 75 on a temporary error (HTTP 5xx or 429,
 a rate limit, a network error or a timeout); 64 on a usage error. The reason goes to stderr first,
@@ -391,11 +392,13 @@ def server_snapshot(owner, repo, number, since, notes):
     return None
 
 
-def graphql(query, owner, repo, number, **cursors):
-    argv = ['gh', 'api', 'graphql', '-f', f'query={query}', '-f', f'owner={owner}', '-f', f'repo={repo}',
-            '-F', f'number={number}']
-    for name, value in cursors.items():
-        if value:
+def graphql_data(query, **fields):
+    """Run one GraphQL query and return its data. An integer field goes as a number; an empty field is left out."""
+    argv = ['gh', 'api', 'graphql', '-f', f'query={query}']
+    for name, value in fields.items():
+        if isinstance(value, int):
+            argv += ['-F', f'{name}={value}']
+        elif value:
             argv += ['-f', f'{name}={value}']
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=45)
@@ -416,10 +419,15 @@ def graphql(query, owner, repo, number, **cursors):
         lines = done.stderr.strip().splitlines()
         raise ReadError(TEMPORARY if TEMPORARY_TEXT.search(done.stderr) else HARD,
                         lines[0] if lines else f'gh api graphql exited {done.returncode}')
-    pr = (answer['data'].get('repository') or {}).get('pullRequest')
+    return answer['data']
+
+
+def graphql(query, owner, repo, number, **cursors):
+    data = graphql_data(query, owner=owner, repo=repo, number=int(number), **cursors)
+    pr = (data.get('repository') or {}).get('pullRequest')
     if not pr:
         raise ReadError(HARD, f'PR not found: {owner}/{repo}#{number}')
-    return pr, answer['data'].get('rateLimit') or {}
+    return pr, data.get('rateLimit') or {}
 
 
 def github_snapshot(owner, repo, number):
@@ -467,21 +475,40 @@ def snapshot(reference, since=None, notes=None):
         raise ReadError(HARD, f'the GitHub answer lacks an expected field: {type(error).__name__} {error}') from None
 
 
-def gh_api_lines(path, jq, what, paginate=False, absent=None):
-    argv = ['gh', 'api', path, *(['--paginate'] if paginate else []), '--jq', jq]
+# Classic protection and the active rulesets of one branch. A rule that a non-admin cannot read shows in
+# refUpdateRule, so the union misses no required context.
+REQUIRED_QUERY = (
+    'query($owner: String!, $repo: String!, $ref: String!) { repository(owner: $owner, name: $repo) { '
+    'ref(qualifiedName: $ref) { '
+    'branchProtectionRule { requiresStatusChecks requiredStatusCheckContexts } '
+    'refUpdateRule { requiredStatusCheckContexts } '
+    'rules(first: 100) { pageInfo { hasNextPage } nodes { type parameters { '
+    '... on RequiredStatusChecksParameters { requiredStatusChecks { context } } } } } } } }')
+
+
+def required_contexts(repo, base):
+    """Read the required contexts of one branch from GitHub through GraphQL."""
+    owner, name = repo.split('/')
     try:
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=45)
-    except subprocess.TimeoutExpired:
-        raise ReadError(TEMPORARY, f'{what} read timed out after 45 seconds') from None
-    except OSError as error:
-        raise ReadError(HARD, f'{what} read failed: gh could not run: {error.strerror}') from None
-    if done.returncode:
-        if absent and 'HTTP 404' in done.stderr and re.search(absent, done.stderr):
-            return []
-        lines = done.stderr.strip().splitlines()
-        raise ReadError(TEMPORARY if TEMPORARY_TEXT.search(done.stderr) else HARD,
-                        f'{what} read failed: ' + (lines[0] if lines else f'gh exited {done.returncode}'))
-    return [line for line in done.stdout.splitlines() if line]
+        ref = (graphql_data(REQUIRED_QUERY, owner=owner, repo=name, ref=f'refs/heads/{base}')
+               .get('repository') or {}).get('ref')
+    except ReadError as error:
+        raise ReadError(error.code, f'branch rules read failed: {error}') from None
+    if ref is None:
+        raise ReadError(HARD, f'branch rules read failed: {repo} has no branch {base}')
+    try:
+        if ref['rules']['pageInfo']['hasNextPage']:
+            raise ReadError(HARD, f'branch rules read failed: {repo} branch {base} has more than 100 rules')
+        contexts = [check['context'] for rule in ref['rules']['nodes'] if rule['type'] == 'REQUIRED_STATUS_CHECKS'
+                    for check in rule['parameters']['requiredStatusChecks']]
+        classic = ref['branchProtectionRule']
+        if classic and classic['requiresStatusChecks']:
+            contexts += classic['requiredStatusCheckContexts'] or []
+        contexts += (ref['refUpdateRule'] or {}).get('requiredStatusCheckContexts') or []
+    except (KeyError, TypeError) as error:
+        raise ReadError(HARD, f'branch rules read failed: the GitHub answer lacks {type(error).__name__} {error}'
+                        ) from None
+    return [context for context in contexts if context]
 
 
 def required(repo, base):
@@ -499,14 +526,7 @@ def required(repo, base):
                 return kept['contexts']
         except (OSError, ValueError, KeyError, TypeError):
             pass
-    branch = quote(base, safe='')
-    # Only a 404 for absent classic protection means an empty classic set; every other error is unknown.
-    contexts = gh_api_lines(f'repos/{repo}/branches/{branch}/protection/required_status_checks', '.contexts[]',
-                            'classic protection', absent='Branch not protected|Required status checks not enabled')
-    contexts += gh_api_lines(f'repos/{repo}/rules/branches/{branch}',
-                             '.[] | select(.type == "required_status_checks") '
-                             '| .parameters.required_status_checks[].context', 'branch rules', paginate=True)
-    contexts = sorted(set(contexts))
+    contexts = sorted(set(required_contexts(repo, base)))
     temporary = None
     try:
         folder.mkdir(parents=True, exist_ok=True)
