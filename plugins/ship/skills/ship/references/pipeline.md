@@ -144,9 +144,6 @@ Freeze the branch head. Run `ship:panel final`. A P0 returns to step 7 with that
 
 Apply the [writer brief rules](#3-slices) to every writer dispatched here.
 
-Use this step early for authorized draft CI on the lane's own feature branch. Keep the other pipeline steps pending.
-Return a ready PR to draft before an early CI push. Keep it in draft until all applicable readiness gates pass.
-
 1. Verify the repository identity of `origin` without exposing credentials.
    Fetch `main` from `origin`. Record the fetched commit SHA before the merge and tests.
    Merge that commit into the feature branch. Match it to the sole `MERGE_HEAD` during conflict resolution.
@@ -154,8 +151,8 @@ Return a ready PR to draft before an early CI push. Keep it in draft until all a
    Require an empty `refs/replace` namespace when collecting evidence.
 2. Record the feature head SHA and the fetched base SHA used for that head. Reuse the recorded base if this round needs no merge.
    If the branch has no base record, use step 1 to establish one and run the applicable checks.
-   Bind the test results to that feature head. Record pending checks for authorized draft CI or an authorized ready-state exception.
-   Run the full lint and test suite locally when the brief admits it. When the brief bars local tests, use authorized CI or the coordinator's gated run for that proof. Keep any check that the repository requires before push.
+   Bind the test results to that feature head. Record pending checks for an authorized [ready-state exception](../../babysit/SKILL.md#ready-state-integration-check).
+   Run the full lint and test suite locally when the brief admits it. When the brief bars local tests or a test runs only in CI, use authorized CI or the coordinator's gated run for that proof. Keep any check that the repository requires before push.
 3. Before every authorized feature push, including retries and later pushes, the driver performs this resolved destination preflight in the lane worktree.
    Writers prepare repository, branch, and command evidence only; the authorized driver executes the preflight and push.
    Preserve existing push authority, approval holds, merge holds, and verification gates; writers retain zero push authority, including push dry-runs.
@@ -194,7 +191,7 @@ Return a ready PR to draft before an early CI push. Keep it in draft until all a
      Repeat the complete preflight after any change; evidence applies only to this push attempt.
      To execute, remove only `--dry-run --porcelain`: use `git push origin HEAD:refs/heads/<feature-branch>`.
      Never use an abbreviated or default push. Never target a default branch.
-4. Open one PR at the first push with PR authority, or update the open PR. Use a draft for early CI. Open it before live checks. Put scope, behavior, verification steps, and risks in the body.
+4. Open one ready PR at the first push with PR authority, or update the open PR. Open it before live checks. Put scope, behavior, verification steps, and risks in the body.
 
 ## 10. Babysit
 

@@ -414,7 +414,8 @@ def adapt_packet(path, digest, row_file, row_id):
     fields = {key: entry for key, entry in entries[0].items() if key != 'id'}
     expect = fields.get('expect', 1)
     require(type(expect) is int and expect >= 1 and fields['old'] != fields['new']
-            and all(isinstance(fields[key], str) and fields[key] for key in fields.keys() - {'expect'}),
+            # An empty `new` carries a deletion mutant; the non-empty `old` keeps it a real change.
+            and all(isinstance(fields[key], str) and (fields[key] or key == 'new') for key in fields.keys() - {'expect'}),
             'adapt packet holds an invalid value')
     carry = None
     if 'head' in value:

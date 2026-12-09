@@ -5,7 +5,7 @@ Implement the slice in the brief inside the exact worktree it names. Anchor ever
 Keep the brief's scope, every hook, and the writer's publication ban.
 
 1. Commit locally on the assigned branch when the brief grants commits, including before tests. Keep the required verification pending.
-2. Prepare evidence for an authorized driver to push the lane's own feature branch for draft CI. Leave the preflight and push to the driver.
+2. Prepare evidence for an authorized driver to push the lane's own feature branch after tests and review pass. Leave the preflight and push to the driver.
 3. Run isolated local tests under the brief and execution admission. Keep special-run GO requirements.
 4. Ask the driver to rerun permitted CI on the lane's current head. Return the run evidence you have.
 5. Return merge evidence to the authorized driver. The driver sends `/merge` only for a ready PR with exact-head green required CI, independent review, and all merge gates met.

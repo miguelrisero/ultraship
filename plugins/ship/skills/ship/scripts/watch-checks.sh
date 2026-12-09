@@ -117,7 +117,7 @@ while :; do # bound: the start and remaining deadlines exit the loop
       required="$(printf '%s\n%s\n' "$listed" "$(awk -F'\t' '$4 == "True" {print $2}' <<<"$checks")" |
         unignored | sort -u)"
     fi
-    # Ship pushes only to a draft PR, and some workflows start no run on ready_for_review. So on a ready PR, a green
+    # A PR can have been a draft, and some workflows start no run on ready_for_review. So on a ready PR, a green
     # row from an Actions run counts when the run was created at or after the latest ready_for_review event,
     # or skipped no job. A re-run keeps created_at and replays the draft payload. No event means the PR was never
     # a draft. On a base that requires no check, an unfinished workflow run can still add checks, so it holds the
