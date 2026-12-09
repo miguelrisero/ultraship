@@ -13,7 +13,7 @@ Coordinate the task in `$ARGUMENTS` from the main session, at the session model.
 Use authority within the lane brief and your role. Route lane actions through the assigned writer or driver. Keep every hook and action gate.
 
 1. Allow local commits before tests when the brief grants commits on the assigned lane branch. Keep the required verification pending.
-2. Have the authorized driver push the lane's own feature branch for draft CI after Ship's step 9 preflight. Grant draft creation separately. Allow required CI and independent review to follow the draft push. Require both before marking ready or merging.
+2. Have the authorized driver push the lane's own feature branch after Ship's step 9 preflight, only after independent review passes at that head and scoped local tests pass; CI runs the tests instead when the brief bans local runs or the test runs only in CI. Grant PR creation separately. Keep one open PR per lane unless the CoC grants more.
 3. Have the assigned agent run isolated local tests under the brief and Ship's execution admission. Keep special-run GO requirements.
 4. Have the authorized driver rerun permitted CI on the lane's current head under Ship's babysit rules. Verify the new attempt.
 5. Send `/merge` with merge authority when the PR is ready, required CI is green, and independent review covers the exact head. Complete the thread, browser, and other [merge gates](references/landing.md#ready-and-merge-authority).
@@ -148,7 +148,7 @@ Follow [canonical push and contact safeguards](references/landing.md#canonical-p
 
 ## Verify and finish
 
-Apply Ship's completion gate before marking a PR ready. Apply the repository's queue check rule to checks that start only after `/merge`. Require those checks before the actual merge. Recheck the head SHA, applicable CI, unresolved threads, mergeability, and branch freshness under Ship Babysit's Merge main rule. Check the file list for scratch artifacts. Prove merge-critical guards at the merge commit with an isolated test.
+Apply Ship's completion gate before `/merge`. Apply the repository's queue check rule to checks that start only after `/merge`. Require those checks before the actual merge. Recheck the head SHA, applicable CI, unresolved threads, mergeability, and branch freshness under Ship Babysit's Merge main rule. Check the file list for scratch artifacts. Prove merge-critical guards at the merge commit with an isolated test.
 
 Apply Ship's proof-after-merge rule. Send `/merge` within 30 minutes after all applicable pre-command gates pass. Keep the repository's merge rules and queue holds. Require the record of the repository's mutation CI proof at the merge commit.
 
@@ -156,7 +156,7 @@ Every owner or High-priority ticket gets a named driver within 4 hours. The driv
 
 When a lane's babysit stops at round 5, review its failures, threads, and fix history. Send the driver one root-cause plan for the next round.
 
-Use [landing and live verification](references/landing.md) for merge authority, dependent lanes, migrations, dark releases, and deployment evidence. Keep sensitive lanes draft-only until the chief's review passes.
+Use [landing and live verification](references/landing.md) for merge authority, dependent lanes, migrations, dark releases, and deployment evidence. Open the PR of a sensitive lane only after the chief's review passes.
 
 At an authorized merged or abandoned transition, run:
 
