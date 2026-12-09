@@ -508,17 +508,27 @@ class MergeCommentGateTests(unittest.TestCase):
                 self.checks_exit = code
                 self.assert_refused(self.command, 'required checks are not green at abc123')
         self.checks_exit = 5
-        with patch.object(ultraship, 'pin_only_conflict', return_value=False) as pin:
+        with patch.object(ultraship, 'pin_only_conflict', return_value=None) as pin:
             self.assert_refused(self.command, 'the branch conflicts with its base; merge the base branch', wait=False)
         pin.assert_called_once_with('o/r', '', 'abc123', None)
 
     def test_a_conflict_only_in_the_pin_file_takes_merge(self):
         self.checks_exit = 5
-        with patch.object(ultraship, 'pin_only_conflict', return_value=True):
-            result = self.pre(self.command)
+        self.view = '{"isDraft": false, "headRefOid": "abc123", "baseRefName": "main"}'
+        with patch.object(ultraship, 'pin_only_conflict', return_value='bench/pins.json') as pin:
+            event = {'tool_name': 'Bash', 'agent_type': 'ship:driver', 'cwd': '/lane',
+                     'tool_input': {'command': self.command}}
+            with redirect_stdout(io.StringIO()) as output:
+                ultraship.guarded_pre(event)
+        result = json.loads(output.getvalue() or '{}').get('hookSpecificOutput', {})
         self.assertNotEqual(result.get('permissionDecision'), 'deny', result)
-        self.assertIn('o/r#7 conflicts with its base only in backend/api/benchmarks/instrument_versions.json',
-                      result.get('additionalContext', ''))
+        self.assertIn('o/r#7 conflicts with its base only in bench/pins.json', result.get('additionalContext', ''))
+        pin.assert_called_once_with('o/r', 'main', 'abc123', '/lane')
+        # A conflict read at another head never reaches the pin check.
+        self.checks_out = 'head def456\n'
+        with patch.object(ultraship, 'pin_only_conflict', return_value='bench/pins.json') as pin:
+            self.assert_refused(self.command, 'the branch conflicts with its base', wait=False)
+        pin.assert_not_called()
 
 
     def test_a_failed_check_read_is_named_and_never_called_red(self):
@@ -603,6 +613,8 @@ class PinConflictTests(unittest.TestCase):
         self.git(self.root, 'clone', '-q', str(self.origin), str(self.lane))
         # The lane's remote names github.com, and git reads it from the local origin.
         self.git(self.lane, 'remote', 'set-url', 'origin', 'https://github.com/o/r.git')
+        self.enterContext(patch.dict(ultraship.QUEUE_REPAIRED_FILES,
+                                     {'o/r': 'backend/api/benchmarks/instrument_versions.json'}))
         self.git(self.root, 'config', '--file', str(self.root / 'gitconfig'),
                  f'url.{self.origin}.insteadOf', 'https://github.com/o/r.git')
 
@@ -639,16 +651,26 @@ class PinConflictTests(unittest.TestCase):
         both = self.branch('pr', 'two')
         self.write('app.txt', 'main\n')
         self.commit('main moves app.txt')
-        self.assertTrue(ultraship.pin_only_conflict('o/r', 'main', pin_only, str(self.lane)))
-        self.assertFalse(ultraship.pin_only_conflict('o/r', 'main', both, str(self.lane)))
-        self.assertFalse(ultraship.pin_only_conflict('O/other', 'main', pin_only, str(self.lane)))
-        self.assertFalse(ultraship.pin_only_conflict('o/r', 'main', 'f' * 40, str(self.lane)))
-        self.assertFalse(ultraship.pin_only_conflict('o/r', 'main', 'abc123', str(self.lane)))
-        self.assertFalse(ultraship.pin_only_conflict('o/r', 'main', pin_only, str(self.root / 'missing')))
+        tracking = self.git(self.lane, 'rev-parse', 'refs/remotes/origin/main')
+        self.assertEqual(ultraship.pin_only_conflict('O/R', 'main', pin_only, str(self.lane)),
+                         'backend/api/benchmarks/instrument_versions.json')
+        # The check leaves the lane's remote-tracking branch and FETCH_HEAD alone.
+        self.assertEqual(self.git(self.lane, 'rev-parse', 'refs/remotes/origin/main'), tracking)
+        self.assertFalse((self.lane / '.git/FETCH_HEAD').exists())
+        self.assertIsNone(ultraship.pin_only_conflict('o/r', 'main', both, str(self.lane)))
+        self.assertIsNone(ultraship.pin_only_conflict('o/other', 'main', pin_only, str(self.lane)))
+        self.assertIsNone(ultraship.pin_only_conflict('o/r', 'main', 'f' * 40, str(self.lane)))
+        self.assertIsNone(ultraship.pin_only_conflict('o/r', 'main', 'abc123', str(self.lane)))
+        self.assertIsNone(ultraship.pin_only_conflict('o/r', 'main', pin_only, str(self.root / 'missing')))
+        # A repository whose queue repairs no file never runs git.
+        with patch.dict(ultraship.QUEUE_REPAIRED_FILES, clear=True), \
+                patch.object(ultraship.subprocess, 'run') as run:
+            self.assertIsNone(ultraship.pin_only_conflict('o/r', 'main', pin_only, str(self.lane)))
+        run.assert_not_called()
 
     def test_a_clean_merge_is_no_pin_conflict(self):
         head = self.branch('pr', 'one')
-        self.assertFalse(ultraship.pin_only_conflict('o/r', 'main', head, str(self.lane)))
+        self.assertIsNone(ultraship.pin_only_conflict('o/r', 'main', head, str(self.lane)))
 
 class MergeLockRouteTests(unittest.TestCase):
     """A merge to a repository in the merge lock config runs only through merge_lock.py; others pass."""
