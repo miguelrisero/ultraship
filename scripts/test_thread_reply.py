@@ -443,6 +443,14 @@ class ApiGateTests(unittest.TestCase):
                 self.assert_guarded(result)
                 self.assertIn(rule, result['permissionDecisionReason'])
 
+    def test_encoded_shell_decisions_match_the_base(self):
+        for caller in ('', 'ship:driver'):
+            with self.subTest(caller=caller):
+                self.assertNotEqual(self.decision("printf '%s' $'api'", caller).get('permissionDecision'), 'deny')
+                self.assert_guarded(self.decision(r"printf '%s' $'\x1b api'", caller))
+                self.assertNotEqual(self.decision('printf "%s" "unterminated gh', caller).get('permissionDecision'), 'deny')
+                self.assert_guarded(self.decision('git --config-env=alias.x=V x', caller))
+
     def test_quoted_api_writes_stay_refused_for_each_caller(self):
         for route in ('issues/7/comments', 'pulls/7/comments'):
             command = f'test "$(gh api -X POST repos/o/r/{route} -f body=x)" = abc'

@@ -1977,7 +1977,7 @@ def obfuscated_shell(command):
 
 
 # A plain quote or parse failure proceeds when its text can neither call the GitHub API nor build a call.
-PLAIN_UNREAD_REASONS = ('unparsed shell syntax rule: ',)
+PLAIN_UNREAD_REASONS = ('unparsed shell syntax rule: ', 'ambiguous shell quote pattern')
 # Scan reasons that only say the scan could not read a call; an obfuscation detector's reason stays a refusal.
 SCAN_UNREAD_REASONS = PLAIN_UNREAD_REASONS + ('GitHub API command parse failure', 'shell runner names gh',
                                               'opaque GraphQL query', 'GitHub API outside gh')
@@ -2645,13 +2645,80 @@ def pin_only_conflict(repo, base, head, cwd):
     return pin if merged.returncode == 1 and merged.stdout.splitlines()[1:] == [pin] else None
 
 
+# In this literal Git read, the only dollar signs belong to the single-quoted pattern.
+LITERAL_GIT_GREP_ANCHOR = re.compile(
+    r"[ \t]*git(?:[ \t]+-C[ \t]+(?!-)[\w./-]+)*[ \t]+grep"
+    r"(?:[ \t]+-[nilwEFvzc]+)*[ \t]+'(?!-)[^'\x00\r\n]*\$'"
+    r"(?:[ \t]+(?!-)[\w./-]+)*(?:[ \t]+--(?:[ \t]+[\w./-]+)*)?[ \t]*\n?")
+
+
+# Match the wrapper as well as the pipeline so incomplete shell syntax keeps the fallback.
+LITERAL_GIT_COUNT_COMMAND = re.compile(
+    r'[ \t]*(?:cd[ \t]+(?!-)[A-Za-z0-9_./-]+[ \t]+&&[ \t]+)?'
+    r'echo[ \t]+"(?:[A-Za-z0-9_ .-]+:[ \t]+)?\$\([ \t]*git[ \t]+ls-tree[ \t]+-r[ \t]+--name-only'
+    r'[ \t]+[A-Za-z0-9_][A-Za-z0-9_./-]*[ \t]+--[ \t]+[A-Za-z0-9_./-]+'
+    r'''[ \t]*\|[ \t]*grep[ \t]+-c[ \t]+'(?!-)(?:[A-Za-z0-9_./-]|\\\.)+\$'[ \t]*\)"[ \t]*\n?''')
+
+
+def pr_comment_body_removed(command):
+    """Mask the quoted body of one complete top-level PR comment for the API scan."""
+    # shortcut: omit escaped apostrophes in ANSI-C quotes until the shell dialect is known.
+    match = re.fullmatch(
+        r'([ \t]*gh[ \t]+pr[ \t]+comment[ \t]+'
+        r'(?:https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/)?[1-9][0-9]*[ \t]+--body[ \t]+)'
+        r'''(\$'(?:[^'\\\x00]|\\[\\nrt])*'|'[^'\x00]*'|"(?:[^"$`\\!\x00]|\\["$`\\])*")[ \t]*\n?''',
+        command)
+    if not match:
+        return command
+    # A blank body can lead to interactive input.
+    literal = match[2]
+    body = literal.removeprefix('$')[1:-1]
+    if literal.startswith('$'):
+        body = re.sub(r'\\[nrt]', '', body)
+    return match[1] + "'body'" if body.strip() else command
+
+
+def api_command_config(command):
+    normalized = re.sub(r'''['"\\]''', '', command.replace('\\\n', ''))
+    for match in re.finditer(r'[^\s;&|(){}]+', normalized):
+        word = match[0]
+        if 'git_config' in word.casefold() and tuple(word.split('=', 1)) not in WRITER_VALUE_ALLOWLIST:
+            return True
+    return False
+
+
 def merge_comment_api_denial(command, data):
     """Keep API comment writes and the owner ruleset route behind their gates."""
-    reason = api_merge_comment_denial(command, rulesets=coc_session(data))
-    if reason in API_WRITE_REASONS:
-        return reason
-    merge_text = '/merge' in literal_ps_awk_filter(command).casefold()
-    if reason:
+    # A decoded stream piped into a shell can hide every API word from the scan.
+    if re.search(r'\bbase64[ \t]+(?:-d|--decode)(?=[ \t|])[^;\n]*\|[ \t]*(?:\S*/)?(?:ba|z|da|k|mk)?sh\b', command) and obfuscated_shell(command):
+        return 'an obfuscated shell command can hide a GitHub API write'
+    try:
+        command = pr_comment_body_removed(command)
+        reason = api_merge_comment_denial(command, rulesets=coc_session(data))
+        if reason is None:
+            separated = re.sub(r'''['"\\]''', ' ', command).casefold()
+            normalized = re.sub(r'''['"\\]''', '', command.replace('\\\n', '')).casefold()
+            if re.search(r'\bgh\b', separated) and not re.search(r'\bgh\b', normalized):
+                reason = 'quote-joined gh word'
+            elif (re.search(r'(?<!<)<<(?!<)', command) and '\\\n' in command
+                  and (re.search(r'\bgh\b', separated) or re.search(r'\bgh\b', normalized))):
+                reason = 'heredoc with line continuation'
+            elif api_command_config(command):
+                reason = 'git configuration token'
+            elif '--config-env' in command:
+                reason = 'git configuration environment option'
+            elif ("$'" in command and (re.search(r'\b(?:gh|api)\b', separated)
+                                      or re.search(r'\b(?:gh|api)\b', normalized))
+                  and not LITERAL_GIT_GREP_ANCHOR.fullmatch(command)
+                  and "$'" in writer_quoted_grep_data(command)
+                  and not LITERAL_GIT_COUNT_COMMAND.fullmatch(command)):
+                reason = 'ambiguous shell quote pattern'
+            elif any(re.search(r"\\[^tnr\\']", body) for body in re.findall(
+                    r"(?:^|[;&|(\n`]\s*|\bthen\s+|\bdo\s+)(?:\w+=\S*\s+)*\$'((?:[^'\\]|\\.)*)'", command)):
+                reason = 'encoded ANSI-C command word'
+    except Exception as error:
+        reason = 'GitHub API guard exception: ' + type(error).__name__
+    if reason and reason not in API_WRITE_REASONS:
         hard = opaque_api_write_denial(command, reason)
         if hard:
             return hard
@@ -2659,11 +2726,7 @@ def merge_comment_api_denial(command, data):
                 and literal_gh_subcommands(command) or not could_build_api_call(command)
                 or reason.startswith(SCAN_UNREAD_REASONS) and api_call_visible(command)):
             return None
-        if api_call_visible(command) or merge_text and obfuscated_shell(command):
-            return reason
-    if obfuscated_shell(literal_ps_awk_filter(command)) and could_build_api_call(command):
-        return 'an obfuscated shell command can hide a GitHub API write' + MERGE_REPLY
-    return None
+    return reason
 
 
 def merge_comment_denial(command, cwd=None):
