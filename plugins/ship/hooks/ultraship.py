@@ -2153,6 +2153,8 @@ def opaque_api_write_denial(command, reason):
     fields = (not re.search(r'(?:-x|--method|--request)(?:\s*|=)(?:get|head)\b', text)
               and re.search(r'(?:^|\s)(?:-f|--field|--raw-field|--input|-d|--data[a-z-]*)(?:\s|=)', text))
     if not api_call_visible(command):
+        if re.search(r'pulls/(?:[^/\s]+/)?comments\b', text) and (method or fields):
+            return 'opaque GitHub API endpoint'
         return None
     if re.search(r'\bmutation\b', text) or method or 'graphql' not in text and fields:
         return 'GitHub API write may carry a merge comment'
@@ -2183,7 +2185,11 @@ def api_merge_comment_denial(command, data_mode=False, rulesets=False):
         if reason:
             return reason
         scan_text = shell_text
-    return api_merge_comment_scan(scan_text, normalized, data_mode, rulesets)
+    reason = api_merge_comment_scan(scan_text, normalized, data_mode, rulesets)
+    if reason is None and not api_call_visible(scan_text):
+        # A review write can name its route while taking the host from the environment.
+        return opaque_api_write_denial(scan_text, 'opaque GitHub API endpoint')
+    return reason
 
 
 PR_METADATA_READ = re.compile(
@@ -2355,7 +2361,6 @@ def api_merge_comment_scan(command, normalized, data_mode, rulesets):
             static_read, field_count, document = True, 0, None
             scalar_fields = set()
             query_fields, field_mutation = 0, False
-            body = None
             expanded_values = set()
             value_options = {'-H', '-X', '-f', '-F', '-q', '-t', '-p', '--method', '--field', '--raw-field',
                              '--input', '--header', '--jq', '--template', '--hostname', '--cache', '--preview'}
@@ -2407,10 +2412,6 @@ def api_merge_comment_scan(command, normalized, data_mode, rulesets):
                         field_count += 1
                         inputs = inputs or option == '--input'
                         query_fields += option_value.startswith('query=')
-                        if (option != '--input' and option_value.startswith('body=')
-                                and (option in ('-f', '--raw-field') or not option_value.startswith('body=@'))
-                                and not unresolved_shell_word(option_raw)):
-                            body = option_value[5:]
                         # A typed `@file` value uploads a local file, so it also blocks the read admission.
                         field_mutation = (field_mutation or 'mutation' in option_value.casefold()
                                           or option not in ('-f', '--raw-field') and '=@' in option_value)
@@ -2469,7 +2470,8 @@ def api_merge_comment_scan(command, normalized, data_mode, rulesets):
             if any(placeholder not in ('{owner}', '{repo}')
                    for placeholder in re.findall(r'\{[^}]*\}', raw_endpoint)):
                 visible = False
-            if write and (not visible or full_url and host != 'api.github.com'):
+            if write and (not visible or full_url and host != 'api.github.com'
+                          or re.search(r'(?:^|/)pulls/[^/]+/comments(?:/|$)', route)):
                 return 'opaque GitHub API endpoint'
             # The CoC session creates (POST) or edits (PUT) a repository ruleset with one literal call.
             ruleset = re.fullmatch(r'/?repos/[A-Za-z0-9_-][A-Za-z0-9_.-]*/(?!\.{1,2}/)[A-Za-z0-9_.-]+/rulesets(/[1-9][0-9]*)?',
@@ -2481,13 +2483,6 @@ def api_merge_comment_scan(command, normalized, data_mode, rulesets):
                         and not any(unresolved_shell_word(raw) for _, raw in arguments)):
                     continue
                 return 'repository ruleset write requires the registered CoC session'
-            if write and re.fullmatch(r'repos/[^/]+/[^/]+/pulls/[^/]+/comments/[^/]+/replies', route):
-                if method == 'POST' and field_count == 1 and body is not None and not MERGE_LINE.search(body):
-                    continue
-            if route == 'graphql' and not inputs and query_fields == 1 and document and re.fullmatch(
-                    r'\s*mutation(?:\s*\([^{}]*\))?\s*\{\s*(?:un)?resolveReviewThread\s*\([^{}]*?(?:\{[^{}]*\}[^{}]*?)?\)\s*'
-                    r'\{\s*thread\s*\{\s*isResolved\s*\}\s*\}\s*\}\s*', document, re.I):
-                continue
             if (static_read and endpoint == 'graphql' and document is not None
                     and not any('$' in outside_single_quotes(raw) for _, raw in arguments)
                     and graphql_read_document(document, scalar_fields)):
@@ -3346,7 +3341,8 @@ def checks(data):
             def normalize(value):
                 return os.path.realpath(value)
 
-            cwd = normalize(data.get('cwd') or str(Path.cwd()))
+            raw_cwd = data.get('cwd') or str(Path.cwd())
+            cwd = normalize(raw_cwd)
             claude_dirs = {normalize(str(Path.home() / '.claude'))}
             if os.environ.get('CLAUDE_CONFIG_DIR'):
                 claude_dirs.add(normalize(os.environ['CLAUDE_CONFIG_DIR']))
@@ -3383,7 +3379,10 @@ def checks(data):
                 if claude_data(path):
                     deny(private)
 
+            search = tool in ('Grep', 'Glob')
             views = [view for path in paths for view in path_views(path)]
+            if search and 'path' not in tin:
+                views.extend((raw_cwd, os.path.abspath(raw_cwd), cwd))
             for path in views:
                 check_private(path)
             if any(path.startswith('~') or '..' in path.split('/') or path_views(path)[1] != path_views(path)[2]
@@ -3417,7 +3416,7 @@ def checks(data):
                 if unmet:
                     deny(blocked + ' ' + unmet)
                 admitted = True
-            base = path_views(tin['path'])[2] if tool in ('Grep', 'Glob') and 'path' in tin else cwd
+            base = path_views(tin['path'])[2] if search and 'path' in tin else cwd
             for glob in globs:
                 for token in glob_pieces([glob]):
                     if re.search(r'(?:^|[{,!])[/~]|(?:^|[/{,!])\.\.(?:$|[/},])', token):

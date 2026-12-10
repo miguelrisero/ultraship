@@ -775,6 +775,14 @@ class ReviewerSearchTests(unittest.TestCase):
                 with self.subTest(path=str(path)):
                     self.assertEqual(self.decision('Read', {'file_path': str(path)}), {})
 
+    def test_pathless_search_checks_its_working_directory(self):
+        for tool, arguments in (('Grep', {'pattern': 'identifier'}), ('Glob', {'pattern': '*.py'})):
+            with self.subTest(tool=tool):
+                self.assert_rule(tool, arguments, '`.git` paths', cwd=self.root + '/src/.git')
+                self.assert_protected(tool, arguments, cwd=self.root + '/tests/mutation')
+                with patch.dict('os.environ', {'CLAUDE_CONFIG_DIR': self.root + '/home/.claude'}):
+                    self.assert_rule(tool, arguments, 'session transcripts', cwd=self.root + '/home/.claude/projects')
+
     def test_a_path_with_a_git_segment_is_denied_and_the_walk_skips_git_folders(self):
         Path(self.root, 'src/.git/rr-cache').mkdir(parents=True)
         Path(self.root, 'src/.git/rr-cache/preimage').write_text('row')

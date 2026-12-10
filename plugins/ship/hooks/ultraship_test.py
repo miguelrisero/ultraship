@@ -404,13 +404,21 @@ class MergeCommentGateTests(unittest.TestCase):
         self.assert_refused(command, 'an obfuscated shell command can hide a GitHub API write', wait=False)
         self.assertEqual(self.calls, [])
 
-    def test_rest_reply_file_inputs_are_not_literal_bodies(self):
-        route = 'gh api -X POST repos/o/r/pulls/7/comments/123/replies'
-        self.assertEqual(self.pre(route + ' -f body=literal'), {})
-        for fields in ('--input body=reply.json', '--input=body=reply.json', '-F body=@reply.md',
-                       '--field=body=@reply.md'):
-            with self.subTest(fields=fields):
-                self.assert_refused(route + ' ' + fields, 'GitHub API write may carry a merge comment', wait=False)
+    def test_api_thread_writes_require_the_helper(self):
+        resolve = 'mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}'
+        reply = ('mutation($id:ID!,$body:String!){addPullRequestReviewThreadReply('
+                 'input:{pullRequestReviewThreadId:$id,body:$body}){comment{url}}}')
+        for command in (
+                'gh api -X POST repos/o/r/pulls/7/comments/123/replies -f body=done',
+                'gh api repos/o/r/pulls/7/comments -f body=done -F in_reply_to=123',
+                'gh api -X POST repos/o/r/pulls/7/comments/123/replies --input body=reply.json',
+                'gh api -X POST repos/o/r/pulls/7/comments/123/replies -F body=@reply.md',
+                'curl -X POST "$U/repos/o/r/pulls/7/comments/123/replies" -d @reply.json',
+                f"gh api graphql -f query='{resolve}' -F id=PRRT_x",
+                f"gh api graphql -f query='{reply}' -F id=PRRT_x -f body=done",
+        ):
+            with self.subTest(command=command):
+                self.assert_refused(command, 'Ship posts `/merge` only on a ready PR', wait=False)
         self.assertEqual(self.calls, [])
 
     def test_draft_pr_is_refused(self):
