@@ -1,5 +1,10 @@
 {
   "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [{ "type": "command", "command": "python3 \"${CLAUDE_PLUGIN_ROOT}/hooks/ultraship.py\" load", "timeout": 10 }]
+      }
+    ],
     "PreToolUse": [
       {
         "matcher": "Agent|Task|Bash|Edit|Write|NotebookEdit|WebSearch|mcp__bettercoding__(create_input|update_input|set_input_status)",

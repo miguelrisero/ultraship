@@ -3821,6 +3821,14 @@ def record_loaded_version(data):
 
 
 if __name__ == '__main__':
+    if sys.argv[1:] == ['load']:
+        # SessionStart: record the loaded version at startup, resume, clear, compact and fork, so an idle session has
+        # one. No hook event fires on /reload-plugins, so the record before each tool call stays.
+        try:
+            record_loaded_version(json.load(sys.stdin))
+        except ValueError:
+            pass
+        sys.exit(0)
     handler = {'pre': guarded_pre}.get(sys.argv[1] if len(sys.argv) > 1 else '')
     if not handler:
         sys.exit(__doc__)

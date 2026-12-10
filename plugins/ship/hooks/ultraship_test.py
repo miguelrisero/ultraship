@@ -271,6 +271,12 @@ class LoadedVersionRecordTests(unittest.TestCase):
                          {'session_id': 'abc-123_X', 'ship_version': self.version})
         self.assertEqual(self.sessions.stat().st_mode & 0o777, 0o700)
 
+    def test_session_start_records_the_loaded_version_silently(self):
+        loaded = run([sys.executable, str(HOOK), 'load'], {'session_id': 'abc-123_X', 'source': 'startup'}, env=self.env)
+        self.assertEqual((loaded.returncode, loaded.stdout), (0, ''))
+        self.assertEqual(json.loads((self.sessions / 'abc-123_X.json').read_text()),
+                         {'session_id': 'abc-123_X', 'ship_version': self.version})
+
     def test_reload_rewrites_a_stale_record(self):
         self.sessions.mkdir(parents=True)
         record = self.sessions / 'abc-123_X.json'
