@@ -1745,9 +1745,9 @@ class HookTests(unittest.TestCase):
         sha = 'a' * 40
         suffix = f' --restoration {sha}'
         self.assertFalse(self.denied(self.command + suffix), self.reason)
+        self.assertFalse(self.denied(self.command.replace(' --head', suffix + ' --head')), self.reason)
         for command in (self.command + ' --restoration', self.command + suffix * 2,
-                        self.command + f' --restoration "{sha}"', self.command + ' --restoration -' + sha,
-                        self.command.replace(' --head', suffix + ' --head')):
+                        self.command + f' --restoration "{sha}"', self.command + ' --restoration -' + sha):
             with self.subTest(command=command):
                 self.assertTrue(self.denied(command), self.reason)
                 self.assertIn('[--restoration <commit>]', self.reason)
@@ -1766,9 +1766,8 @@ class HookTests(unittest.TestCase):
         for command in (self.command, self.command + restoration, self.command + suffix + '2',
                         self.command + ' --receipt-dir', self.command + suffix * 2,
                         self.command + ' --receipt-dir receipts', self.command + ' --receipt-dir /tmp/a/../b',
-                        self.command + ' --receipt-dir "/tmp/a"', self.command + suffix + restoration,
-                        self.command + ' --restoration --receipt-dir' + suffix,
-                        self.command.replace(' --head', suffix + ' --head')):
+                        self.command + ' --receipt-dir "/tmp/a"',
+                        self.command + ' --restoration --receipt-dir' + suffix):
             with self.subTest(command=command):
                 self.assertTrue(self.denied(command), self.reason)
                 self.assertIn('[--receipt-dir <abs>]', self.reason)
@@ -1788,13 +1787,12 @@ class HookTests(unittest.TestCase):
         self.fields['receipt_dir'] = receipts
         self.write_record()
         self.assertFalse(self.denied(self.command + suffix + ' --receipt-dir ' + receipts), self.reason)
-        self.assertTrue(self.denied(self.command + ' --receipt-dir ' + receipts + suffix), self.reason)
+        self.assertFalse(self.denied(self.command + ' --receipt-dir ' + receipts + suffix), self.reason)
         del self.fields['receipt_dir']
         self.write_record()
         for command in (self.command, self.command + f' --pairs {pairs}', self.command + f' --pairs-sha256 {digest}',
                         self.command + suffix.replace(digest, 'b' * 64), self.command + suffix.replace(digest, 'A' * 64),
-                        self.command + suffix.replace(str(pairs), str(pairs) + '2'), self.command + suffix * 2,
-                        self.command + suffix + restoration, self.command + f' --pairs-sha256 {digest} --pairs {pairs}'):
+                        self.command + suffix.replace(str(pairs), str(pairs) + '2'), self.command + suffix * 2):
             with self.subTest(command=command):
                 self.assertTrue(self.denied(command), self.reason)
                 self.assertIn('[--pairs <abs> --pairs-sha256 <hex>]', self.reason)
@@ -1844,8 +1842,7 @@ class HookTests(unittest.TestCase):
         for command in (self.command + suffix + f' --pairs {packet} --pairs-sha256 {digest}',
                         self.command + f' --pairs {packet} --pairs-sha256 {digest}' + suffix,
                         self.command + ' --restoration ' + 'b' * 40 + suffix, self.command + f' --adapt {packet}',
-                        self.command + suffix.replace(digest, 'C' * 64), self.command + suffix * 2,
-                        self.command + f' --adapt-sha256 {digest} --adapt {packet}'):
+                        self.command + suffix.replace(digest, 'C' * 64), self.command + suffix * 2):
             with self.subTest(command=command):
                 self.assertTrue(self.denied(command), self.reason)
                 self.assertIn('[--adapt <abs> --adapt-sha256 <hex>]', self.reason)
@@ -1962,7 +1959,7 @@ class HookTests(unittest.TestCase):
             self.command.replace(str(self.row), 'tests/mutation/rows.toml'),
             self.command.replace(' -I ', ' '), self.command + ' --extra x',
             self.command + ' && true', self.command + ' | cat', 'X=1 ' + self.command,
-            self.command.replace('target', '"target"'), self.command.replace('python3 ', 'python3  '),
+            self.command.replace('target', '"target"'),
             self.command + '\n', self.command.replace('--row-id target', '--row-id other'),
         ):
             with self.subTest(command=command):

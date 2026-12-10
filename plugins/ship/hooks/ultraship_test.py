@@ -336,54 +336,6 @@ class LoadedVersionRecordTests(unittest.TestCase):
                 self.assertEqual((unwritable.returncode, unwritable.stdout), (writable.returncode, writable.stdout))
 
 
-class CompoundReadHookTests(unittest.TestCase):
-    search = ('''ls /workspace/reports; grep -rl "sample notices" /workspace/reports --include="*.py" '''
-              '''2>/dev/null | grep -v "/tests/" | awk -F/ '{print $7"/"$8"/"$9" :: "$NF}' | sort -u | tail -15''')
-    metadata = 'gh pr view 235 --repo sample/project --json number,headRefOid,mergeStateStatus'
-    thread_guard = 'Ship replies to and resolves review threads only through'
-
-    def setUp(self):
-        home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
-        self.state = home / 'state'
-        self.cwd = home / 'repo'
-        self.cwd.mkdir()
-        self.enterContext(patch.dict(os.environ, {'HOME': str(home), 'XDG_STATE_HOME': str(self.state)}))
-        self.enterContext(patch.object(ultraship, 'STATE', self.state / 'ultraship'))
-        self.enterContext(patch.object(ultraship.subprocess, 'run', side_effect=AssertionError('fixture ran a process')))
-
-    def pre(self, command):
-        event = {'cwd': str(self.cwd), 'tool_name': 'Bash', 'tool_input': {'command': command}}
-        output = io.StringIO()
-        with redirect_stdout(output):
-            try:
-                ultraship.guarded_pre(event)
-            except SystemExit as error:
-                self.assertEqual(error.code, 0)
-        return json.loads(output.getvalue() or '{}').get('hookSpecificOutput', {})
-
-    def assert_refused(self, command, reason):
-        result = self.pre(command)
-        self.assertEqual(result.get('permissionDecision'), 'deny', result)
-        self.assertIn(reason, result['permissionDecisionReason'])
-
-    def test_compound_metadata_read(self):
-        for pattern in ('bash', "'bash'"):
-            inspection = f'grep -n {pattern} /workspace/reports/notes.txt'
-            for command in (f'{inspection} && {self.metadata}', f'{self.metadata}; {inspection}'):
-                with self.subTest(command=command):
-                    self.assertEqual(self.pre(command), {})
-
-    def test_compound_metadata_keeps_thread_guards(self):
-        write = 'gh api repos/sample/project/pulls/235/comments -X POST -f body=sample'
-        self.assert_refused(f'git diff -- . && {write}', 'REST review-comment write or opaque endpoint')
-        self.assert_refused(f'sh -c {shlex.quote(self.metadata)}', 'shell runner names gh')
-        self.assert_refused('git diff -- . && gh "$subcommand"', self.thread_guard)
-
-    def test_compound_search_field_separator(self):
-        for command in (self.search, self.search.replace('awk -F/', 'awk -F:')):
-            with self.subTest(command=command):
-                self.assertEqual(self.pre(command), {})
-
 
 class MergeCommentGateTests(unittest.TestCase):
     """A driver `/merge` comment needs a ready PR and green required checks; pr_state.py and watch-checks.sh are
@@ -856,32 +808,6 @@ class PreGuardTests(unittest.TestCase):
         self.assert_account_command_allowed(
             'git commit -m "$(cat <<\'EOF\'\nfix: check the account\n\nThe ledger\'s label (reviewed).\nEOF\n)"\n',
             caller='ship:writer--sol')
-
-    def batch_script(self):
-        """Make the regular `.py` file that a batch binds to a variable."""
-        helper = self.cwd / 'skills/babysit/scripts/thread_reply.py'
-        helper.parent.mkdir(parents=True)
-        helper.write_text('print(1)\n')
-        return shlex.quote(str(helper))
-
-    def test_thread_reply_batches_are_allowed_for_main_and_subagent_callers(self):
-        helper = self.batch_script()
-        pull = 'https://github.com/acme/widgets/pull/2891'
-        commands = (
-            f'python3 {helper} resolve {pull} PRRT_kwDOabc123 && python3 {helper} resolve {pull} PRRT_kwDOabc456',
-            f'python3 {helper} reply {pull} PRRT_kwDOabc123 .scratch/r1.md\npython3 {helper} resolve {pull} PRRT_kwDOabc123\n',
-            f'for t in PRRT_kwDOabc123 PRRT_kwDOabc456; do python3 {helper} resolve {pull} "$t"; done',
-            # The script path sits in a variable, inside a loop or beside another variable.
-            f'TR={helper}; for t in PRRT_kwDOabc123 PRRT_kwDOabc456; do python3 "$TR" resolve {pull} "$t"; done',
-            f'TR={helper}\nPR={pull}\npython3 "$TR" reply "$PR" PRRT_kwDOabc123 .scratch/r1.md'
-            ' && python3 "$TR" resolve "$PR" PRRT_kwDOabc123\npython3 "$TR" resolve "$PR" PRRT_kwDOabc456\n',
-            f'TR={helper}\nPR={pull}\nfor t in PRRT_kwDOabc123 PRRT_kwDOabc456; do\n'
-            '  python3 "${TR}" resolve "$PR" "${t}" 2>&1 | tail -2\ndone\n',
-        )
-        for caller in ('', 'general-purpose', 'ship:driver'):
-            for command in commands:
-                with self.subTest(caller=caller, command=command):
-                    self.assert_account_command_allowed(command, caller=caller)
 
     def test_state_folder_literal_paths_follow_the_caller_rule(self):
         folder = '~/.local/state/ultraship/row-reanchor'
@@ -2331,103 +2257,6 @@ class PrStateReadTests(unittest.TestCase):
                     else:
                         self.assertEqual(result, {})
 
-
-class ReviewThreadReadTests(unittest.TestCase):
-    def test_literal_graphql_reads_with_pagination_and_variables(self):
-        # These shell commands are classifier inputs only: an agent's own paginated thread read.
-        query = ("'query($owner:String!,$name:String!,$pr:Int!,$endCursor:String){repository(owner:$owner,name:$name)"
-                 '{pullRequest(number:$pr){reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor}'
-                 "nodes{id isResolved path line comments(first:1){nodes{author{login}body}}}}}}}'")
-        watcher_read = ("gh api graphql --paginate -F owner=example-org -F name=example-repo -F pr=456 "
-                        f"-f query={query} --jq '.data.repository.pullRequest.reviewThreads.nodes[]'")
-        reads = (
-            'gh pr view https://github.com/example-org/example-repo/pull/123 '
-            "--json headRefOid,statusCheckRollup,body --jq '{head:.headRefOid,body,checks:[.statusCheckRollup[]"
-            '|select((.conclusion == "FAILURE") or (.name|test("[Ii]ntegration|Merge Queue|create-preview")))'
-            "|{name,status,conclusion,detailsUrl}]}'; gh api graphql --paginate -f query='query($endCursor:String)"
-            '{ repository(owner:"example-org",name:"example-repo"){ pullRequest(number:123)'
-            '{ reviewThreads(first:50,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved '
-            "isOutdated path line comments(first:15){nodes{id databaseId body url author{login}}}}}}}}' "
-            "--jq '.data.repository.pullRequest.reviewThreads.nodes[] | select(.isResolved|not)'",
-            "gh api graphql --paginate -f query='query($endCursor:String)"
-            '{repository(owner:"example-org",name:"example-repo"){pullRequest(number:456){headRefOid '
-            'reviewThreads(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{id isResolved '
-            "isOutdated path comments(last:3){nodes{body url databaseId author{login}}}}}}}}' "
-            "--jq '.data.repository.pullRequest | {headRefOid,total:(.reviewThreads.nodes|length),"
-            "unresolved:[.reviewThreads.nodes[] | select(.isResolved|not)]}'",
-            watcher_read,
-        )
-        self.assertIn('after:$endCursor', query)
-        for command in reads:
-            with self.subTest(command=command):
-                self.assertIsNone(ultraship.review_thread_denial(command))
-        for command in (
-            watcher_read + ' -F owner=another-org',
-            watcher_read + ' -F undeclared=x',
-            watcher_read.replace(',$endCursor:String', ''),
-            watcher_read.replace('pageInfo{hasNextPage endCursor}', ''),
-            watcher_read.replace('pageInfo{hasNextPage endCursor}', 'pageInfo{hasNextPage}'),
-            watcher_read.replace('pageInfo{hasNextPage endCursor}nodes{id',
-                                 'nodes{id pageInfo{hasNextPage endCursor}'),
-            watcher_read.replace('-f query=', '-f= query='),
-        ):
-            with self.subTest(command=command):
-                self.assertEqual(ultraship.review_thread_denial(command), 'gh api write outside the helper')
-
-    def test_paginated_graphql_read_refuses_two_cursor_bound_connections(self):
-        threads = 'reviewThreads(first:20,after:$endCursor){pageInfo{hasNextPage endCursor}nodes{id}}'
-        command = ("gh api graphql --paginate -f query='query($endCursor:String)"
-                   '{repository(owner:"example-org",name:"example-repo"){'
-                   f'firstPr:pullRequest(number:1){{{threads}}}'
-                   f'secondPr:pullRequest(number:2){{{threads}}}'
-                   "}}'")
-        self.assertEqual(ultraship.review_thread_denial(command), 'gh api write outside the helper')
-
-    def test_paginated_graphql_read_refuses_connection_under_pull_request_list(self):
-        command = ("gh api graphql --paginate -f query='query($endCursor:String)"
-                   '{repository(owner:"example-org",name:"example-repo"){pullRequests(first:2){nodes{'
-                   'reviewThreads(first:20,after:$endCursor){pageInfo{hasNextPage endCursor}nodes{id}}'
-                   "}}}}'")
-        self.assertEqual(ultraship.review_thread_denial(command), 'gh api write outside the helper')
-
-    def test_paginated_graphql_read_requires_one_page_info_response_key(self):
-        query = ("gh api graphql --paginate -f query='query($endCursor:String)"
-                 '{repository(owner:"example-org",name:"example-repo"){pullRequest(number:456){'
-                 'reviewThreads(first:20,after:$endCursor){pageInfo{hasNextPage endCursor}nodes{id}}'
-                 'comments(first:5){%s}'
-                 "}}}'")
-        denied = 'gh api write outside the helper'
-        for sibling, reason in (
-            ('pageInfo{hasNextPage endCursor}', denied),
-            ('pageInfo:nodes{id}', denied),
-            ('metadata:pageInfo{hasNextPage endCursor}', None),
-        ):
-            with self.subTest(sibling=sibling):
-                self.assertEqual(ultraship.review_thread_denial(query % sibling), reason)
-
-    def test_graphql_read_exception_excludes_writes_and_unproven_fields(self):
-        query = ("-f query='query($owner:String!,$endCursor:String)"
-                 '{repository(owner:$owner,name:"example-repo"){pullRequest(number:456)'
-                 '{reviewThreads(first:20,after:$endCursor){pageInfo{hasNextPage endCursor}nodes{id}}}}}\'')
-        owner = '-F owner=example-org'
-        read = f'gh api graphql --paginate {query} {owner}'
-        self.assertIsNone(ultraship.review_thread_denial(read))
-        write = 'gh api write outside the helper'
-        for command, reason in (
-            ("gh api graphql --paginate -f query='mutation { example { id } }'", write),
-            ('gh api repos/o/r/issues -X POST -f title=example', write),
-            (f'{read} {query}', write),
-            (read.replace(owner, '-F owner=@example.txt'), write),
-            (read.replace(owner, '-F owner="{owner}"'), write),
-            (read.replace(owner, '-F owner="$OWNER"'), write),
-            (f'{read} -X PATCH', write),
-            (read.replace('api graphql', 'api graphql/'), write),
-            (read.replace('-f query=', '-f= query='), write),
-            (f'{read} --input example.json', 'opaque GraphQL query'),
-            ('gh api graphql --paginate -f query="$QUERY"', 'opaque GraphQL query'),
-        ):
-            with self.subTest(command=command):
-                self.assertEqual(ultraship.review_thread_denial(command), reason)
 
 
 if __name__ == '__main__':

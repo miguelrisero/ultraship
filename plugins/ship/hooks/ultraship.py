@@ -28,8 +28,7 @@ ROW_RECORD_FOLDERS = ('row-review', 'row-reanchor')
 # an alias or function, `eval`, or encoded text such as `$'\x70ush'` or base64.
 # Upgrade path: run writers in a sandbox without push credentials.
 # Quoted commit messages containing `git push` are denied by the nested token scan.
-WRITER_BASH = re.compile(r"""(^|[;&|(`\s])(
-    gh\s+(pr\s+(create|merge|ready|close|edit|comment|review)|release|workflow\s+run|repo\s+(create|delete|edit)) |
+WRITER_PUBLICATION = re.compile(r"""(^|[;&|(`\s])(
     (npm|pnpm|yarn|bun)\s+publish | cargo\s+publish | twine\s+upload | gem\s+push |
     terraform\s+(apply|destroy) | kubectl\s+(apply|delete|rollout) | helm\s+(install|upgrade|uninstall) |
     vercel(\s+\S+)*\s+--prod | vercel\s+deploy | wrangler\s+(deploy|publish) | fly(ctl)?\s+deploy | docker\s+push
@@ -137,111 +136,6 @@ def read_only_shell(command):
                 and all(not word.startswith('-') for word in words[3:])):
             return False
     return True
-
-
-# A program name that ends in a Python interpreter name.
-# shortcut: these Python starts do not match; upgrade to writers without push credentials: a name the shell builds
-# (`py${x}thon3`, `pytho[n]3`), an expansion command word (`$PY -`), a function wrapper (`py() { python3 "$@"; }`),
-# an `exec N<<` descriptor, a `case` pattern `)`, and `{ }` or keyword blocks in text the lexer cannot read.
-PYTHON_NAME = re.compile(r'.*python[\d.]*t?')
-# Words that open or close a compound command.
-SHELL_GROUP_OPEN = {'(', '{', 'if', 'case', 'for', 'select', 'while', 'until'}
-SHELL_GROUP_CLOSE = {')', '}', 'fi', 'esac', 'done'}
-
-
-def shell_pipelines(tokens):
-    """Split shell words into pipelines at `;`, `&`, `&&`, `||` and a line end that no `|` continues, also inside
-    compound commands. Return the pipelines and each compound as (opener start, opener end, closer start, closer end)."""
-    positions, pipelines, current, groups, openers = shell_command_positions(tokens), [], [], [], []
-    for index, token in enumerate(tokens):
-        raw, start, end = token[0], token[2], token[3]
-        if raw in {'(', ')'} or start in positions and raw in SHELL_GROUP_OPEN | SHELL_GROUP_CLOSE:
-            if raw in SHELL_GROUP_OPEN:
-                openers.append((start, end))
-            elif openers:
-                groups.append((*openers.pop(), start, end))
-        before = tokens[index - 1][0] if index and tokens[index - 1][3] == start else ''
-        after = tokens[index + 1][0] if index + 1 < len(tokens) and tokens[index + 1][2] == end else ''
-        if (raw == ';' or raw == '\n' and not (current and current[-1][0] == '|')
-                or raw == '|' and '|' in {before, after}
-                or raw == '&' and before not in {'<', '>', '|'} and after != '>'):
-            if current:
-                pipelines.append(current)
-            current = []
-        elif raw != '\n':
-            current.append(token)
-    return (pipelines + [current] if current else pipelines), groups
-
-
-def rough_pipelines(text):
-    """Yield (start, end, words) for each pipeline of shell text that the lexer cannot read; the words lose quotes."""
-    start, depth = 0, 0
-    for match in [*re.finditer(r'\|[ \t]*\n|[()]|&&|\|\||(?<![<>|&])&(?![>&])|[;\n]', text), None]:
-        if match and match[0] in {'(', ')'}:
-            depth = max(0, depth + (1 if match[0] == '(' else -1))
-        elif not match or not depth and not re.fullmatch(r'\|[ \t]*\n', match[0]):
-            end = match.start() if match else len(text)
-            yield start, end, re.split(r'[\s|()<>`]+', re.sub(r"""['"\\]""", '', text[start:end]))
-            start = match.end() if match else len(text)
-
-
-def python_heredoc(command, depth=0, stdin=False):
-    """Whether a Python command reads a heredoc or here-string, or runs after a heredoc writes a loadable Python file.
-
-    The operator and the Python name share one pipeline. A compound command gives its own redirection and pipe input
-    to every command inside it, and its output to the pipeline after it. `stdin` marks shell text that reads a
-    heredoc. The operand of a `-…c…` or `-S` option, `eval` text, and a heredoc body that a shell or `source` reads
-    are checked again as shell text."""
-    if depth > 3:
-        raise ValueError('nested shell text')
-    if '<<' not in command and not stdin:
-        return False
-    kept, parts, _ = heredoc_parts(command)
-    kept = kept.replace('\\\n', '')
-    masked = literal_quotes_removed(kept)
-    redirects = [match.start() for match in re.finditer('<<', masked)]
-    # Bodies follow the order of their operators.
-    bodies = dict(zip((match.start() for match in re.finditer(r'(?<!<)<<(?!<)', masked)), (body for _, _, body in parts)))
-    try:
-        tokens = shell_raw_words(kept)
-        positions, (pipelines, groups) = shell_command_positions(tokens), shell_pipelines(tokens)
-        pipelines = [(pipeline[0][2], pipeline[-1][3],
-                      [(value, start in positions) for raw, value, start, _ in shell_without_redirections(pipeline)
-                       if raw not in {';', '&', '|', '(', ')', '`', '\n'}]) for pipeline in pipelines]
-    except ValueError:
-        pipelines, groups = [(start, end, [(word, True) for word in words])
-                             for start, end, words in rough_pipelines(kept)], []
-    loadable = False
-    for start, end, words in pipelines:
-        ranges = [(start, end)]
-        for open_start, open_end, close_start, close_end in groups:
-            if start < close_start and end > open_end:
-                ranges += [(next(a for a, b, _ in pipelines if a <= open_start < b), open_start),
-                           (close_end, next(b for a, b, _ in pipelines if a <= close_start < b))]
-            if start <= close_start and end > close_end:
-                ranges.append((open_end, close_start))
-        operator = stdin or any(a <= offset < b for offset in redirects for a, b in ranges)
-        read = [body for offset, body in bodies.items() if any(a <= offset < b for a, b in ranges)]
-        values = [value for value, _ in words]
-        names = {os.path.basename(value) for value in values}
-        operands = [values[index + 1] for index, word in enumerate(values[:-1])
-                    if re.fullmatch(r'-[A-Za-z]*c[A-Za-z]*|-S|--split-string', word)]
-        operands += [' '.join(values[index + 1:]) for index, word in enumerate(values) if word == 'eval']
-        readers = names & SHELL_INTERPRETERS or {value for value, command in words if command} & {'source', '.'}
-        if (any(python_heredoc(operand, depth + 1, operator) for operand in operands)
-                or readers and any(python_heredoc(body, depth + 1, True) for body in read)):
-            return True
-        if any(PYTHON_NAME.fullmatch(name) for name in names) or {'uv', 'run', '-'} <= names:
-            if operator or loadable:
-                return True
-        elif operator:
-            try:
-                loadable = loadable or any(os.path.splitext(value)[1] in {'.py', '.pth', '.so'}
-                                           for _, value, _ in writer_write_targets(kept[start:end]))
-            except ValueError:
-                # A heredoc inside a quoted substitution (`-m "$(cat <<'EOF'`) splits the word; it writes no file.
-                pass
-    return False
 
 
 def literal_ps_awk_filter(command):
@@ -1928,7 +1822,7 @@ def writer_gh_denial(command, depth=0, lexer_only=False):
 GRAPHQL_TOKEN = re.compile(r'''(?P<ignored>[ \t\r\n,''' + chr(0xFEFF) + r''']+|\#[^\x00-\x08\x0a-\x1f]*)|(?P<block>"""(?:\\"""|(?!"""|\\""")[^\x00-\x08\x0b\x0c\x0e-\x1f])*""")|(?P<string>(?!""")"(?:[^"\\\x00-\x08\x0a-\x1f]|\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4}))*")|(?P<name>[_A-Za-z][_0-9A-Za-z]*)|(?P<number>-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?(?![._0-9A-Za-z]))|(?P<punct>\.\.\.|[!$&():=@\[\]{|}])''')
 
 
-def graphql_read_document(document, required_variables=(), paginate=False):
+def graphql_read_document(document, required_variables=()):
     tokens, cursor = [], 0
     while cursor < len(document):
         match = GRAPHQL_TOKEN.match(document, cursor)
@@ -1987,79 +1881,8 @@ def graphql_read_document(document, required_variables=(), paginate=False):
             if cursor is None:
                 return False
     end = group(cursor, '{')
-    if end != len(tokens) or end <= cursor + 2 or not declared.issuperset(required_variables):
-        return False
-    if not paginate:
-        return True
+    return end == len(tokens) and end > cursor + 2 and declared.issuperset(required_variables)
 
-    # Skip nested groups so metadata must belong to the connection that uses the cursor.
-    def direct_items(start, stop):
-        position = start + 1
-        while position < stop - 1:
-            yield position
-            kind, value = tokens[position]
-            position = group(position, value) if kind == 'punct' and value in '([{' else position + 1
-
-    def page_info_key(item):
-        return (tokens[item] == ('name', 'pageInfo')
-                and tokens[item - 1] not in (('punct', ':'), ('punct', '@'), ('punct', '...'))
-                and tokens[item - 2:item] != [('punct', '...'), ('name', 'on')])
-
-    cursor_argument = [('name', 'after'), ('punct', ':'), ('punct', '$'), ('name', 'endCursor')]
-    singular_parents = ['repository', 'pullRequest']
-    selection_names, parents = {}, []
-    page_info, bound_page_info, position = None, None, cursor + 1
-    while position < end - 1:
-        # gh looks up the response key across the whole result.
-        if page_info_key(position):
-            if page_info is not None:
-                return False
-            page_info = position
-        if tokens[position] == ('punct', '{'):
-            parents.append(selection_names.get(position))
-        elif tokens[position] == ('punct', '}'):
-            parents.pop()
-        if tokens[position] != ('punct', '('):
-            position += 1
-            continue
-        arguments = position
-        position = group(arguments, '(')
-        kind, field = tokens[arguments - 1]
-        if kind != 'name' or tokens[arguments - 2] == ('punct', '@'):
-            continue
-        cursor_count = sum(tokens[item:item + 4] == cursor_argument for item in direct_items(arguments, position))
-        # A single selection under a list can return several cursors.
-        if cursor_count and (cursor_count != 1 or bound_page_info is not None
-                             or parents != singular_parents or field != 'reviewThreads'):
-            return False
-        if not cursor_count and field not in singular_parents:
-            continue
-        selection = position
-        while tokens[selection] == ('punct', '@'):
-            if tokens[selection + 1][0] != 'name':
-                return False
-            selection = optional_arguments(selection + 2)
-        if not cursor_count:
-            if tokens[selection] == ('punct', '{'):
-                selection_names[selection] = field
-            continue
-        selection_end = group(selection, '{')
-        if selection_end is None:
-            return False
-        for item in direct_items(selection, selection_end):
-            if not page_info_key(item) or tokens[item + 1] != ('punct', '{'):
-                continue
-            fields = {tokens[field][1] for field in direct_items(item + 1, group(item + 1, '{'))
-                      if tokens[field][0] == 'name' and tokens[field - 1] not in (
-                          ('punct', ':'), ('punct', '@'), ('punct', '...'))
-                      and (tokens[field + 1][0] == 'name' or tokens[field + 1] in (
-                          ('punct', '}'), ('punct', '...')))}
-            if {'hasNextPage', 'endCursor'} <= fields:
-                bound_page_info = item
-                break
-        else:
-            return False
-    return bound_page_info is not None and page_info == bound_page_info
 
 
 def review_data_segment(words):
@@ -2120,78 +1943,6 @@ def hidden_gh_api_calls(text):
     return max(counts)
 
 
-def text_search_only(command):
-    """True when every segment is a plain text reader with no substitution, heredoc or redirect."""
-    if re.search(r'\$\(|`|<<|>|<\(', command):
-        return False
-    # sed, sort and uniq are absent: sed and sort options can run programs, and sed and uniq can write files.
-    readers = {'grep', 'egrep', 'fgrep', 'rg', 'awk', 'head', 'tail', 'cat', 'wc', 'cut'}
-    try:
-        lexer = shlex.shlex(command, posix=True, punctuation_chars=';&|\n()')
-        lexer.whitespace, lexer.whitespace_split, lexer.commenters = ' \t\r', True, ''
-        segments, words = [], []
-        for token in lexer:
-            if token and all(char in ';&|\n' for char in token):
-                segments.append(words)
-                words = []
-            else:
-                words.append(token)
-        segments.append(words)
-    except ValueError:
-        return False
-    # An unquoted expansion could add an option such as `--pre`, so only single-quoted text may hold `$`.
-    if '$' in outside_single_quotes(command):
-        return False
-    for words in filter(None, segments):
-        if any(char in word for word in words for char in '()'):
-            return False
-        # Read-only Git and GitHub CLI views print text and start no other program.
-        program = ('git grep' if words[:2] == ['git', 'grep']
-                   else 'gh pr' if words[:3] in (['gh', 'pr', 'diff'], ['gh', 'pr', 'view']) else words[0])
-        if (program not in readers | set(READER_OPTIONS)
-                or program == 'awk' and any(token in word for word in words
-                                            for token in ('system', 'getline', '|', '>'))
-                or not reader_options_known(program, words[len(program.split()) + (program == 'gh pr'):])):
-            return False
-    return True
-
-
-# Long options that start no program and write no file. An option outside the set, including any GNU
-# abbreviation of a listed one, makes the command something other than a text search.
-READER_OPTIONS = {
-    'rg': ({'--line-number', '--ignore-case', '--smart-case', '--case-sensitive', '--files-with-matches',
-            '--files-without-match', '--count', '--count-matches', '--word-regexp', '--fixed-strings', '--regexp',
-            '--glob', '--iglob', '--type', '--type-not', '--hidden', '--no-ignore', '--context', '--after-context',
-            '--before-context', '--invert-match', '--max-count', '--max-depth', '--no-heading', '--heading',
-            '--with-filename', '--no-filename', '--multiline', '--only-matching', '--files', '--color', '--json',
-            '--column', '--no-messages', '--vimgrep', '--null', '--trim', '--sort'}, 'z'),
-    'git grep': ({'--line-number', '--ignore-case', '--word-regexp', '--fixed-strings', '--extended-regexp',
-                  '--basic-regexp', '--perl-regexp', '--files-with-matches', '--files-without-match', '--name-only',
-                  '--count', '--cached', '--untracked', '--no-index', '--invert-match', '--max-depth', '--context',
-                  '--after-context', '--before-context', '--function-context', '--show-function', '--heading',
-                  '--break', '--full-name', '--null', '--only-matching', '--quiet', '--all-match', '--and', '--or',
-                  '--not', '--color', '--no-color', '--column', '--recurse-submodules'}, 'O'),
-    'gh pr': ({'--repo', '--json', '--jq', '--template', '--comments', '--name-only', '--patch', '--color'}, 'w'),
-}
-
-
-def reader_options_known(program, words):
-    """True when every option of a text reader is known to start no program and write no file."""
-    if program not in READER_OPTIONS:
-        return True
-    long_options, unsafe_letters = READER_OPTIONS[program]
-    # Every word is checked: `--` can be the value of an option such as `-e`, so it never ends the scan.
-    # An operand that only looks like an option is denied too, which errs toward refusal.
-    for word in words:
-        if word == '--':
-            continue
-        if word.startswith('--') and word.split('=', 1)[0] not in long_options:
-            return False
-        if re.match(r'-[^-]', word) and any(letter in word for letter in unsafe_letters):
-            return False
-    return True
-
-
 # shortcut: the hook cannot read a script that `. ./x.sh`, `source`, `bash x.sh` or python runs, including one a heredoc wrote;
 # agent context covers that case, since a block would refuse ordinary script runs. Upgrade only if such a bypass is seen live.
 def could_build_api_call(command):
@@ -2226,12 +1977,12 @@ def obfuscated_shell(command):
 
 
 # A plain quote or parse failure proceeds when its text can neither call the GitHub API nor build a call.
-PLAIN_UNREAD_REASONS = ('unparsed shell syntax rule: ', 'ambiguous shell quote pattern')
+PLAIN_UNREAD_REASONS = ('unparsed shell syntax rule: ',)
 # Scan reasons that only say the scan could not read a call; an obfuscation detector's reason stays a refusal.
-SCAN_UNREAD_REASONS = PLAIN_UNREAD_REASONS + ('review-thread guard parse failure', 'shell runner names gh',
+SCAN_UNREAD_REASONS = PLAIN_UNREAD_REASONS + ('GitHub API command parse failure', 'shell runner names gh',
                                               'opaque GraphQL query', 'GitHub API outside gh')
-THREAD_WRITE_REASONS = ('raw review-thread mutation', 'gh api write outside the helper',
-                        'REST review-comment write or opaque endpoint')
+API_WRITE_REASONS = ('GitHub API write may carry a merge comment', 'opaque GitHub API endpoint',
+                     'repository ruleset write requires the registered CoC session')
 # Owner Input 6cd77eb8 (2026-12-06): only the registered CoC session creates and edits repository rulesets.
 COC_RUNTIME = Path('/var/ops/CoC/runtime.json')
 
@@ -2360,8 +2111,6 @@ def api_read_calls(command, depth=0):
     return calls, reads
 
 
-# `unresolveReviewThread` contains `resolveReviewThread`.
-THREAD_MUTATIONS = ('addpullrequestreviewthreadreply', 'addpullrequestreviewcomment', 'resolvereviewthread')
 # Words that can stand before a segment's command word.
 COMMAND_PREFIXES = ('!', '{', 'time', 'if', 'then', 'else', 'elif', 'do', 'while', 'until', 'exec', 'command',
                     'builtin', 'nohup', 'env')
@@ -2397,21 +2146,16 @@ def literal_gh_subcommands(command):
     return True
 
 
-def thread_write_hard(command, reason):
+def opaque_api_write_denial(command, reason):
     """Return the refusal reason for text the scan could not read, or None when it shows no write."""
     text = re.sub(r'''['"\\]''', '', command.replace('\\\n', '')).casefold()
-    if any(name in text for name in THREAD_MUTATIONS) or re.search(r'comments/\S*/replies', text):
-        return 'raw review-thread mutation'
     method = re.search(r'(?:^|\s)(?:-x|--method|--request)(?:\s*|=)(?:post|patch|put|delete)\b', text)
     fields = (not re.search(r'(?:-x|--method|--request)(?:\s*|=)(?:get|head)\b', text)
               and re.search(r'(?:^|\s)(?:-f|--field|--raw-field|--input|-d|--data[a-z-]*)(?:\s|=)', text))
     if not api_call_visible(command):
-        # `pulls/<n>/comments` creates a review comment or a reply; `pulls/comments/<id>` edits or deletes one.
-        if re.search(r'pulls/(?:[^/\s]+/)?comments\b', text) and (method or fields):
-            return 'REST review-comment write or opaque endpoint'
         return None
     if re.search(r'\bmutation\b', text) or method or 'graphql' not in text and fields:
-        return 'gh api write outside the helper'
+        return 'GitHub API write may carry a merge comment'
     # A call with no write signal proceeds only when each gh api call the shell words show parses as a known read.
     calls, reads = api_read_calls(command)
     if (reads and calls >= len(re.findall(r'\bgh[\s,]+api\b', text)) > 0 and 'api.github.com' not in text
@@ -2421,7 +2165,7 @@ def thread_write_hard(command, reason):
             'expansion, as in gh api "repos/o/r/pulls/$N"')
 
 
-def review_thread_denial(command, data_mode=False, rulesets=False):
+def api_merge_comment_denial(command, data_mode=False, rulesets=False):
     if read_only_shell(command) or literal_search_shell(command):
         return None
     if '$' not in command and re.fullmatch(
@@ -2431,26 +2175,15 @@ def review_thread_denial(command, data_mode=False, rulesets=False):
     normalized = re.sub(r'''['"\\]''', '', command).casefold()
     shell_text, body_text = quoted_heredoc_shell(command)
     if re.search(r'\bgh\b', normalized) and '`' in outside_single_quotes(shell_text):
-        return 'review-thread guard parse failure'
-    # shortcut: mask only the first literal PR body path; use shell token offsets if later segments need it.
-    body_file = re.match(r'[ \t]*gh[ \t]+pr[ \t]+edit[ \t]+[1-9][0-9]*[ \t]+--body-file[ \t]+'
-                         r'''([\w./-]+|'[\w./-]+'|"[\w./-]+")(?=[ \t\n;&|]|$)''', command)
-    mutation_text = normalized
-    if body_file:
-        masked = command[:body_file.start(1)] + '_' + command[body_file.end(1):]
-        mutation_text = re.sub(r'''['"\\]''', '', masked).casefold()
-    # Mutation names inside a pure text search are data; any other command keeps the refusal.
-    if ((any(name in mutation_text for name in THREAD_MUTATIONS) or re.search(r'comments/\S*/replies', mutation_text))
-            and not text_search_only(command)):
-        return 'raw review-thread mutation'
+        return 'GitHub API command parse failure'
     scan_text = cat_heredoc_data(command)
     if scan_text == command and shell_text != command:
         # A program can still run a quoted body, so its GitHub API calls and review-comment writes stay refused.
-        reason = thread_write_hard(body_text, 'GitHub API call in heredoc text')
+        reason = opaque_api_write_denial(body_text, 'GitHub API call in heredoc text')
         if reason:
             return reason
         scan_text = shell_text
-    return review_thread_scan(scan_text, normalized, data_mode, rulesets)
+    return api_merge_comment_scan(scan_text, normalized, data_mode, rulesets)
 
 
 PR_METADATA_READ = re.compile(
@@ -2478,7 +2211,7 @@ def literal_pr_metadata_inspection(command):
         for read, segment in zip(reads, segments))
 
 
-def review_thread_scan(command, normalized, data_mode, rulesets):
+def api_merge_comment_scan(command, normalized, data_mode, rulesets):
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars=';&|\n()')
         lexer.whitespace = ' \t\r'
@@ -2550,7 +2283,7 @@ def review_thread_scan(command, normalized, data_mode, rulesets):
             if any(gh_word(token) for token in re.split(r'[\s;&|()<>`]+', text)):
                 api_calls = hidden_gh_api_calls(text)
                 argument_data = data_command and position > 0 and not api_calls
-                reason = review_thread_denial(text if argument_data else value, data_mode=argument_data, rulesets=rulesets)
+                reason = api_merge_comment_denial(text if argument_data else value, data_mode=argument_data, rulesets=rulesets)
                 if reason == 'unparsed shell syntax rule: No closing quotation' and (
                         position > 0 and words[0][1] == 'grep' and '"' in value and not api_calls
                         and re.fullmatch(r"'[^']*'", raw)
@@ -2570,35 +2303,35 @@ def review_thread_scan(command, normalized, data_mode, rulesets):
                 continue
             command_words.append((value, raw))
         if skip_target and names_gh:
-            return 'review-thread guard parse failure'
+            return 'GitHub API command parse failure'
         words = command_words
         # The parse resolved plain quotes here, so only expansion text keeps its raw form.
         for index, (value, _) in enumerate(words):
             if os.path.basename(value) == 'gh' and gh_subcommand([
                     raw if re.search(r'[$`~*?\[{]', outside_single_quotes(raw)) else later
                     for later, raw in words[index + 1:]]) is None:
-                return 'review-thread guard parse failure'
+                return 'GitHub API command parse failure'
         if any(os.path.basename(value) == 'gh' for value, _ in words) and any(
                 re.search(r'[*?\[]|\{[^}]*?(?:,|\.\.)[^}]*\}',
                           re.sub(r'''('([^']*)'|"(?:\\.|[^"\\])*")''', '', raw))
                 or re.search(r'''\$['"]''', outside_single_quotes(raw))
                 for _, raw in words):
-            return 'review-thread guard parse failure'
+            return 'GitHub API command parse failure'
         calls = [index for index, (value, _) in enumerate(words)
                  if os.path.basename(value) == 'gh' and index + 1 < len(words) and words[index + 1][0] == 'api']
         text = re.sub(r'''['"\\]''', '', ' '.join(raw for _, raw in words))
         # The recursive pass above already checked gh api calls inside quoted words.
         nested = sum(hidden_gh_api_calls(re.sub(r'''['"\\]''', '', value)) for value, raw in words if value != raw)
         if hidden_gh_api_calls(text) > len(calls) + nested:
-            return 'review-thread guard parse failure'
+            return 'GitHub API command parse failure'
         text = text.casefold()
         for index, (value, raw) in enumerate(words):
             if (os.path.basename(value) == 'gh' or os.path.basename(re.sub(r'''['"\\]''', '', raw)) == 'gh') and any(
                     os.path.basename(previous) in ('xargs', 'parallel')
                     or previous in ('-exec', '-execdir', '-ok', '-okdir') for previous, _ in words[:index]):
-                return 'review-thread guard parse failure'
-        if ('api.github.com' in normalized and any(marker in normalized for marker in ('graphql', 'pulls', '%'))
-                and any(marker in text for marker in ('api.github.com', 'graphql', 'pulls', '%'))):
+                return 'GitHub API command parse failure'
+        if ('api.github.com' in normalized and any(marker in normalized for marker in ('graphql', 'pulls', 'issues', 'comments', '%'))
+                and any(marker in text for marker in ('api.github.com', 'graphql', 'pulls', 'issues', 'comments', '%'))):
             first = 0
             while first < len(words) and re.match(r'[A-Za-z_]\w*=', words[first][0]):
                 first += 1
@@ -2612,15 +2345,15 @@ def review_thread_scan(command, normalized, data_mode, rulesets):
         for index in calls:
             if any(os.path.basename(value) in ('xargs', 'parallel') or value in ('-exec', '-execdir', '-ok', '-okdir')
                    for value, _ in words[:index]):
-                return 'review-thread guard parse failure'
+                return 'GitHub API command parse failure'
             endpoint, methods, query, inputs = None, [], None, False
             arguments = words[index + 2:]
             if any('$' in re.sub(r'''('([^']*)'|"(?:\\.|[^"\\])*")''', '', raw)
                    for _, raw in arguments):
-                return 'review-thread guard parse failure'
+                return 'GitHub API command parse failure'
             cursor, parsed, options = 0, True, True
             static_read, field_count, document = True, 0, None
-            scalar_fields, paginate = set(), False
+            scalar_fields = set()
             query_fields, field_mutation = 0, False
             expanded_values = set()
             value_options = {'-H', '-X', '-f', '-F', '-q', '-t', '-p', '--method', '--field', '--raw-field',
@@ -2693,7 +2426,6 @@ def review_thread_scan(command, normalized, data_mode, rulesets):
                             scalar_fields.add(name)
                 elif options and (value in switches or option is None and value.startswith('-i')):
                     static_read = static_read and value in ('-i', '--include', '--silent', '--paginate')
-                    paginate = paginate or value == '--paginate'
                 elif options and value.startswith('-') or endpoint is not None:
                     parsed = False
                 else:
@@ -2706,11 +2438,11 @@ def review_thread_scan(command, normalized, data_mode, rulesets):
                 if any(re.match(r'-(?!-)[^\s]*[fFX]', value)
                        or value.startswith(('--field', '--raw-field', '--input', '--method'))
                        or '$' in outside_single_quotes(raw) for value, raw in arguments):
-                    return 'review-thread guard parse failure'
+                    return 'GitHub API command parse failure'
                 continue
             if any('$' in outside_single_quotes(raw) and position not in expanded_values
                    for position, (_, raw) in enumerate(arguments)):
-                return 'review-thread guard parse failure'
+                return 'GitHub API command parse failure'
             raw_endpoint = endpoint or ''
             full_url = '://' in raw_endpoint
             host = None
@@ -2732,66 +2464,40 @@ def review_thread_scan(command, normalized, data_mode, rulesets):
             if any(placeholder not in ('{owner}', '{repo}')
                    for placeholder in re.findall(r'\{[^}]*\}', raw_endpoint)):
                 visible = False
-            if write and (not visible or full_url and host != 'api.github.com'
-                          or re.search(r'(?:^|/)pulls/[^/]+/comments(?:/|$)', route)):
-                return 'REST review-comment write or opaque endpoint'
+            if write and (not visible or full_url and host != 'api.github.com'):
+                return 'opaque GitHub API endpoint'
             # The CoC session creates (POST) or edits (PUT) a repository ruleset with one literal call.
             ruleset = re.fullmatch(r'/?repos/[A-Za-z0-9_-][A-Za-z0-9_.-]*/(?!\.{1,2}/)[A-Za-z0-9_.-]+/rulesets(/[1-9][0-9]*)?',
                                    raw_endpoint)
             method = methods[-1] if methods else ('POST' if field_count else 'GET')
-            if (rulesets and ruleset and (method, bool(ruleset[1])) in (('POST', False), ('PUT', True))
-                    and len(set(methods)) <= 1 and visible and not full_url
-                    and not any(unresolved_shell_word(raw) for _, raw in arguments)):
+            if write and (ruleset or re.search(r'(?:^|/)branches/[^/]+/protection(?:/|$)', route)):
+                if (rulesets and ruleset and (method, bool(ruleset[1])) in (('POST', False), ('PUT', True))
+                        and len(set(methods)) <= 1 and visible and not full_url
+                        and not any(unresolved_shell_word(raw) for _, raw in arguments)):
+                    continue
+                return 'repository ruleset write requires the registered CoC session'
+            if write and re.fullmatch(r'repos/[^/]+/[^/]+/pulls/[^/]+/comments/[^/]+/replies', route):
+                bodies = [value[5:] for value, raw in arguments if value.startswith('body=')
+                          and not unresolved_shell_word(raw)]
+                if field_count == len(bodies) == 1 and not inputs and not MERGE_LINE.search(bodies[0]):
+                    continue
+            if route == 'graphql' and not inputs and query_fields == 1 and document and re.fullmatch(
+                    r'\s*mutation(?:\s*\([^{}]*\))?\s*\{\s*(?:un)?resolveReviewThread\s*\([^{}]*?(?:\{[^{}]*\}[^{}]*?)?\)\s*'
+                    r'\{\s*thread\s*\{\s*isResolved\s*\}\s*\}\s*\}\s*', document, re.I):
                 continue
-            required_variables = scalar_fields | {'endCursor'} if paginate else scalar_fields
             if (static_read and endpoint == 'graphql' and document is not None
                     and not any('$' in outside_single_quotes(raw) for _, raw in arguments)
-                    and graphql_read_document(document, required_variables, paginate=paginate)):
+                    and graphql_read_document(document, scalar_fields)):
                 continue
             # One literal GraphQL document that is not a mutation reads; gh sends every GraphQL call as POST.
             # No field may carry the word mutation, since gh can send a later field as the document.
-            # A paginated review-thread read must pass the stricter check above, so no thread page goes missing.
             if (route == 'graphql' and document is not None and not inputs and query_fields == 1
-                    and not (paginate and 'reviewthreads' in document.casefold())
                     and not field_mutation and all(method == 'POST' for method in methods)
                     and re.match(r'\s*(?:query\b|\{)', re.sub(r'#[^\n]*', '', document))):
                 continue
             if method not in ('GET', 'HEAD'):
-                return 'gh api write outside the helper'
+                return 'GitHub API write may carry a merge comment'
     return None
-
-
-# In this literal Git read, the only dollar signs belong to the single-quoted pattern.
-LITERAL_GIT_GREP_ANCHOR = re.compile(
-    r"[ \t]*git(?:[ \t]+-C[ \t]+(?!-)[\w./-]+)*[ \t]+grep"
-    r"(?:[ \t]+-[nilwEFvzc]+)*[ \t]+'(?!-)[^'\x00\r\n]*\$'"
-    r"(?:[ \t]+(?!-)[\w./-]+)*(?:[ \t]+--(?:[ \t]+[\w./-]+)*)?[ \t]*\n?")
-
-
-# Match the wrapper as well as the pipeline so incomplete shell syntax keeps the fallback.
-LITERAL_GIT_COUNT_COMMAND = re.compile(
-    r'[ \t]*(?:cd[ \t]+(?!-)[A-Za-z0-9_./-]+[ \t]+&&[ \t]+)?'
-    r'echo[ \t]+"(?:[A-Za-z0-9_ .-]+:[ \t]+)?\$\([ \t]*git[ \t]+ls-tree[ \t]+-r[ \t]+--name-only'
-    r'[ \t]+[A-Za-z0-9_][A-Za-z0-9_./-]*[ \t]+--[ \t]+[A-Za-z0-9_./-]+'
-    r'''[ \t]*\|[ \t]*grep[ \t]+-c[ \t]+'(?!-)(?:[A-Za-z0-9_./-]|\\\.)+\$'[ \t]*\)"[ \t]*\n?''')
-
-
-def pr_comment_body_removed(command):
-    """Mask the quoted body of one complete top-level PR comment for the thread guard."""
-    # shortcut: omit escaped apostrophes in ANSI-C quotes until the shell dialect is known.
-    match = re.fullmatch(
-        r'([ \t]*gh[ \t]+pr[ \t]+comment[ \t]+'
-        r'(?:https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/pull/)?[1-9][0-9]*[ \t]+--body[ \t]+)'
-        r'''(\$'(?:[^'\\\x00]|\\[\\nrt])*'|'[^'\x00]*'|"(?:[^"$`\\!\x00]|\\["$`\\])*")[ \t]*\n?''',
-        command)
-    if not match:
-        return command
-    # A blank body can lead to interactive input.
-    literal = match[2]
-    body = literal.removeprefix('$')[1:-1]
-    if literal.startswith('$'):
-        body = re.sub(r'\\[nrt]', '', body)
-    return match[1] + "'body'" if body.strip() else command
 
 
 WATCH_CHECKS = Path(__file__).resolve().parents[1] / 'skills/ship/scripts/watch-checks.sh'
@@ -2810,7 +2516,7 @@ COMMENT_OPTIONS = {'--body': 'b', '--body-file': 'F', '--repo': 'R'}
 # shortcut: a text scan, so an inline body from a variable set in an earlier call passes; a same-command
 # substitution or assignment runs the check. A body file is read only in a lone command; a copy, `mv` or other
 # step runs the check instead.
-# Upgrade to a merge-bot check on GitHub. `gh api` comment writes are refused by the review-thread guard.
+# Upgrade to a merge-bot check on GitHub. The API guard covers opaque comment writes.
 def merge_comment_targets(command):
     """Return the PR word and `--repo` value of each gh comment write whose body is or can be `/merge`."""
     folded = re.sub(r'''['"\\]''', '', command).casefold()
@@ -2934,6 +2640,26 @@ def pin_only_conflict(repo, base, head, cwd):
     except (OSError, subprocess.SubprocessError):
         return None
     return pin if merged.returncode == 1 and merged.stdout.splitlines()[1:] == [pin] else None
+
+
+def merge_comment_api_denial(command, data):
+    """Keep API comment writes and the owner ruleset route behind their gates."""
+    reason = api_merge_comment_denial(command, rulesets=coc_session(data))
+    if reason in API_WRITE_REASONS:
+        return reason
+    if reason:
+        hard = opaque_api_write_denial(command, reason)
+        if hard:
+            return hard
+        if (reason.startswith(PLAIN_UNREAD_REASONS) and not obfuscated_shell(command)
+                and literal_gh_subcommands(command) or not could_build_api_call(command)
+                or reason.startswith(SCAN_UNREAD_REASONS) and api_call_visible(command)):
+            return None
+        if api_call_visible(command) or obfuscated_shell(command) and '/merge' in command.casefold():
+            return reason
+    if obfuscated_shell(command) and '/merge' in command.casefold():
+        return MERGE_UNPARSED
+    return None
 
 
 def merge_comment_denial(command, cwd=None):
@@ -3122,15 +2848,6 @@ def merge_lock_denial(command, cwd):
     return None
 
 
-def thread_command_config(command):
-    normalized = re.sub(r'''['"\\]''', '', command.replace('\\\n', ''))
-    for match in re.finditer(r'[^\s;&|(){}]+', normalized):
-        word = match[0]
-        if 'git_config' in word.casefold() and tuple(word.split('=', 1)) not in WRITER_VALUE_ALLOWLIST:
-            return True
-    return False
-
-
 def custody_normalized(value):
     value = value.casefold().translate(str.maketrans('', '', "\"'\\"))
     return re.sub(r'/\.(?=/|$)', '', re.sub(r'/+', '/', value))
@@ -3285,27 +3002,39 @@ def row_reanchor_gate(data, command):
     form = ('python3 -I ' + tool
             + ' --row-file <abs> --row-id <id> --subject <rel> --base <ref> --head <ref> [--restoration <commit>]'
             + ' [--pairs <abs> --pairs-sha256 <hex>] [--adapt <abs> --adapt-sha256 <hex>] [--receipt-dir <abs>]')
-    reason = ('Row re-anchor gate requires exactly `' + form + '`, where `--adapt` excludes `--restoration` and `--pairs`, '
-              'and a matching driver-written row-reanchor admission record. ')
-    word = r'[A-Za-z0-9_./:@+,-]+'
-    # A restoration commit never starts with `-`, so an option name cannot stand in for it.
-    match = re.fullmatch(r'python3 -I (' + word + r') --row-file (' + word + r') --row-id (' + word
-                         + r') --subject (' + word + r') --base (' + word + r') --head (' + word
-                         + r')(?:(?: --restoration (?!-)' + word + r')?(?: --pairs (' + word
-                         + r') --pairs-sha256 ([0-9a-f]{64}))?| --adapt (' + word
-                         + r') --adapt-sha256 ([0-9a-f]{64}))(?: --receipt-dir (' + word + r'))?', command)
-    if not role(data, 'writer') or not match or match[1] != tool:
+    reason = ('Row re-anchor gate requires one literal invocation: `' + form + '`, where `--adapt` excludes '
+              '`--restoration` and `--pairs`, and a matching driver-written row-reanchor admission record. ')
+    if not role(data, 'writer') or not re.fullmatch(r'[A-Za-z0-9_./:@+,-]+(?: +[A-Za-z0-9_./:@+,-]+)*', command):
         deny(reason)
+    exe, *arguments = command.split()
+    if exe != 'python3' or arguments[:2] != ['-I', tool]:
+        deny(reason)
+    required = {'row-file', 'row-id', 'subject', 'base', 'head'}
+    optional = {'restoration', 'pairs', 'pairs-sha256', 'adapt', 'adapt-sha256', 'receipt-dir'}
+    args = {}
+    for flag, value in zip(arguments[2::2], arguments[3::2]):
+        key = flag.removeprefix('--')
+        if flag != '--' + key or key not in required | optional or key in args or value.startswith('-'):
+            deny(reason)
+        args[key] = value
+    if (len(arguments) != 2 + 2 * len(args) or required - args.keys()
+            or 'adapt' in args and {'restoration', 'pairs'} & args.keys()):
+        deny(reason)
+    for name in ('pairs', 'adapt'):
+        digest = args.get(name + '-sha256')
+        if (name in args) != (digest is not None) or digest is not None and not re.fullmatch('[0-9a-f]{64}', digest):
+            deny(reason)
     fields, unmet = row_record(data, 'row-reanchor')
     if fields is None:
         deny(reason + unmet)
     target = fields.get('row_file')
-    if not protected_row_path(target) or target != match[2] or fields.get('row_id') != match[3]:
+    if not protected_row_path(target) or target != args['row-file'] or fields.get('row_id') != args['row-id']:
         deny(reason + unmet + '`row_file` and `row_id` match the canonical protected path and row ID.')
-    if not regular_file(target) or match[4].startswith('/') or '..' in match[4].split('/'):
+    if not regular_file(target) or args['subject'].startswith('/') or '..' in args['subject'].split('/'):
         deny(reason + unmet + 'the row file is regular and the subject is repository-relative.')
-    pairs, adapt, receipt = match[7], match[9], match[11]
-    for option, name, path, digest in (('pairs', 'pair file', pairs, match[8]), ('adapt', 'adapt packet', adapt, match[10])):
+    pairs, adapt, receipt = map(args.get, ('pairs', 'adapt', 'receipt-dir'))
+    for option, name, path in (('pairs', 'pair file', pairs), ('adapt', 'adapt packet', adapt)):
+        digest = args.get(option + '-sha256')
         if any((key in fields) != (path is not None) or fields.get(key) != value
                for key, value in ((option, path), (option + '_sha256', digest))):
             deny(reason + unmet + f"`{option}` and `{option}_sha256` equal the command's {name} and SHA-256, "
@@ -3455,19 +3184,14 @@ def checks(data):
                                  'the driver may grant it or run the step itself.')
             try:
                 command = tin.get('command', '')
-                if any(char.isspace() and char not in ' \t\n' for char in command):
-                    deny(classifier_reason + ' Rule: line separator rule.')
-                if python_heredoc(command):
-                    deny(classifier_reason + ' Rule: Python heredoc rule. Write the script to a file under the '
-                         'workspace `.scratch` directory with the Write tool, then run it with `python3 -I <file>`.')
                 # Publish words inside a quoted `cat` heredoc are file text; every executable part keeps the scan.
                 file_text_removed = cat_heredoc_data(command)
                 reason = git_push(command)
                 if reason:
                     deny(publication_reason + ' Rule: ' + reason + '.')
-                match = WRITER_BASH.search(file_text_removed)
+                match = WRITER_PUBLICATION.search(file_text_removed)
                 if match:
-                    deny(publication_reason + ' Rule: WRITER_BASH ' + repr(match[2].strip()) + '.')
+                    deny(publication_reason + ' Rule: writer deploy or publish rule: ' + repr(match[2].strip()) + '.')
                 names_gh = re.search(r'\bgh\b', writer_trigger_text(file_text_removed))
                 github_reason = writer_gh_denial(file_text_removed)
                 if names_gh and github_reason:
@@ -3506,67 +3230,12 @@ def checks(data):
         reason = merge_lock_denial(str(tin.get('command', '')), data.get('cwd'))
         if reason:
             deny(reason)
-        try:
-            command = pr_comment_body_removed(tin.get('command', ''))
-            reason = review_thread_denial(command, rulesets=coc_session(data))
-            if reason is None:
-                separated = re.sub(r'''['"\\]''', ' ', command).casefold()
-                normalized = re.sub(r'''['"\\]''', '', command.replace('\\\n', '')).casefold()
-                if re.search(r'\bgh\b', separated) and not re.search(r'\bgh\b', normalized):
-                    reason = 'quote-joined gh word'
-                elif (re.search(r'(?<!<)<<(?!<)', command) and '\\\n' in command
-                      and (re.search(r'\bgh\b', separated) or re.search(r'\bgh\b', normalized))):
-                    reason = 'heredoc with line continuation'
-                elif thread_command_config(command):
-                    reason = 'git configuration token'
-                elif '--config-env' in command:
-                    reason = 'git configuration environment option'
-                elif ("$'" in command and (re.search(r'\b(?:gh|api)\b', separated)
-                                          or re.search(r'\b(?:gh|api)\b', normalized))
-                      and not LITERAL_GIT_GREP_ANCHOR.fullmatch(command)
-                      and "$'" in writer_quoted_grep_data(command)
-                      and not LITERAL_GIT_COUNT_COMMAND.fullmatch(command)):
-                    reason = 'ambiguous shell quote pattern'
-                elif any(re.search(r"\\[^tnr\\']", body) for body in re.findall(
-                        r"(?:^|[;&|(\n`]\s*|\bthen\s+|\bdo\s+)(?:\w+=\S*\s+)*\$'((?:[^'\\]|\\.)*)'", command)):
-                    reason = 'encoded ANSI-C command word'
-        except Exception as error:
-            reason = 'review-thread guard exception: ' + type(error).__name__
-        if reason and reason not in THREAD_WRITE_REASONS:
-            # A shape the scan could not read proceeds with a warning when its text shows no write, and either the scan
-            # only failed to read an API read, the failure is plain quote or parse text, or the text cannot build a call.
-            hard = thread_write_hard(command, reason)
-            if hard:
-                reason = hard
-            elif (reason.startswith(PLAIN_UNREAD_REASONS) and not obfuscated_shell(command)
-                  and literal_gh_subcommands(command) or not could_build_api_call(command)
-                  or reason.startswith(SCAN_UNREAD_REASONS) and api_call_visible(command)):
-                warn('S1', f'the review-thread guard could not read this command. Rule: {reason}. Reply to and '
-                           'resolve review threads only through `skills/babysit/scripts/thread_reply.py`.')
-                reason = None
-        if reason:
-            agent_type = data.get('agent_type') or ''
-            if role(data, 'writer'):
-                superior = 'your driver'
-            elif agent_type in ('driver', 'ship:driver') or role(data, 'driver'):
-                superior = 'your chief'
-            elif LEDGER_ROLES.match(agent_type):
-                superior = 'your coordinator'
-            else:
-                superior = 'the superior named in your brief'
-            deny("Ship replies to and resolves review threads only through `skills/babysit/scripts/thread_reply.py`, "
-                 "which first checks that the thread belongs to the PR's own repository and number. Rule: " + reason + '.'
-                 ' Keep the task. Report the blocked step and named rule to ' + superior + '.'
-                 + (' If the brief names no superior, report it here.' if superior == 'the superior named in your brief' else '')
-                 + ' Continue independent work within your authority.')
-        reason = merge_comment_denial(str(tin.get('command', '')), data.get('cwd'))
+        command = str(tin.get('command', ''))
+        reason = merge_comment_denial(command, data.get('cwd')) or merge_comment_api_denial(command, data)
         if reason:
             deny('Ship posts `/merge` only on a ready PR whose required checks are green at the current head. '
                  'Rule: ' + reason)
-    if LEDGER_ROLES.match(data.get('agent_type') or '') and (
-            tool in ('Read', 'Grep', 'Glob', 'LSP', 'WebFetch') or tool.startswith('mcp__')):
-        if tool.startswith('mcp__'):
-            deny('Reviewers cannot use mcp__ tools. Use Grep or Glob with an explicit path.')
+    if LEDGER_ROLES.match(data.get('agent_type') or '') and tool in ('Read', 'Grep', 'Glob', 'LSP', 'WebFetch'):
         try:
             protected = PROTECTED_ROW
             blocked = 'Reviewers cannot access explicit tests/mutation/ paths. Report the blocked scope to the coordinator.'
@@ -3599,8 +3268,6 @@ def checks(data):
                        for text in (url, posixpath.normpath(urllib.parse.urlsplit(url).path))):
                     deny(blocked)
                 return
-            unscoped = ('Reviewers must scope searches to an explicit path. '
-                        'Report failed or empty searches; never widen the scope.')
             private = ('Reviewers cannot read Claude Code data under the Claude config folder (~/.claude), such as '
                        'session transcripts and file history. Only CLAUDE.md, plugins/cache and plugins/marketplaces stay readable. '
                        'Report the blocked scope to the coordinator.')
@@ -3608,7 +3275,6 @@ def checks(data):
             def normalize(value):
                 return os.path.realpath(value)
 
-            home = normalize(str(Path.home()))
             cwd = normalize(data.get('cwd') or str(Path.cwd()))
             claude_dirs = {normalize(str(Path.home() / '.claude'))}
             if os.environ.get('CLAUDE_CONFIG_DIR'):
@@ -3636,15 +3302,23 @@ def checks(data):
                     if not isinstance(tin[field], str):
                         deny('Reviewers require string paths and globs.')
                     values.append(tin[field])
-            for path in paths:
-                if not canonical_row_path(path):
-                    deny('Reviewers must pass an exact absolute path: no `~`, `.` or `..` segment, repeated or '
-                         'trailing `/`, symlink, surrounding whitespace, or Unicode that is not in NFC form. '
-                         'Report the blocked scope to the coordinator.')
-            if any('.git' in path.casefold().split('/') for path in paths):
-                deny('Reviewers cannot access `.git` paths. Report the blocked scope to the coordinator.')
-            if any(claude_data(path) for path in paths):
-                deny(private)
+            def path_views(path):
+                expanded = os.path.join(cwd, os.path.expanduser(path))
+                return (expanded, os.path.abspath(expanded), normalize(expanded))
+
+            def check_private(path):
+                if '.git' in path.casefold().split('/'):
+                    deny('Reviewers cannot access `.git` paths. Report the blocked scope to the coordinator.')
+                if claude_data(path):
+                    deny(private)
+
+            views = [view for path in paths for view in path_views(path)]
+            for path in views:
+                check_private(path)
+            if any(path.startswith('~') or '..' in path.split('/') or path_views(path)[1] != path_views(path)[2]
+                   for path in paths):
+                deny('Reviewers must pass an exact absolute path to avoid ambiguous resolution of `~`, `..`, or a symlink. '
+                     'Report the blocked scope to the coordinator.')
 
             def row_admission():
                 """Return the unmet condition, or None when the driver admitted this exact row-file read."""
@@ -3667,16 +3341,13 @@ def checks(data):
 
             admitted = False
             # The typed name counts: a case-insensitive file system can hide the protected directory.
-            if any(re.search(protected, path, re.IGNORECASE) for path in paths):
+            if any(re.search(protected, path, re.IGNORECASE) for path in views):
                 unmet = row_admission()
                 if unmet:
                     deny(blocked + ' ' + unmet)
                 admitted = True
-            base = tin['path'] if tool in ('Grep', 'Glob') and 'path' in tin else cwd
+            base = path_views(tin['path'])[2] if tool in ('Grep', 'Glob') and 'path' in tin else cwd
             for glob in globs:
-                # The Grep tool splits on whitespace this check cannot mirror, so only printable ASCII passes.
-                if re.search(r'[^\x20-\x7e]', glob):
-                    deny(blocked + ' Reviewer globs cannot hold characters outside printable ASCII.')
                 for token in glob_pieces([glob]):
                     if re.search(r'(?:^|[{,!])[/~]|(?:^|[/{,!])\.\.(?:$|[/},])', token):
                         deny('Reviewers must pass globs relative to the search path: '
@@ -3685,23 +3356,10 @@ def checks(data):
                     if not token.startswith('!') and re.search(
                             protected, posixpath.normpath(posixpath.join(base, token)), re.IGNORECASE):
                         deny(blocked)
-            if tool == 'LSP' and (tin.get('operation') not in ('hover', 'documentSymbol') or 'filePath' not in tin):
-                deny('Reviewers may use LSP hover and documentSymbol on one explicit file only. '
-                     'Use Grep or Glob with an explicit path for other lookups.')
             if tool in ('Grep', 'Glob'):
-                def bounded(resolved):
-                    return not any(posixpath.commonpath((resolved, target)) == resolved
-                                   for target in ('/', home, cwd))
-
-                if 'path' not in tin or not bounded(tin['path']):
-                    deny(unscoped)
-                roots = [tin['path']]
-
-                deadline = time.monotonic() + 5
+                roots = [base]
                 seen, row_folders = set(), []
                 while roots:
-                    if time.monotonic() > deadline:
-                        deny('Reviewers must narrow the search scope: directory walk exceeds 5 seconds.')
                     directory = roots.pop()
                     if not admitted and re.search(protected, directory, re.IGNORECASE):
                         row_folders.append(directory)
@@ -3716,14 +3374,9 @@ def checks(data):
                     if not stat.S_ISDIR(status.st_mode) or identity in seen:
                         continue
                     seen.add(identity)
-                    if len(seen) > 20000:
-                        deny('Reviewers must narrow the search scope: directory walk exceeds 20000 directories.')
-                    entries = []
                     try:
-                        for entry in os.scandir(directory):
-                            entries.append(entry)
-                            if len(entries) % 256 == 0 and time.monotonic() > deadline:
-                                deny('Reviewers must narrow the search scope: directory walk exceeds 5 seconds.')
+                        with os.scandir(directory) as scan:
+                            entries = list(scan)
                     except FileNotFoundError:
                         continue
                     for entry in entries:
@@ -3736,13 +3389,11 @@ def checks(data):
                             continue
                         if entry.is_symlink():
                             target = os.path.realpath(entry.path)
-                            if not bounded(target):
-                                deny(unscoped)
                             roots.append(target)
                         elif entry.is_dir(follow_symlinks=False):
                             roots.append(entry.path)
                 if row_folders:
-                    reviewer_row_folders(tin, tool, globs, row_folders, blocked)
+                    reviewer_row_folders(base, tool, globs, row_folders, blocked)
         except Exception:
             deny('Reviewers cannot proceed when search scope validation fails. Report the blocked scope to the coordinator.')
 
@@ -3755,13 +3406,13 @@ def glob_pieces(globs):
     return [part for part in re.split(r'[\s,]+', ' '.join(globs)) if part]
 
 
-def reviewer_row_folders(tin, tool, globs, row_folders, blocked):
+def reviewer_row_folders(base, tool, globs, row_folders, blocked):
     """Keep row folders out of a reviewer Grep above them with a final exclusion glob; refuse other tools there."""
     # The Grep tool splits braces and whitespace by rules this check cannot mirror exactly, so above row folders
     # any brace or character outside printable ASCII is refused before the split.
     if any(re.search(r'[{}]|[^\x20-\x7e]', glob) for glob in globs):
         deny(blocked + ' Above row folders, reviewer globs cannot hold braces or characters outside printable ASCII.')
-    root = tin['path'].rstrip('/')
+    root = base.rstrip('/')
     # The exclusion glob is case-sensitive and relative to the search path, so it covers only plain, exact folders.
     exact = all(folder.startswith(root + '/') and os.path.realpath(folder) == folder
                 and re.search(r'(?:^|/)tests/mutation$', folder[len(root):]) for folder in row_folders)

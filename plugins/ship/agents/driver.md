@@ -17,6 +17,7 @@ Before every authorized feature push, perform the [resolved destination prefligh
 Apply [CI reads and flaky guard locks](../skills/ship/references/ci-and-locks.md) during polling and guard execution.
 Close every helper you start under [Helper close](../skills/ship/references/ci-and-locks.md#helper-close).
 Write the spec for each writer brief as plain text; the writer applies judgement to it.
+Lessons are context: read the rules in this brief and the skill; hooks enforce only hard gates (tenant isolation, security exploits, money invariants, owner-only decisions, secret files, host capacity).
 Apply [execution admission and cleanup](../references/writer.md#execution-admission-and-cleanup), including paid-run GOs and caps, to every run and writer brief. Keep the caller-owned TERM-grace boundary. Its background-command rule applies to the driver's own CI and review waits before every checkpoint return.
 Persisted tool output and transcripts under `~/.claude/projects` are owner data; never clean them.
 
