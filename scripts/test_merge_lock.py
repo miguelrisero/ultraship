@@ -22,6 +22,18 @@ spec.loader.exec_module(merge_lock)
 REPO, OLD, NEW, MERGED = 'acme/app', 'a' * 40, 'b' * 40, 'c' * 40
 GREEN = [('result', 'pass'), ('build', 'skipping')]
 PENDING, RED = [('result', 'pending'), ('build', 'pass')], [('result', 'fail'), ('build', 'pass')]
+# A run in another process: it holds its ticket and the lock until the test stops or kills it.
+OWNER = ('import importlib.util, sys, time\n'
+         "spec = importlib.util.spec_from_file_location('merge_lock', sys.argv[1])\n"
+         'merge_lock = importlib.util.module_from_spec(spec)\n'
+         'spec.loader.exec_module(merge_lock)\n'
+         "with merge_lock.host_lock('acme/app', 70):\n"
+         "    print('ready', flush=True)\n"
+         '    time.sleep(60)\n')
+
+
+class Interrupt(Exception):
+    """Ends a wait in a test."""
 
 
 class FakeGitHub:
@@ -263,31 +275,60 @@ class MergeLockTests(unittest.TestCase):
             self.assertIn(f'held by an unknown run; queue position {position}\n', out.getvalue())
         self.assertEqual(self.tickets(), [])
 
-    def test_a_ticket_of_a_dead_process_or_a_reused_pid_does_not_block_the_queue(self):
+    def test_a_ticket_keeps_its_place_while_its_file_lock_is_held_whatever_its_pid(self):
         self.lock.parent.mkdir()
-        child = subprocess.Popen([sys.executable, '-c', ''])  # a process that ends at once
+        child = subprocess.Popen([sys.executable, '-c', ''])  # its pid looks dead, as a pid of another namespace does
         child.wait()
-        own, start = os.getpid(), merge_lock.proc_start(os.getpid())
+        Path(f'{self.lock}.holder').write_text(json.dumps(
+            {'pr': 65, 'repo': REPO, 'pid': 4242, 'started': '2026-01-01T09:00:00Z'}))  # the last run, which ended
+        held, free = (Path(f'{self.lock}.{arrival:020d}-{child.pid}.ticket') for arrival in (1, 2))
+        for path, pr in ((held, 71), (free, 72)):
+            path.write_text(json.dumps({'pr': pr, 'repo': REPO, 'pid': child.pid, 'started': '2026-01-01T10:00:00Z'}))
+        with open(held) as owner, patch.object(merge_lock.time, 'sleep', side_effect=Interrupt), \
+                redirect_stdout(io.StringIO()) as out:
+            fcntl.flock(owner, fcntl.LOCK_EX)
+            self.assertEqual(merge_lock.queue(self.lock), [held])
+            self.assertEqual(self.tickets(), [held])
+            with self.assertRaises(Interrupt), merge_lock.host_lock(REPO, 66):
+                self.fail('the run passed a held ticket')
+        # The lock is free, so the wait line names the first ticket ahead, not the last run that held the lock.
+        self.assertEqual(out.getvalue(), f'waiting 0 min for the merge lock {self.lock}; held by PR 71 '
+                                         f'(pid {child.pid}, since 2026-01-01T10:00:00Z); queue position 2\n')
+        self.assertEqual(self.tickets(), [held])
 
-        def ticket(arrival, pid, proc_start):
-            path = Path(f'{self.lock}.{arrival:020d}-{pid}.ticket')
-            path.write_text(json.dumps({'pr': 60 + arrival, 'repo': REPO, 'pid': pid, 'proc_start': proc_start,
-                                        'started': '2026-01-01T10:00:00Z'}))
-            return path
-
-        dead = [(1, child.pid, start), (2, own, 'reused')]
-        for arrival, pid, proc_start in dead:
-            ticket(arrival, pid, proc_start)
-        live = ticket(3, own, start)
-        self.assertEqual(merge_lock.queue(self.lock), [live])
-        self.assertEqual(self.tickets(), [live])
-        live.unlink()
-        for arrival, pid, proc_start in dead:
-            ticket(arrival, pid, proc_start)
-        with patch.object(merge_lock.time, 'sleep', side_effect=AssertionError('a dead ticket blocked the queue')), \
-                merge_lock.host_lock(REPO, 66):
-            self.assertEqual(len(self.tickets()), 1)
-        self.assertEqual(self.tickets(), [])
+    def test_a_killed_or_stopped_owner_blocks_the_queue_only_while_it_holds_its_ticket_lock(self):
+        with self.subTest(owner='stopped, then killed and not reaped'):
+            owner = subprocess.Popen([sys.executable, '-c', OWNER, str(ROOT / 'plugins/ship/scripts/merge_lock.py')],
+                                     stdout=subprocess.PIPE, text=True)
+            self.addCleanup(owner.wait)
+            self.addCleanup(owner.kill)
+            self.addCleanup(owner.stdout.close)
+            self.assertEqual(owner.stdout.readline(), 'ready\n')
+            tickets = self.tickets()
+            self.assertEqual(len(tickets), 1)
+            os.kill(owner.pid, signal.SIGSTOP)
+            self.assertEqual(merge_lock.queue(self.lock), tickets)  # a stopped owner with its ticket lock stays
+            os.kill(owner.pid, signal.SIGKILL)
+            os.waitid(os.P_PID, owner.pid, os.WEXITED | os.WNOWAIT)  # the owner ended and stays a zombie
+            with patch.object(merge_lock.time, 'sleep', side_effect=AssertionError('a zombie ticket blocked')), \
+                    merge_lock.host_lock(REPO, 66):
+                self.assertEqual(len(self.tickets()), 1)
+            self.assertEqual(self.tickets(), [])
+        with self.subTest(owner='stopped without its ticket lock'):
+            for leftover in self.tickets():
+                leftover.unlink()
+            sleeper = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])
+            self.addCleanup(sleeper.wait)
+            self.addCleanup(sleeper.kill)
+            os.kill(sleeper.pid, signal.SIGSTOP)
+            # The ticket names a running process and its true start time, but no process holds the ticket lock.
+            start = Path(f'/proc/{sleeper.pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
+            Path(f'{self.lock}.{1:020d}-{sleeper.pid}.ticket').write_text(json.dumps(
+                {'pr': 72, 'repo': REPO, 'pid': sleeper.pid, 'proc_start': start, 'started': '2026-01-01T10:00:00Z'}))
+            with patch.object(merge_lock.time, 'sleep', side_effect=AssertionError('a free ticket blocked')), \
+                    merge_lock.host_lock(REPO, 66):
+                self.assertEqual(len(self.tickets()), 1)
+            self.assertEqual(self.tickets(), [])
 
     def test_a_run_that_ends_early_removes_its_ticket_and_releases_the_lock(self):
         failing = FakeGitHub()
@@ -322,28 +363,31 @@ class MergeLockTests(unittest.TestCase):
 
         def swallow(signum, frame):  # a run without its own handler fails the test and leaves the runner alive
             pass
-        signal.signal(signal.SIGTERM, swallow)
-        signal.signal(signal.SIGHUP, signal.SIG_IGN)  # as under nohup
         self.lock.parent.mkdir()
-        holder, seen, fake = open(self.lock, 'a'), [], FakeGitHub()
+        holder = open(self.lock, 'a')
         self.addCleanup(holder.close)
         fcntl.flock(holder, fcntl.LOCK_EX)
+        for sent, ignored in ((signal.SIGTERM, signal.SIGHUP), (signal.SIGHUP, signal.SIGTERM)):
+            with self.subTest(signal=sent.name):
+                signal.signal(sent, swallow)
+                signal.signal(ignored, signal.SIG_IGN)  # as nohup ignores SIGHUP; an ignored signal stays ignored
+                seen, fake = [], FakeGitHub()
 
-        def interrupt(seconds):
-            seen.append((self.tickets(), signal.getsignal(signal.SIGHUP)))
-            if len(seen) > 3:
-                raise AssertionError('SIGTERM did not end the run')
-            os.kill(os.getpid(), signal.SIGTERM)
+                def interrupt(seconds):
+                    seen.append((self.tickets(), signal.getsignal(ignored)))
+                    if len(seen) > 3:
+                        raise AssertionError(f'{sent.name} did not end the run')
+                    os.kill(os.getpid(), sent)
 
-        with patch.object(merge_lock, 'gh', fake.gh), patch.object(merge_lock, 'snapshot', fake.snapshot), \
-                patch.object(merge_lock.time, 'sleep', side_effect=interrupt), redirect_stdout(io.StringIO()), \
-                redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stop:
-            merge_lock.main(['66', '--repo', REPO])
-        self.assertEqual(stop.exception.code, 128 + signal.SIGTERM)
-        self.assertEqual(len(seen[0][0]), 1)
-        self.assertEqual(seen[0][1], signal.SIG_IGN)
-        self.assertEqual(self.tickets(), [])
-        self.assertIs(signal.getsignal(signal.SIGTERM), swallow)
+                with patch.object(merge_lock, 'gh', fake.gh), patch.object(merge_lock, 'snapshot', fake.snapshot), \
+                        patch.object(merge_lock.time, 'sleep', side_effect=interrupt), redirect_stdout(io.StringIO()), \
+                        redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as stop:
+                    merge_lock.main(['66', '--repo', REPO])
+                self.assertEqual(stop.exception.code, 128 + sent)
+                self.assertEqual(len(seen[0][0]), 1)
+                self.assertEqual(seen[0][1], signal.SIG_IGN)
+                self.assertEqual(self.tickets(), [])
+                self.assertIs(signal.getsignal(sent), swallow)
 
     def test_a_pending_or_red_pr_never_takes_a_ticket_or_the_lock(self):
         fake = FakeGitHub(checks=[PENDING, PENDING, PENDING, GREEN])

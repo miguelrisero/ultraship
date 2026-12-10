@@ -94,7 +94,8 @@ def gh(*args, retry=True):
     """Run one gh command with an argv list and return its stdout; the tests replace this function.
 
     A rate-limit refusal waits for the reset and runs the command again: every session on the host shares the
-    owner's API budget, and the run keeps its lock while it waits. `retry=False` raises RateLimited at once.
+    owner's API budget, and the run keeps its lock or its ticket while it waits. `retry=False` raises RateLimited at
+    once.
     """
     for waited in range(RATE_LIMIT_WAITS + 1):
         try:
@@ -145,38 +146,31 @@ def utc_now():
     return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
-def proc_start(pid):
-    """The start time of the process in clock ticks after boot, from /proc; None where /proc has no such file."""
-    try:
-        return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
-    except (OSError, IndexError):
-        return None
-
-
-def alive(who):
-    """True while the process of a ticket runs; a reused pid has another start time."""
-    try:
-        os.kill(who['pid'], 0)
-    except PermissionError:
-        pass  # the process runs as another user
-    except (OSError, LookupError, TypeError, ValueError, OverflowError):
-        return False
-    return who.get('proc_start') == proc_start(who['pid'])
-
-
 def queue(lock):
-    """The tickets of the live waiters for the lock, oldest first; remove each ticket whose process is gone."""
+    """The tickets of the runs that wait for the lock or hold it, oldest first. Each run holds a file lock on its own
+    ticket while it lives; the OS drops that lock when the run ends, also for a killed run that is not reaped yet.
+    A ticket whose lock is free is removed."""
     live = []
     for ticket in sorted(lock.parent.glob(f'{lock.name}.*.ticket')):
         try:
-            who = json.loads(ticket.read_text())
-        except (OSError, ValueError):
-            continue  # its run removed it after the listing, or it is not a ticket
-        if alive(who):
+            with open(ticket) as handle:
+                fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                ticket.unlink(missing_ok=True)
+        except BlockingIOError:
             live.append(ticket)
-        else:
-            ticket.unlink(missing_ok=True)
+        except FileNotFoundError:
+            pass  # its run removed it after the listing
     return live
+
+
+def unlocked(handle):
+    """True when no run holds the lock of the open file; the check holds a shared lock for a moment."""
+    try:
+        fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+    except BlockingIOError:
+        return False
+    fcntl.flock(handle, fcntl.LOCK_UN)
+    return True
 
 
 def stop_on_signal(signum, frame):
@@ -186,44 +180,50 @@ def stop_on_signal(signum, frame):
 @contextlib.contextmanager
 def host_lock(repo, number):
     """Hold the exclusive lock of the repository in arrival order; the OS drops it when this process ends, also after
-    a crash. Each waiter keeps a ticket whose name sorts by arrival, and takes the lock only when no older ticket of a
-    live process remains."""
+    a crash. Each waiter holds a file lock on a ticket whose name sorts by arrival, and takes the lock only when no
+    older ticket remains."""
     path = lock_path(repo)
     path.parent.mkdir(parents=True, exist_ok=True)
     holder = Path(f'{path}.holder')
     ticket = Path(f'{path}.{time.time_ns():020d}-{os.getpid()}.ticket')
+    draft = Path(f'{ticket}.tmp')
     # Python runs signal handlers in the main thread only; a signal that the caller ignores (nohup) stays ignored.
     main = threading.current_thread() is threading.main_thread()
     previous = {signum: signal.signal(signum, stop_on_signal) for signum in (signal.SIGTERM, signal.SIGHUP)
                 if main and signal.getsignal(signum) != signal.SIG_IGN}
     try:
-        draft = Path(f'{ticket}.tmp')
-        draft.write_text(json.dumps({'pr': number, 'repo': repo, 'pid': os.getpid(),
-                                     'proc_start': proc_start(os.getpid()), 'started': utc_now()}))
-        draft.rename(ticket)  # a reader never sees a half-written ticket
-        with open(path, 'a') as handle:
-            started, report = time.monotonic(), 0
-            while True:  # bound: each older ticket leaves when its run ends, or when another run sees its process gone
-                ahead = [other for other in queue(path) if other.name < ticket.name]
-                if not ahead:
-                    with contextlib.suppress(BlockingIOError):
-                        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                        break
-                waited = time.monotonic() - started
-                if waited >= report:
-                    try:
-                        who = json.loads(holder.read_text())
-                        who = f"PR {who['pr']} (pid {who['pid']}, since {who['started']})"
-                    except (OSError, ValueError, KeyError, TypeError):
-                        who = 'an unknown run'
-                    print(f'waiting {int(waited // 60)} min for the merge lock {path}; held by {who}; '
-                          f'queue position {len(ahead) + 1}', flush=True)
-                    report += POLL
-                time.sleep(1)
-            holder.write_text(json.dumps({'pr': number, 'repo': repo, 'pid': os.getpid(), 'started': utc_now()}))
-            yield
+        with open(draft, 'w') as mine, open(path, 'a') as handle:
+            fcntl.flock(mine, fcntl.LOCK_EX)
+            mine.write(json.dumps({'pr': number, 'repo': repo, 'pid': os.getpid(), 'started': utc_now()}))
+            mine.flush()
+            draft.rename(ticket)  # the ticket appears with its lock held, so no reader takes it for a gone run
+            try:
+                started, report = time.monotonic(), 0
+                while True:  # bound: each older ticket leaves when its run ends, and the OS frees its lock then
+                    ahead = [other for other in queue(path) if other.name < ticket.name]
+                    if not ahead:
+                        with contextlib.suppress(BlockingIOError):
+                            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                            break
+                    waited = time.monotonic() - started
+                    if waited >= report:
+                        # .holder names the last run that took the lock; while the lock is free, the turn is ahead[0]'s.
+                        source = ahead[0] if ahead and unlocked(handle) else holder
+                        try:
+                            who = json.loads(source.read_text())
+                            who = f"PR {who['pr']} (pid {who['pid']}, since {who['started']})"
+                        except (OSError, ValueError, KeyError, TypeError):
+                            who = 'an unknown run'
+                        print(f'waiting {int(waited // 60)} min for the merge lock {path}; held by {who}; '
+                              f'queue position {len(ahead) + 1}', flush=True)
+                        report += POLL
+                    time.sleep(1)
+                holder.write_text(json.dumps({'pr': number, 'repo': repo, 'pid': os.getpid(), 'started': utc_now()}))
+                yield
+            finally:
+                ticket.unlink(missing_ok=True)  # before the close frees the ticket lock
     finally:
-        ticket.unlink(missing_ok=True)
+        draft.unlink(missing_ok=True)
         for signum, handler in previous.items():
             signal.signal(signum, handler)
 
