@@ -89,7 +89,7 @@ Require green CI and all merge gates on the pushed head before `/merge`.
   Read the UTC trigger time before each trigger or rerun using the [Better Review wait procedure](../ship/references/ci-and-locks.md#github-quota). Pass `--after <trigger time>` on every wait after that trigger or rerun.
 - Run budget. A PR gets at most 2 Better Review runs. Better Review cannot count earlier runs, so the lane counts them. Record each `better-review/review` check on the run board with its URL, head and trigger. Post no trigger on a PR that already has 2 runs. Where a push starts a run automatically, the budget counts only the runs that the lane requests; record the automatic runs on the board without counting them.
 - First request. Close everything in one run. Request run 1 only when every planned change is pushed and required CI is green on the exact head.
-  Run the [completion-gate review](../ship/SKILL.md#completion-gate-review) if that head lacks its record.
+  Apply the [completion-gate review](../ship/SKILL.md#completion-gate-review) procedure to that head.
   Require a passing review for that role. Resolve every human thread before you request run 1.
 - Run 2. Triage every run 1 finding, fix all real items in one batch, and push once. Request run 2 only when run 1 found a real P0 or P1, or when the fix touches money, auth, tenant isolation or a migration.
 - Coverage is a `better-review/review` check with conclusion `success` on the current head. A `neutral` conclusion is not coverage; within the run budget, trigger a new run when the head did not move, and wait for it with `--after <trigger time>`.
@@ -147,7 +147,8 @@ Never use a path grep to find migration conflicts.
 
 ## Done
 
-Run the [completion-gate review](../ship/SKILL.md#completion-gate-review) on the current pushed head if its record is missing.
+Apply the [completion-gate review](../ship/SKILL.md#completion-gate-review) procedure to the current pushed head.
+Require a passing review for that role before merge.
 
 Post `/merge` only on a ready PR whose required checks are green at the exact current head; GitHub branch protection and the merge queue refuse a red merge.
 

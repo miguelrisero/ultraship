@@ -16,7 +16,7 @@ Use the UTC time at dispatch. The peak window starts at 08:00Z and ends before 2
 | Researcher | `researcher--luna`, `researcher--opus` | `researcher--opus`, `researcher--luna` | `researcher--sonnet` |
 | Driver | `ship:driver`, `driver--sol` | `ship:driver`, `driver--sol` | — |
 | Chief | Launch with `claude-opus-5-5` | Launch with `claude-opus-5-5` | — |
-| Completion-gate review (exact pushed head before merge) | `reviewer--opus`, `reviewer--sol` | `reviewer--opus`, `reviewer--sol` | — |
+| Completion-gate review (exact pushed head before merge) | `reviewer--opus`, `reviewer--sol` | `reviewer--opus`, `reviewer--sol` | `reviewer--sonnet` |
 
 Give every triage seat, including `reviewer--sonnet`, the [Babysit triage contract](../../babysit/SKILL.md#one-round) with per-item dispositions.
 Use `reviewer--sol` for the completion-gate review only when `reviewer--opus` is unavailable.

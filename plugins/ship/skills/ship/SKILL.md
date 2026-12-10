@@ -96,12 +96,17 @@ Re-read `headRefOid` after verification. A changed head reopens the affected ste
 ### Completion-gate review
 
 Check the run board for a `completion-gate` review of the exact current pushed head.
-If the record is missing, dispatch an independent reviewer from the [completion-gate chain](references/roster.md#peak-window-rule).
+If that head lacks a complete verdict, dispatch an independent reviewer from the [completion-gate chain](references/roster.md#peak-window-rule) when a seat is available.
 Set the brief's review role to `completion-gate` and include the exact pushed head SHA.
 Give the reviewer the PR diff at that SHA.
+Ask for an `approve` or `block` decision with the review report when the reviewer covers the full scope.
 Apply the [reviewer search rules](references/pipeline.md#reviewer-search-rules) and [security review triage](references/pipeline.md#security-review-triage) to the brief.
 Record the `completion-gate` role, agent type and ID, exact head SHA, and verdict on the run board.
-Require a passing completion-gate review before merge. A slice review never satisfies this gate, even at the same SHA.
+Record `approve` or `block` as final only when the reviewer covers the full scope and gives a decision on the head.
+Record a missing verdict, provider error, or timeout as an incomplete attempt without a verdict.
+Dispatch again on the same head when a seat is available after an incomplete attempt.
+Keep all refusal and retry rules in force.
+Require an `approve` verdict before merge. A slice review never satisfies this gate, even at the same SHA.
 Repeat the completion-gate review after the pushed head changes.
 
 ## Proof after merge

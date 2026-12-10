@@ -8,7 +8,7 @@ Chief reports on transitions and deadlines. Chief tracks each ticket until the c
 /chief:run review <scope>
 ```
 
-Follow the [Chief launch rule](skills/run/SKILL.md#chief). Chief needs the `ship` plugin.
+Apply the [chief session model check](skills/run/SKILL.md#chief) before chief work. Chief needs the `ship` plugin.
 Upgrade Chief to `1.8.9` and Ship to `1.15.58` together before using these routes.
 Start a fresh session with both plugins loaded.
 

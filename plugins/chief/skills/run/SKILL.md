@@ -6,7 +6,8 @@ argument-hint: "[review <scope> | <task>]"
 
 # Chief
 
-Set the model to `claude-opus-5-5` when you launch a chief workspace or session at any hour.
+Chiefs run on Opus. Check your session model first; if it is not claude-opus-5-5, do no chief work: tell your superior and ask for a relaunch on claude-opus-5-5.
+
 Coordinate the task in `$ARGUMENTS` from that session. Keep decisions and the status board here. Delegate planning, research, code, and the ship tail.
 
 ## You may always
@@ -78,6 +79,8 @@ Nesting: chief → driver → writers and reviewers. Keep ship, panel, and revie
 Close every driver and helper you start under the installed ship plugin's `skills/ship/references/ci-and-locks.md` Helper close section.
 
 ## Entry points
+
+Apply the [chief session model check](#chief) before every entry point.
 
 - `review <scope>`: gather the diff and base and head SHAs. Run `ship:review` read-only. Return verified findings. Take no shipping action.
 - `<task>`: establish scope, acceptance criteria, repository, and delivery authority. Register material owner decisions through the shared contract; continue independent work.

@@ -173,7 +173,7 @@ class ModelRoutingTests(unittest.TestCase):
             'Driver': ('`ship:driver`, `driver--sol`', '`ship:driver`, `driver--sol`', '—'),
             'Chief': ('Launch with `claude-opus-5-5`', 'Launch with `claude-opus-5-5`', '—'),
             'Completion-gate review (exact pushed head before merge)': (
-                '`reviewer--opus`, `reviewer--sol`', '`reviewer--opus`, `reviewer--sol`', '—'),
+                '`reviewer--opus`, `reviewer--sol`', '`reviewer--opus`, `reviewer--sol`', '`reviewer--sonnet`'),
         })
         self.assertIn('Use the UTC time at dispatch. The peak window starts at 08:00Z and ends before 20:00Z.', rule)
         self.assertIn('Use `driver--sol` only when `ship:driver` is unavailable.', rule)
@@ -185,8 +185,13 @@ class ModelRoutingTests(unittest.TestCase):
                       '[Babysit triage contract](../../babysit/SKILL.md#one-round) with per-item dispositions.', rule)
         sonnet = (ship / 'agents/reviewer--sonnet.md').read_text()
         self.assertIn('For a triage brief, read ${CLAUDE_PLUGIN_ROOT}/references/triage.md', sonnet)
-        chief = (ROOT / 'plugins/chief/skills/run/SKILL.md').read_text()
-        self.assertIn('Set the model to `claude-opus-5-5` when you launch a chief workspace or session at any hour.', chief)
+        chief_dir = ROOT / 'plugins/chief/skills/run'
+        chief = (chief_dir / 'SKILL.md').read_text().split('# Chief\n\n', 1)[1]
+        self.assertTrue(chief.startswith('Chiefs run on Opus. Check your session model first; if it is not claude-opus-5-5, '
+                                         'do no chief work: tell your superior and ask for a relaunch on claude-opus-5-5.'))
+        self.assertIn('Apply the [chief session model check](#chief) before every entry point.', chief)
+        state = (chief_dir / 'references/state.md').read_text()
+        self.assertIn('Apply the [chief session model check](../SKILL.md#chief) before chief work on every timer or recovery wake.', state)
         admission = (ship / 'references/writer.md').read_text().split('### Execution admission and cleanup\n', 1)[1]
         self.assertIn('Apply the batch start window in the [roster rule](../skills/ship/references/roster.md#peak-window-rule), '
                       'including to runs with a GO.', admission.split('\n### ', 1)[0])
@@ -200,11 +205,15 @@ class ModelRoutingTests(unittest.TestCase):
         gate = skill.split('### Completion-gate review\n', 1)[1].split('\n## ', 1)[0]
         for requirement in (
             'a `completion-gate` review of the exact current pushed head',
-            'dispatch an independent reviewer from the [completion-gate chain](references/roster.md#peak-window-rule)',
+            'If that head lacks a complete verdict, dispatch an independent reviewer from the '
+            '[completion-gate chain](references/roster.md#peak-window-rule) when a seat is available.',
             "Set the brief's review role to `completion-gate` and include the exact pushed head SHA.",
             'Record the `completion-gate` role, agent type and ID, exact head SHA, and verdict on the run board.',
+            'Record `approve` or `block` as final only when the reviewer covers the full scope and gives a decision on the head.',
+            'Record a missing verdict, provider error, or timeout as an incomplete attempt without a verdict.',
+            'Dispatch again on the same head when a seat is available after an incomplete attempt.',
             'A slice review never satisfies this gate, even at the same SHA.',
-            'Require a passing completion-gate review before merge.',
+            'Require an `approve` verdict before merge.',
         ):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, gate)
