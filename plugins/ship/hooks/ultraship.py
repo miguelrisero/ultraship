@@ -1943,6 +1943,78 @@ def hidden_gh_api_calls(text):
     return max(counts)
 
 
+def text_search_only(command):
+    """True when every segment is a plain text reader with no substitution, heredoc or redirect."""
+    if re.search(r'\$\(|`|<<|>|<\(', command):
+        return False
+    # sed, sort and uniq are absent: sed and sort options can run programs, and sed and uniq can write files.
+    readers = {'grep', 'egrep', 'fgrep', 'rg', 'awk', 'head', 'tail', 'cat', 'wc', 'cut'}
+    try:
+        lexer = shlex.shlex(command, posix=True, punctuation_chars=';&|\n()')
+        lexer.whitespace, lexer.whitespace_split, lexer.commenters = ' \t\r', True, ''
+        segments, words = [], []
+        for token in lexer:
+            if token and all(char in ';&|\n' for char in token):
+                segments.append(words)
+                words = []
+            else:
+                words.append(token)
+        segments.append(words)
+    except ValueError:
+        return False
+    # An unquoted expansion could add an option such as `--pre`, so only single-quoted text may hold `$`.
+    if '$' in outside_single_quotes(command):
+        return False
+    for words in filter(None, segments):
+        if any(char in word for word in words for char in '()'):
+            return False
+        # Read-only Git and GitHub CLI views print text and start no other program.
+        program = ('git grep' if words[:2] == ['git', 'grep']
+                   else 'gh pr' if words[:3] in (['gh', 'pr', 'diff'], ['gh', 'pr', 'view']) else words[0])
+        if (program not in readers | set(READER_OPTIONS)
+                or program == 'awk' and any(token in word for word in words
+                                            for token in ('system', 'getline', '|', '>'))
+                or not reader_options_known(program, words[len(program.split()) + (program == 'gh pr'):])):
+            return False
+    return True
+
+
+# Long options that start no program and write no file. An option outside the set, including any GNU
+# abbreviation of a listed one, makes the command something other than a text search.
+READER_OPTIONS = {
+    'rg': ({'--line-number', '--ignore-case', '--smart-case', '--case-sensitive', '--files-with-matches',
+            '--files-without-match', '--count', '--count-matches', '--word-regexp', '--fixed-strings', '--regexp',
+            '--glob', '--iglob', '--type', '--type-not', '--hidden', '--no-ignore', '--context', '--after-context',
+            '--before-context', '--invert-match', '--max-count', '--max-depth', '--no-heading', '--heading',
+            '--with-filename', '--no-filename', '--multiline', '--only-matching', '--files', '--color', '--json',
+            '--column', '--no-messages', '--vimgrep', '--null', '--trim', '--sort'}, 'z'),
+    'git grep': ({'--line-number', '--ignore-case', '--word-regexp', '--fixed-strings', '--extended-regexp',
+                  '--basic-regexp', '--perl-regexp', '--files-with-matches', '--files-without-match', '--name-only',
+                  '--count', '--cached', '--untracked', '--no-index', '--invert-match', '--max-depth', '--context',
+                  '--after-context', '--before-context', '--function-context', '--show-function', '--heading',
+                  '--break', '--full-name', '--null', '--only-matching', '--quiet', '--all-match', '--and', '--or',
+                  '--not', '--color', '--no-color', '--column', '--recurse-submodules'}, 'O'),
+    'gh pr': ({'--repo', '--json', '--jq', '--template', '--comments', '--name-only', '--patch', '--color'}, 'w'),
+}
+
+
+def reader_options_known(program, words):
+    """True when every option of a text reader is known to start no program and write no file."""
+    if program not in READER_OPTIONS:
+        return True
+    long_options, unsafe_letters = READER_OPTIONS[program]
+    # Every word is checked: `--` can be the value of an option such as `-e`, so it never ends the scan.
+    # An operand that only looks like an option is denied too, which errs toward refusal.
+    for word in words:
+        if word == '--':
+            continue
+        if word.startswith('--') and word.split('=', 1)[0] not in long_options:
+            return False
+        if re.match(r'-[^-]', word) and any(letter in word for letter in unsafe_letters):
+            return False
+    return True
+
+
 # shortcut: the hook cannot read a script that `. ./x.sh`, `source`, `bash x.sh` or python runs, including one a heredoc wrote;
 # agent context covers that case, since a block would refuse ordinary script runs. Upgrade only if such a bypass is seen live.
 def could_build_api_call(command):
@@ -1981,8 +2053,8 @@ PLAIN_UNREAD_REASONS = ('unparsed shell syntax rule: ', 'ambiguous shell quote p
 # Scan reasons that only say the scan could not read a call; an obfuscation detector's reason stays a refusal.
 SCAN_UNREAD_REASONS = PLAIN_UNREAD_REASONS + ('GitHub API command parse failure', 'shell runner names gh',
                                               'opaque GraphQL query', 'GitHub API outside gh')
-API_WRITE_REASONS = ('GitHub API write may carry a merge comment', 'opaque GitHub API endpoint',
-                     'repository ruleset write requires the registered CoC session')
+API_WRITE_REASONS = ('raw review-thread mutation', 'gh api write outside the helper',
+                     'REST review-comment write or opaque endpoint')
 # Owner Input 6cd77eb8 (2026-12-06): only the registered CoC session creates and edits repository rulesets.
 COC_RUNTIME = Path('/var/ops/CoC/runtime.json')
 
@@ -2153,11 +2225,12 @@ def opaque_api_write_denial(command, reason):
     fields = (not re.search(r'(?:-x|--method|--request)(?:\s*|=)(?:get|head)\b', text)
               and re.search(r'(?:^|\s)(?:-f|--field|--raw-field|--input|-d|--data[a-z-]*)(?:\s|=)', text))
     if not api_call_visible(command):
+        # `pulls/<n>/comments` creates a review comment or a reply; `pulls/comments/<id>` edits or deletes one.
         if re.search(r'pulls/(?:[^/\s]+/)?comments\b', text) and (method or fields):
-            return 'opaque GitHub API endpoint'
+            return 'REST review-comment write or opaque endpoint'
         return None
     if re.search(r'\bmutation\b', text) or method or 'graphql' not in text and fields:
-        return 'GitHub API write may carry a merge comment'
+        return 'gh api write outside the helper'
     # A call with no write signal proceeds only when each gh api call the shell words show parses as a known read.
     calls, reads = api_read_calls(command)
     if (reads and calls >= len(re.findall(r'\bgh[\s,]+api\b', text)) > 0 and 'api.github.com' not in text
@@ -2178,6 +2251,16 @@ def api_merge_comment_denial(command, data_mode=False, rulesets=False):
     shell_text, body_text = quoted_heredoc_shell(command)
     if re.search(r'\bgh\b', normalized) and '`' in outside_single_quotes(shell_text):
         return 'GitHub API command parse failure'
+    # shortcut: mask only the first literal PR body path; use shell token offsets if later segments need it.
+    body_file = re.match(r'[ \t]*gh[ \t]+pr[ \t]+edit[ \t]+[1-9][0-9]*[ \t]+--body-file[ \t]+'
+                         r'''([\w./-]+|'[\w./-]+'|"[\w./-]+")(?=[ \t\n;&|]|$)''', command)
+    mutation_text = normalized
+    if body_file:
+        masked = command[:body_file.start(1)] + '_' + command[body_file.end(1):]
+        mutation_text = re.sub(r'''['"\\]''', '', masked).casefold()
+    # Reply routes inside a pure text search are data; any other command keeps the refusal.
+    if re.search(r'comments/\S*/replies', mutation_text) and not text_search_only(command):
+        return 'raw review-thread mutation'
     scan_text = cat_heredoc_data(command)
     if scan_text == command and shell_text != command:
         # A program can still run a quoted body, so its GitHub API calls and review-comment writes stay refused.
@@ -2185,11 +2268,7 @@ def api_merge_comment_denial(command, data_mode=False, rulesets=False):
         if reason:
             return reason
         scan_text = shell_text
-    reason = api_merge_comment_scan(scan_text, normalized, data_mode, rulesets)
-    if reason is None and not api_call_visible(scan_text):
-        # A review write can name its route while taking the host from the environment.
-        return opaque_api_write_denial(scan_text, 'opaque GitHub API endpoint')
-    return reason
+    return api_merge_comment_scan(scan_text, normalized, data_mode, rulesets)
 
 
 PR_METADATA_READ = re.compile(
@@ -2336,8 +2415,8 @@ def api_merge_comment_scan(command, normalized, data_mode, rulesets):
                     os.path.basename(previous) in ('xargs', 'parallel')
                     or previous in ('-exec', '-execdir', '-ok', '-okdir') for previous, _ in words[:index]):
                 return 'GitHub API command parse failure'
-        if ('api.github.com' in normalized and any(marker in normalized for marker in ('graphql', 'pulls', 'issues', 'comments', '%'))
-                and any(marker in text for marker in ('api.github.com', 'graphql', 'pulls', 'issues', 'comments', '%'))):
+        if ('api.github.com' in normalized and any(marker in normalized for marker in ('graphql', 'pulls', '%'))
+                and any(marker in text for marker in ('api.github.com', 'graphql', 'pulls', '%'))):
             first = 0
             while first < len(words) and re.match(r'[A-Za-z_]\w*=', words[first][0]):
                 first += 1
@@ -2472,17 +2551,15 @@ def api_merge_comment_scan(command, normalized, data_mode, rulesets):
                 visible = False
             if write and (not visible or full_url and host != 'api.github.com'
                           or re.search(r'(?:^|/)pulls/[^/]+/comments(?:/|$)', route)):
-                return 'opaque GitHub API endpoint'
+                return 'REST review-comment write or opaque endpoint'
             # The CoC session creates (POST) or edits (PUT) a repository ruleset with one literal call.
             ruleset = re.fullmatch(r'/?repos/[A-Za-z0-9_-][A-Za-z0-9_.-]*/(?!\.{1,2}/)[A-Za-z0-9_.-]+/rulesets(/[1-9][0-9]*)?',
                                    raw_endpoint)
             method = methods[-1] if methods else ('POST' if field_count else 'GET')
-            if write and (ruleset or re.search(r'(?:^|/)branches/[^/]+/protection(?:/|$)', route)):
-                if (rulesets and ruleset and (method, bool(ruleset[1])) in (('POST', False), ('PUT', True))
-                        and len(set(methods)) <= 1 and visible and not full_url
-                        and not any(unresolved_shell_word(raw) for _, raw in arguments)):
-                    continue
-                return 'repository ruleset write requires the registered CoC session'
+            if (rulesets and ruleset and (method, bool(ruleset[1])) in (('POST', False), ('PUT', True))
+                    and len(set(methods)) <= 1 and visible and not full_url
+                    and not any(unresolved_shell_word(raw) for _, raw in arguments)):
+                continue
             if (static_read and endpoint == 'graphql' and document is not None
                     and not any('$' in outside_single_quotes(raw) for _, raw in arguments)
                     and graphql_read_document(document, scalar_fields)):
@@ -2494,7 +2571,7 @@ def api_merge_comment_scan(command, normalized, data_mode, rulesets):
                     and re.match(r'\s*(?:query\b|\{)', re.sub(r'#[^\n]*', '', document))):
                 continue
             if method not in ('GET', 'HEAD'):
-                return 'GitHub API write may carry a merge comment'
+                return 'gh api write outside the helper'
     return None
 
 
@@ -3295,7 +3372,7 @@ def checks(data):
         if reason:
             deny(reason)
         command = str(tin.get('command', ''))
-        reason = merge_comment_denial(command, data.get('cwd')) or merge_comment_api_denial(command, data)
+        reason = merge_comment_api_denial(command, data) or merge_comment_denial(command, data.get('cwd'))
         if reason:
             deny('Ship posts `/merge` only on a ready PR whose required checks are green at the current head. '
                  'Rule: ' + reason)

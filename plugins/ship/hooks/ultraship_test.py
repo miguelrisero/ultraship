@@ -421,6 +421,14 @@ class MergeCommentGateTests(unittest.TestCase):
                 self.assert_refused(command, 'Ship posts `/merge` only on a ready PR', wait=False)
         self.assertEqual(self.calls, [])
 
+    def test_a_read_cannot_admit_a_later_opaque_host_thread_reply(self):
+        read = 'gh api repos/o/r/pulls/7'
+        reply = 'curl -X POST "$U/repos/o/r/pulls/7/comments/123/replies" -d @reply.json'
+        for separator in ('; ', ' && '):
+            with self.subTest(separator=separator):
+                self.assert_refused(read + separator + reply, 'raw review-thread mutation', wait=False)
+        self.assertEqual(self.calls, [])
+
     def test_draft_pr_is_refused(self):
         self.view = '{"isDraft": true, "headRefOid": "abc123"}'
         self.assert_refused(self.command, 'o/r#7 is a draft')
