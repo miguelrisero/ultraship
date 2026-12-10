@@ -24,6 +24,7 @@ a rate limit, a network error or a timeout); 64 on a usage error. The reason goe
 then one line for each refused server answer.
 references/pr-state.md documents the snapshot fields.
 """
+from base64 import b64decode
 from datetime import datetime, timezone
 import fcntl
 import grp
@@ -688,78 +689,87 @@ def draft_skips(snapshot, rows, cache, deadline):
                 run_bases[run] = matches[0]['base']['sha']
         return run_bases[run]
 
-    def read_workflow(repo, path, sha):
-        repo = repo.removeprefix('https://github.com/').strip('/').lower()
-        if not (re.fullmatch(rf'{NAME}/{NAME}', repo) and re.fullmatch(r'[0-9a-fA-F]{40}', sha)
-                and re.fullmatch(r'\.github/workflows/[\w.-]+\.ya?ml', path)):
-            raise ValueError('workflow location missing or invalid')
-        endpoint = f'repos/{repo}/contents/{quote(path)}?ref={sha.lower()}'
+    def workflow_text(endpoint):
+        def decode(file):
+            if file['type'] != 'file' or file['encoding'] != 'base64' or 'target' in file or 'submodule_git_url' in file:
+                raise ValueError('unsupported workflow contents')
+            return b64decode(''.join(file['content'].splitlines()), validate=True).decode('utf-8')
+
         if endpoint not in workflows:
             workflows[endpoint] = None
             left = deadline - time.time()
             if left > 0:
-                _, _, body, done = gh_api(endpoint, '-H', 'Accept: application/vnd.github.raw+json', timeout=min(45, left))
-                if not done.returncode:
-                    workflows[endpoint] = workflow_fields(body)
-        return repo, workflows[endpoint]
+                _, workflows[endpoint] = rest(endpoint, None, decode, 'workflow not found', timeout=min(45, left))
+        return workflows[endpoint]
 
-    def paths(repo, path, sha, name, seen=()):
-        repo, workflow = read_workflow(repo, path, sha)
-        identity = (repo, path, sha.lower())
-        if not workflow or identity in seen:
-            raise ValueError('unreadable workflow or cyclic call')
+    def read_workflow(repo, path, revisions):
+        repo = repo.removeprefix('https://github.com/').strip('/').lower()
+        if not (re.fullmatch(rf'{NAME}/{NAME}', repo) and re.fullmatch(r'\.github/workflows/[\w.-]+\.ya?ml', path)
+                and all(isinstance(sha, str) and re.fullmatch(r'[0-9a-fA-F]{40}', sha) for sha in revisions)):
+            raise ValueError('workflow location missing or invalid')
+        head = None
+        for sha in dict.fromkeys(sha.lower() for sha in revisions):
+            body = workflow_text(f'repos/{repo}/contents/{quote(path)}?ref={sha}')
+            if body is None or (head is not None and head != body):
+                raise ValueError('workflow contents are missing or differ across revisions')
+            head = body
+        return repo, workflow_fields(head)
+
+    def paths(repo, path, revisions, name, seen=()):
+        repo, workflow = read_workflow(repo, path, revisions)
+        identity = (repo, path, revisions[0].lower())
+        if identity in seen:
+            raise ValueError('cyclic workflow call')
         for key, fields in block_mapping(workflow['jobs']).items():
             job = block_mapping(fields, fold_keys=True)
             label = simple_scalar(job['name']) if 'name' in job else key
             prefix = label + ' / '
             if 'strategy' in job and name.startswith(label + ' ('):
                 raise ValueError('possible matrix job')
-            step = (repo, path, key, job, workflow)
+            step = (job, workflow)
             if name == label:
                 yield (step,)
             elif 'uses' in job and name.startswith(prefix):
                 uses = simple_scalar(job['uses'])
                 if uses.startswith('./'):
-                    target = (repo, uses[2:], sha)
+                    target = (repo, uses[2:], revisions)
                 else:
                     remote, _, ref = uses.partition('@')
                     owner, repository, file = remote.split('/', 2)
-                    target = (f'{owner}/{repository}', file, ref)
+                    # A full SHA in identical callers names the same reusable file at every revision.
+                    target = (f'{owner}/{repository}', file, (ref,))
                 for tail in paths(*target, name[len(prefix):], (*seen, identity)):
                     yield (step, *tail)
 
-    def proof(repo, path, sha, event, name):
-        candidates = paths(repo, path, sha, name)
+    def independent(repo, path, revisions, name):
+        candidates = paths(repo, path, revisions, name)
         match = next(candidates, None)
         if not match or next(candidates, None) is not None:
-            return None
-        bindings, evidence = None, []
-        for index, (repo, path, key, job, workflow) in enumerate(match):
+            return False
+        bindings = None
+        for index, (job, workflow) in enumerate(match):
             if 'strategy' in job or 'needs' in job:
-                return None
-            uses = simple_scalar(job['uses']) if 'uses' in job else None
-            terminal = index == len(match) - 1
-            if terminal and (uses or 'if' not in job):
-                return None
-            condition, values = None, {}
+                return False
+            if index == len(match) - 1 and ('uses' in job or 'if' not in job):
+                return False
             if 'if' in job:
-                condition = simple_scalar(job['if'], expression=True)
                 inputs = condition_inputs(job['if'])
-                if not inputs or (bindings is None and event not in ('workflow_dispatch', 'workflow_call')):
-                    return None
-                for name in inputs if bindings is not None else ():
+                if not inputs or bindings is None:
+                    return False
+                for name in inputs:
                     if name in bindings:
-                        values[name] = ('with', simple_scalar(bindings[name]))
-                    elif 'on' in workflow:
+                        simple_scalar(bindings[name])
+                    else:
                         triggers = block_mapping(workflow['on'], fold_keys=True)
                         call = block_mapping(triggers['workflow_call'], fold_keys=True)
-                        declared = block_mapping(call.get('inputs', ('', [])), fold_keys=True)
-                        options = block_mapping(declared.get(name, ('', [])), fold_keys=True)
+                        declared = block_mapping(call['inputs'], fold_keys=True)
+                        options = block_mapping(declared[name], fold_keys=True)
                         if 'default' in options:
-                            values[name] = ('default', simple_scalar(options['default']))
-            evidence.append((repo, path, key, condition, uses, values))
+                            simple_scalar(options['default'])
+                        elif simple_scalar(options['type']) not in ('boolean', 'number', 'string'):
+                            return False
             bindings = block_mapping(job.get('with', ('', [])), fold_keys=True)
-        return evidence
+        return True
 
     bad = set()
     for row in rows:
@@ -767,14 +777,12 @@ def draft_skips(snapshot, rows, cache, deadline):
         if run not in bad:
             try:
                 repo, path, sha, event = runs[run]
-                head = proof(repo, path, sha, event, row['name']) if event else None
-                # Compare the resolved caller chain, not just the leaf condition.
-                if not head:
+                if event not in ('pull_request', 'pull_request_target'):
                     bad.add(run)
-                elif event in ('pull_request', 'pull_request_target'):
-                    current = proof(repo, path, snapshot.get('baseRefOid'), event, row['name'])
-                    if head != current or head != proof(repo, path, historical_base(run, sha, event), event, row['name']):
-                        bad.add(run)
+                    continue
+                revisions = (sha, snapshot.get('baseRefOid'), historical_base(run, sha, event))
+                if not independent(repo, path, revisions, row['name']):
+                    bad.add(run)
             except (ReadError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
                 bad.add(run)
     return bad

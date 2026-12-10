@@ -117,12 +117,12 @@ Each `checks` entry has these fields:
 - `runId`, `runCreatedAt`, `runEvent` and `workflow`: the Actions workflow run of a check run and its workflow name, or `null`.
 - `runPath`, `runRepo` and `runHead`: the workflow file location and the run's head SHA, when available.
 
-On a ready PR, `watch-checks.sh` reads workflow files for draft-era skips at their run SHAs.
-It caches one contents read per file and SHA for the duration of the wait.
-A skip passes only when the checker finds a unique literal job name and proves the condition independent of draft state.
-The condition must reference an input with a value that stays the same when the PR becomes ready.
-For pull request events, the unique job path and its conditions must agree at the run head and both base SHAs.
-The checker reads the base SHA from the run's REST metadata and the current base SHA from the PR snapshot.
+On a ready PR, draft-era skips can pass only for `pull_request` and `pull_request_target` runs.
+The caller and its local reusable workflows must match byte for byte at the run head and both base SHAs.
+A remote reusable workflow must use a full commit SHA.
+The checker caches one contents read per file and SHA for the duration of the wait.
+A skip must match a unique literal job name and have a condition that uses only inputs and literals.
+Each input must come from a literal caller value or a default independent of draft state.
 An unreadable file or cache, an expired read budget, or an unsupported condition keeps the run pending.
 
 The snapshot keeps the newest report of each check name of each workflow and event, as `gh pr checks` does.
