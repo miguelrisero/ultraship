@@ -525,10 +525,10 @@ def shared(key, fetch, since):
     return kept['answer']
 
 
-def rest(path, etag, keep, missing):
+def rest(path, etag, keep, missing, *, timeout=45):
     """One REST read of path, sent with If-None-Match when an ETag is kept. Return (ETag, keep(answer)), or None
     for 304 Not Modified. HTTP 404 is a hard error with the reason `missing`."""
-    status, headers, body, done = gh_api(path, etag=etag)
+    status, headers, body, done = gh_api(path, etag=etag, timeout=timeout)
     if status == 304 and etag:
         return None
     if status == 404:
@@ -665,9 +665,28 @@ def draft_skips(snapshot, rows, cache, deadline):
     """Return runs for which at least one skip lacks proof of draft independence."""
     runs = cache.setdefault('runs', {})
     workflows = cache.setdefault('workflows', {})
+    run_bases = cache.setdefault('run_bases', {})
     for row in snapshot['checks']:
         if row['runId'] is not None and row.get('runPath') and row.get('runRepo') and row.get('runHead'):
             runs[str(row['runId'])] = [row['runRepo'], row['runPath'], row['runHead'], row.get('runEvent')]
+
+    def historical_base(run, sha, event):
+        if run not in run_bases:
+            run_bases[run] = None
+            owner, repo, number = pr_reference(snapshot['url'])
+            if not re.fullmatch(r'[1-9][0-9]*', run):
+                raise ValueError('invalid workflow run ID')
+            left = deadline - time.time()
+            if left <= 0:
+                raise ValueError('workflow read deadline reached')
+            _, details = rest(f'repos/{owner}/{repo}/actions/runs/{run}', None, lambda answer: answer,
+                              f'run {run} not found', timeout=min(45, left))
+            if str(details['id']) != run or details['head_sha'].lower() != sha.lower() or details['event'] != event:
+                raise ValueError('workflow run metadata does not match the check')
+            matches = [pr for pr in details['pull_requests'] if pr['number'] == number]
+            if len(matches) == 1:
+                run_bases[run] = matches[0]['base']['sha']
+        return run_bases[run]
 
     def read_workflow(repo, path, sha):
         repo = repo.removeprefix('https://github.com/').strip('/').lower()
@@ -726,7 +745,7 @@ def draft_skips(snapshot, rows, cache, deadline):
             if 'if' in job:
                 condition = simple_scalar(job['if'], expression=True)
                 inputs = condition_inputs(job['if'])
-                if inputs and bindings is None and event not in ('workflow_dispatch', 'workflow_call'):
+                if not inputs or (bindings is None and event not in ('workflow_dispatch', 'workflow_call')):
                     return None
                 for name in inputs if bindings is not None else ():
                     if name in bindings:
@@ -750,9 +769,12 @@ def draft_skips(snapshot, rows, cache, deadline):
                 repo, path, sha, event = runs[run]
                 head = proof(repo, path, sha, event, row['name']) if event else None
                 # Compare the resolved caller chain, not just the leaf condition.
-                if not head or (event in ('pull_request', 'pull_request_target')
-                                and head != proof(repo, path, snapshot.get('baseRefOid'), event, row['name'])):
+                if not head:
                     bad.add(run)
+                elif event in ('pull_request', 'pull_request_target'):
+                    current = proof(repo, path, snapshot.get('baseRefOid'), event, row['name'])
+                    if head != current or head != proof(repo, path, historical_base(run, sha, event), event, row['name']):
+                        bad.add(run)
             except (ReadError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
                 bad.add(run)
     return bad

@@ -38,7 +38,7 @@ def check(bucket, name, run=None, required=True, created='2026-11-30T09:00:00Z',
 def snapshot(checks=(), draft=True, ready=None, mergeable='MERGEABLE', state='CLEAN', rollup=None, suites=(),
              base_sha=None):
     return {'out': json.dumps({
-        'url': 'https://github.com/example/repo/pull/7349', 'baseRefName': 'main', 'headRefOid': 'abc123',
+        'url': 'https://github.com/example/repo/pull/7349', 'number': 7349, 'baseRefName': 'main', 'headRefOid': 'abc123',
         'isDraft': draft, 'mergeable': mergeable, 'mergeStateStatus': state, 'readyAt': ready, 'rollupState': rollup,
         'baseRefOid': base_sha,
         'checks': list(checks), 'suites': list(suites)})}
@@ -89,7 +89,8 @@ def required(*names):
 
 class WatchChecksTests(unittest.TestCase):
     def watch(self, snapshots, listed=(required('build'),), ignore='', start='0', timeout='0', reset='',
-              workflow=None, reusable=None, base_workflow=None, cache_error=False, expired=False):
+              workflow=None, reusable=None, base_workflow=None, run_workflow=None,
+              run_base='bad1230000000000000000000000000000000000', cache_error=False, expired=False):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             reader = folder / 'pr_state'
@@ -108,11 +109,16 @@ case "$2" in
         cat "$FAKE_READER/workflow" ;;
       'repos/example/repo/contents/.github/workflows/security.yml?ref=bad1230000000000000000000000000000000000')
         cat "$FAKE_READER/base-workflow" ;;
+      'repos/example/repo/contents/.github/workflows/security.yml?ref=abc7890000000000000000000000000000000000')
+        cat "$FAKE_READER/run-workflow" ;;
       'repos/example/shared/contents/.github/workflows/scan.yml?ref=abc1230000000000000000000000000000000000')
         cat "$FAKE_READER/reusable" ;;
       *) exit 1 ;;
     esac
     ;;
+  repos/example/repo/actions/runs/111)
+    printf '%s\\n' "$2" >> "$FAKE_READER/run-reads"
+    cat "$FAKE_READER/run" ;;
   rate_limit)
     [ -n "$FAKE_RESET" ] || exit 1
     echo "$FAKE_RESET"
@@ -125,6 +131,11 @@ esac
                 (folder / 'workflow').write_text(workflow)
             if base_workflow is not None:
                 (folder / 'base-workflow').write_text(base_workflow)
+            if run_workflow is not None:
+                (folder / 'run-workflow').write_text(run_workflow)
+            (folder / 'run').write_text(json.dumps({
+                'id': 111, 'event': 'pull_request', 'head_sha': 'def4560000000000000000000000000000000000',
+                'pull_requests': [{'number': 7349, 'base': {'sha': run_base}}] if run_base else []}))
             if reusable is not None:
                 (folder / 'reusable').write_text(reusable)
             if cache_error:
@@ -156,6 +167,8 @@ fi
             result.sleeps = [int(line) for line in sleeps.read_text().splitlines()] if sleeps.exists() else []
             contents = folder / 'contents'
             result.contents_reads = len(contents.read_text().splitlines()) if contents.exists() else 0
+            run_reads = folder / 'run-reads'
+            result.run_reads = len(run_reads.read_text().splitlines()) if run_reads.exists() else 0
             return result
 
     def test_missing_required_aggregate_stays_pending(self):
@@ -443,11 +456,11 @@ fi
     def test_draft_run_waits_when_a_literal_job_collides_with_a_reusable_job(self):
         caller = ('jobs:\n  call:\n    name: Build / Security\n'
                   '    uses: example/shared/.github/workflows/scan.yml@abc1230000000000000000000000000000000000\n')
-        reusable = 'jobs:\n  scan:\n    name: Scan\n    if: false\n'
+        reusable = 'jobs:\n  scan:\n    name: Scan\n    if: inputs.scan_enabled\n'
         name = 'Build / Security / Scan'
         result = self.draft_skip(caller, name=name, reusable=reusable)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        result = self.draft_skip(caller + '  other:\n    name: Build / Security / Scan\n    if: false\n',
+        result = self.draft_skip(caller + '  other:\n    name: Build / Security / Scan\n    if: inputs.scan_enabled\n',
                                  name=name, reusable=reusable)
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
         self.assertIn('started while the PR was a draft and skipped a job', result.stdout)
@@ -468,6 +481,33 @@ fi
         result = self.draft_skip(caller, reusable=reusable, event='pull_request')
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
         self.assertIn('started while the PR was a draft and skipped a job', result.stdout)
+
+    def test_draft_run_compares_the_historical_base_with_the_current_base(self):
+        caller = ('jobs:\n  security:\n'
+                  '    uses: example/shared/.github/workflows/scan.yml@abc1230000000000000000000000000000000000\n')
+        reusable = 'jobs:\n  scan:\n    name: Secrets (gitleaks)\n    if: inputs.gitleaks_enabled\n'
+        for historical, expected in ((caller, 0), (caller + '    if: github.event.pull_request.draft == false\n', 3),
+                                     (None, 3)):
+            with self.subTest(historical=historical):
+                result = self.draft_skip(caller, reusable=reusable, event='pull_request', timeout='300',
+                                         base_sha='bad1230000000000000000000000000000000000', base_workflow=caller,
+                                         run_base='abc7890000000000000000000000000000000000', run_workflow=historical)
+                self.assertEqual(result.returncode, expected, result.stdout + result.stderr)
+                self.assertEqual(result.contents_reads, 4)
+                self.assertEqual(result.run_reads, 1)
+                if expected == 3:
+                    self.assertIn('started while the PR was a draft and skipped a job', result.stdout)
+        result = self.draft_skip(caller, reusable=reusable, event='pull_request', run_base=None,
+                                 base_sha='bad1230000000000000000000000000000000000', base_workflow=caller)
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn('started while the PR was a draft and skipped a job', result.stdout)
+
+    def test_draft_run_waits_when_the_condition_has_no_input(self):
+        for condition in ('true', 'false', '1 == 2'):
+            with self.subTest(condition=condition):
+                result = self.draft_skip(f'jobs:\n  scan:\n    name: Gitleaks\n    if: {condition}\n')
+                self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+                self.assertIn('started while the PR was a draft and skipped a job', result.stdout)
 
     def test_poll_sleep_caps_at_the_current_deadline(self):
         pending = snapshot([check('pending', 'build')])
@@ -504,8 +544,7 @@ fi
                 self.assertEqual(result.contents_reads, 3)
 
     def test_draft_run_passes_with_an_opt_in_skip(self):
-        for condition in ('inputs.gitleaks_enabled', '"${{ !(inputs.enabled == true) && inputs.mode != \'on\' }}"',
-                          'false'):
+        for condition in ('inputs.gitleaks_enabled', '"${{ !(inputs.enabled == true) && inputs.mode != \'on\' }}"'):
             with self.subTest(condition=condition):
                 result = self.draft_skip(f'jobs:\n  scan:\n    name: Gitleaks\n    if: {condition}\n')
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)

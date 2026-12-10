@@ -120,8 +120,9 @@ Each `checks` entry has these fields:
 On a ready PR, `watch-checks.sh` reads workflow files for draft-era skips at their run SHAs.
 It caches one contents read per file and SHA for the duration of the wait.
 A skip passes only when the checker finds a unique literal job name and proves the condition independent of draft state.
-The condition can use literals, operators and inputs with values that stay the same when the PR becomes ready.
-For pull request events, the unique job path and its conditions must agree at the run head and PR base SHAs.
+The condition must reference an input with a value that stays the same when the PR becomes ready.
+For pull request events, the unique job path and its conditions must agree at the run head and both base SHAs.
+The checker reads the base SHA from the run's REST metadata and the current base SHA from the PR snapshot.
 An unreadable file or cache, an expired read budget, or an unsupported condition keeps the run pending.
 
 The snapshot keeps the newest report of each check name of each workflow and event, as `gh pr checks` does.
