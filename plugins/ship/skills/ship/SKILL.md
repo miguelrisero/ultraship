@@ -96,7 +96,8 @@ Re-read `headRefOid` after verification. A changed head reopens the affected ste
 ### Completion-gate review
 
 Check the run board for a `completion-gate` review of the exact current pushed head.
-If that head lacks a complete verdict, dispatch an independent reviewer from the [completion-gate chain](references/roster.md#peak-window-rule) when a seat is available.
+If that head lacks an `approve` verdict, dispatch an independent reviewer from the [completion-gate chain](references/roster.md#peak-window-rule) when a seat is available.
+After a `block`, record evidence on the run board that fixes or refutes each finding, then dispatch the review again on the same head.
 Set the brief's review role to `completion-gate` and include the exact pushed head SHA.
 Give the reviewer the PR diff at that SHA.
 Ask for an `approve` or `block` decision with the review report when the reviewer covers the full scope.
