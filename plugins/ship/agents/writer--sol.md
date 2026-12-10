@@ -1,6 +1,6 @@
 ---
 name: writer--sol
-description: Write code for one assigned slice. Follow skills/ship/references/roster.md#peak-window-rule.
+description: Sol writer for one assigned slice inside 08:00-20:00Z. Follow skills/ship/references/roster.md#peak-window-rule.
 model: gpt-6.2-sol
 effort: xhigh
 disallowedTools: Agent

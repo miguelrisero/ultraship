@@ -1,6 +1,6 @@
 ---
 name: planner--sol
-description: Planner. Follow skills/ship/references/roster.md#peak-window-rule.
+description: Sol planner for any plan class inside 08:00-20:00Z. Follow skills/ship/references/roster.md#peak-window-rule.
 model: gpt-6.2-sol
 effort: xhigh
 tools: Read, Grep, Glob, LSP, mcp__fff__find_files, mcp__fff__grep, mcp__fff__multi_grep, WebFetch, WebSearch

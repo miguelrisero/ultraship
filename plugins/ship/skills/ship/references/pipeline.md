@@ -251,7 +251,8 @@ Treat this as an instruction gate; source-contract checks establish zero actual 
 
 ## 11. Closing pass
 
-Use the [completion-gate review chain](roster.md#peak-window-rule) on the exact pushed head. Reuse an eligible review if it already covers that head. Otherwise, review the first-parent commits since the last reviewed SHA: `git log --first-parent <last-reviewed>..HEAD`. A real finding goes back to step 7, then step 10.
+Run the [completion-gate review](../SKILL.md#completion-gate-review) on the exact pushed head.
+Send real findings to step 7, then return to step 10.
 
 ## 12. Completion gate
 

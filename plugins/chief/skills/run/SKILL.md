@@ -6,7 +6,8 @@ argument-hint: "[review <scope> | <task>]"
 
 # Chief
 
-Coordinate the task in `$ARGUMENTS` from the main session, at the session model. Keep decisions and the status board here. Delegate planning, research, code, and the ship tail.
+Set the model to `claude-opus-5-5` when you launch a chief workspace or session at any hour.
+Coordinate the task in `$ARGUMENTS` from that session. Keep decisions and the status board here. Delegate planning, research, code, and the ship tail.
 
 ## You may always
 
@@ -137,7 +138,6 @@ Before you advance a lane or report its status, inspect the lane's commit stack 
 ## Execution and publication safeguards
 
 Apply the installed ship plugin's `references/writer.md` execution admission and cleanup contract to every lane.
-Use its `skills/ship/references/roster.md#peak-window-rule` to schedule batch work.
 Run ordinary touched-file pytest and vitest as plain commands without a per-run CoC GO; hold new runs at 90% RAM or 93% disk.
 Keep timing, shared-database, and paid-run GOs, spending caps, host safeguards, and caller-owned TERM-grace cleanup.
 The CoC can always issue a GO within existing authority when a lane or chief is stuck.

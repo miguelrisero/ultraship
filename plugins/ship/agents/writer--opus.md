@@ -1,6 +1,6 @@
 ---
 name: writer--opus
-description: Write code for one assigned slice. Follow skills/ship/references/roster.md#peak-window-rule.
+description: Opus writer for one assigned slice outside 08:00-20:00Z. Follow skills/ship/references/roster.md#peak-window-rule.
 model: claude-opus-5-5
 effort: xhigh
 disallowedTools: Agent

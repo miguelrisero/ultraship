@@ -12,7 +12,7 @@ Return verified, actionable findings for the exact target at a frozen SHA. Defau
 ## Modes
 
 - Default: correctness review over every lens in [scope and coverage](references/review.md).
-- `simplify`: behavior-preserving cleanup only. Run four slice reviewers, one per lens: reuse, simplification, efficiency, altitude.
+- `simplify`: behavior-preserving cleanup only. Run four reviewers from the dispatch chain below, one per lens: reuse, simplification, efficiency, altitude.
 - `--fix`: after the report, apply validated findings locally. It grants no commit, push, merge, or production permission.
 
 ## Boundaries
@@ -43,7 +43,8 @@ Copy the `Readable files` field and safety sentences of the [brief safety block]
 A reviewer reports a refused call as blocked scope and continues other permitted scope.
 [Loaded instructions and refusals](../ship/references/owner-decisions.md#loaded-instructions-and-refusals) sets the retry rule and the ask-your-superior rule.
 
-- Select slice and verification reviewers and researchers with the [roster rule](../ship/references/roster.md#peak-window-rule).
+- Use the deep review and simplify chain in the [roster rule](../ship/references/roster.md#peak-window-rule) for both modes.
+- Use the roster rule to select researchers.
 - Use a researcher for broad discovery.
 - Split the diff into bounded slices. Give each slice reviewer the scope, SHA, evidence, reference path, and read-only boundary. Cover every applicable lens; combine related lenses.
 - Send all candidates, with their evidence, to one verification reviewer. It returns `CONFIRMED`, `PLAUSIBLE`, or `REFUTED` for each, per the verification rules in the reference.

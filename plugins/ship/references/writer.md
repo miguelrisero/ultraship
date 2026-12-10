@@ -57,6 +57,7 @@ Run `make api-test`, `make api-test-all`, `make app-test`, `make e2e`, `uv run p
 Check `free -m` and `df -h /` first, and hold new local runs at 90% RAM or 93% disk.
 Preserve runtime caps, timing exclusion, isolated stacks, and cleanup requirements.
 Require GO for timing runs and shared-database runs; retain paid-run GOs and spending caps.
+Apply the batch start window in the [roster rule](../skills/ship/references/roster.md#peak-window-rule), including to runs with a GO.
 Removing a guard to prove a test fails is a mutant cycle; it runs only in the repository's mutation CI.
 Honor a no-run brief and every effective permission denial.
 Run each check as its own plain command, with no inline interpreter code.

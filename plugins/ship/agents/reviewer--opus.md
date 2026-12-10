@@ -1,6 +1,6 @@
 ---
 name: reviewer--opus
-description: Reviewer for frozen evidence. Follow skills/ship/references/roster.md#peak-window-rule.
+description: Completion-gate review of the exact pushed head; slice and verification review outside 08:00-20:00Z. Follow skills/ship/references/roster.md#peak-window-rule.
 model: claude-opus-5-5
 effort: xhigh
 tools: Read, Grep, Glob, LSP, WebFetch, WebSearch

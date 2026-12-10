@@ -56,6 +56,7 @@ Apply [scoped owner event verification](references/owner-decisions.md#scoped-own
 - Dispatch one writer per slice in the assigned worktree. Continue a writer with SendMessage for fixes on its slice within its cache life after its last turn (1 hour for `writer--fable52`, else 5 minutes); later, a fresh writer with the slice, head SHA, findings and files costs less than a resume, which rewrites its whole cached history.
 - Apply the [Neon research route](references/neon-seat.md#roles) for broad research.
 - Freeze one subject SHA per review step. Give every seat the same brief and keep sibling verdicts out of it.
+- Record each review result on the run board with the actor and exact SHA it read.
 - Send the full reviewer brief in the first message. Never ask for a readiness word first.
 - Run a [helper stall watch](references/ci-and-locks.md#helper-stall-watch) for each running background helper.
 - Close every helper you start under [Helper close](references/ci-and-locks.md#helper-close).
@@ -63,7 +64,6 @@ Apply [scoped owner event verification](references/owner-decisions.md#scoped-own
 ## Execution admission
 
 Apply [execution admission and cleanup](../../references/writer.md#execution-admission-and-cleanup) to each run and inherited brief.
-Use the [roster rule](references/roster.md#peak-window-rule) to schedule batch work.
 Review every script that is not read-only before it runs.
 
 ## Dispatch boundary
@@ -81,9 +81,9 @@ All conditions must hold on the current pushed head SHA:
 
 1. The head is pushed and the working tree is clean.
 2. `bash "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/watch-checks.sh" <PR> 0 0` exits 0 and its `head <SHA>` line names that head: every required check is green at that head. For ready status and `/merge`, apply [Babysit's queue check rule](../babysit/SKILL.md#one-round) only to checks that start after `/merge`. Require those checks before the actual merge.
-3. An independent review from the [completion-gate chain](references/roster.md#peak-window-rule) covers that head, with the not-weaker row review when the PR changes a mutation row, and every P0 and P1 finding is fixed or answered with evidence.
-   Dispatch that review if the current pushed head lacks a qualifying review, including in light mode.
-   Record each review result on the run board as it returns, with the actor and the exact head SHA it read. When the head moves past that SHA, review the new commits again.
+3. The independent [completion-gate review](#completion-gate-review) covers that head, including in light mode.
+   Require the not-weaker row review when the PR changes a mutation row.
+   Fix every P0 and P1 finding or answer it with evidence.
    Require both [important planning](references/pipeline.md#important-planning) results only for important plans, including in light mode.
 4. Every review thread is dispositioned: zero unresolved Better Review and human threads.
 5. Every UI PR passes the [real-browser premerge gate](references/pipeline.md#ui-browser-gate); the default route requires the current pushed head and matching preview.
@@ -92,6 +92,17 @@ All conditions must hold on the current pushed head SHA:
    A legacy inventory table without a `row` column produces an advisory finding; new inventories carry the `row` column.
 
 Re-read `headRefOid` after verification. A changed head reopens the affected steps. Finish with the direct PR URL. Merge and production actions need their own authority.
+
+### Completion-gate review
+
+Check the run board for a `completion-gate` review of the exact current pushed head.
+If the record is missing, dispatch an independent reviewer from the [completion-gate chain](references/roster.md#peak-window-rule).
+Set the brief's review role to `completion-gate` and include the exact pushed head SHA.
+Give the reviewer the PR diff at that SHA.
+Apply the [reviewer search rules](references/pipeline.md#reviewer-search-rules) and [security review triage](references/pipeline.md#security-review-triage) to the brief.
+Record the `completion-gate` role, agent type and ID, exact head SHA, and verdict on the run board.
+Require a passing completion-gate review before merge. A slice review never satisfies this gate, even at the same SHA.
+Repeat the completion-gate review after the pushed head changes.
 
 ## Proof after merge
 

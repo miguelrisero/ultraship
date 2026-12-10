@@ -155,28 +155,62 @@ class ModelRoutingTests(unittest.TestCase):
             role, inside, outside, last = (cell.strip() for cell in row.strip('|').split('|'))
             self.assertNotIn(role, chains)
             chains[role] = (inside, outside, last)
-            for seat in set(re.findall(r'`(?:ship:)?([\w-]+)`', inside + outside + last)):
-                self.assertTrue((ship / 'agents' / f'{seat}.md').is_file(), seat)
+            if role != 'Chief':
+                for seat in set(re.findall(r'`(?:ship:)?([\w-]+)`', inside + outside + last)):
+                    self.assertTrue((ship / 'agents' / f'{seat}.md').is_file(), seat)
         self.assertEqual(chains, {
             'Writer': ('`writer--sol`, `writer--opus`', '`writer--opus`, `writer--sol`',
                        '[Neon writer](neon-seat.md#writer)'),
             'Slice and verification reviewer': ('`reviewer--sol`, `reviewer--opus`',
                                                 '`reviewer--opus`, `reviewer--sol`', '`reviewer--sonnet`'),
+            'Deep review and simplify': ('`reviewer--sol`, `reviewer--opus`, `reviewer--sonnet`',
+                                         '`reviewer--opus`, `reviewer--sonnet`', '—'),
             'Triage': ('`triage--sol`, `triage--opus`', '`triage--opus`, `triage--sol`', '`reviewer--sonnet`'),
             'Planner (normal, important, and P0)': ('`planner--sol`, `planner--opus`',
                                                   '`planner--opus`, `planner--sol`', '[Neon planner](neon-seat.md#roles)'),
             'Researcher': ('`researcher--luna`, `researcher--opus`', '`researcher--opus`, `researcher--luna`',
                            '`researcher--sonnet`'),
             'Driver': ('`ship:driver`, `driver--sol`', '`ship:driver`, `driver--sol`', '—'),
-            'Chief': ('Opus session', 'Opus session', '—'),
+            'Chief': ('Launch with `claude-opus-5-5`', 'Launch with `claude-opus-5-5`', '—'),
             'Completion-gate review (exact pushed head before merge)': (
-                '`reviewer--opus`, `reviewer--sol`', '`reviewer--opus`, `reviewer--sol`', '`reviewer--sonnet`'),
+                '`reviewer--opus`, `reviewer--sol`', '`reviewer--opus`, `reviewer--sol`', '—'),
         })
         self.assertIn('Use the UTC time at dispatch. The peak window starts at 08:00Z and ends before 20:00Z.', rule)
         self.assertIn('Use `driver--sol` only when `ship:driver` is unavailable.', rule)
         self.assertIn('Use `planner--fable52`, `writer--fable52`, or `reviewer--fable52` only when the owner names Fable for that lane or brief.', rule)
         self.assertIn('Start batch work (benchmarks, mutation batteries, eval cells) only from 20:00Z to before 07:00Z, '
                       'unless it blocks an owner topic due today.', rule)
+        self.assertIn('Use `reviewer--sol` for the completion-gate review only when `reviewer--opus` is unavailable.', rule)
+        self.assertIn('Give every triage seat, including `reviewer--sonnet`, the '
+                      '[Babysit triage contract](../../babysit/SKILL.md#one-round) with per-item dispositions.', rule)
+        sonnet = (ship / 'agents/reviewer--sonnet.md').read_text()
+        self.assertIn('For a triage brief, read ${CLAUDE_PLUGIN_ROOT}/references/triage.md', sonnet)
+        chief = (ROOT / 'plugins/chief/skills/run/SKILL.md').read_text()
+        self.assertIn('Set the model to `claude-opus-5-5` when you launch a chief workspace or session at any hour.', chief)
+        admission = (ship / 'references/writer.md').read_text().split('### Execution admission and cleanup\n', 1)[1]
+        self.assertIn('Apply the batch start window in the [roster rule](../skills/ship/references/roster.md#peak-window-rule), '
+                      'including to runs with a GO.', admission.split('\n### ', 1)[0])
+        review = (ship / 'skills/review/SKILL.md').read_text()
+        self.assertIn('Use the deep review and simplify chain in the [roster rule](../ship/references/roster.md#peak-window-rule) '
+                      'for both modes.', review)
+
+    def test_completion_gate_requires_its_own_exact_head_review(self):
+        ship = ROOT / 'plugins/ship'
+        skill = (ship / 'skills/ship/SKILL.md').read_text()
+        gate = skill.split('### Completion-gate review\n', 1)[1].split('\n## ', 1)[0]
+        for requirement in (
+            'a `completion-gate` review of the exact current pushed head',
+            'dispatch an independent reviewer from the [completion-gate chain](references/roster.md#peak-window-rule)',
+            "Set the brief's review role to `completion-gate` and include the exact pushed head SHA.",
+            'Record the `completion-gate` role, agent type and ID, exact head SHA, and verdict on the run board.',
+            'A slice review never satisfies this gate, even at the same SHA.',
+            'Require a passing completion-gate review before merge.',
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertIn(requirement, gate)
+        pipeline = (ship / 'skills/ship/references/pipeline.md').read_text()
+        closing = pipeline.split('## 11. Closing pass\n', 1)[1].split('\n## ', 1)[0]
+        self.assertIn('[completion-gate review](../SKILL.md#completion-gate-review) on the exact pushed head', closing)
 
     def test_writer_and_planner_use_only_admitted_fallbacks(self):
         ship = ROOT / 'plugins/ship'
@@ -258,6 +292,20 @@ class ModelRoutingTests(unittest.TestCase):
                       'light and high panels | `reviewer--sol`, then `reviewer--sonnet` |', roster)
         self.assertIn('| `ship:triage--opus` | `claude-opus-5-5` | xhigh | Babysit triage | — |', roster)
         self.assertIn('Use `reviewer--astra` for plan refutation.', roster)
+        for seat, trigger in (
+            ('reviewer--opus', 'Completion-gate review of the exact pushed head; slice and verification review outside 08:00-20:00Z.'),
+            ('reviewer--sol', 'Slice and verification review inside 08:00-20:00Z; completion-gate review only when reviewer--opus is unavailable.'),
+        ):
+            with self.subTest(seat=seat):
+                path = agents / f'{seat}.md'
+                text = path.read_text()
+                self.assertTrue(checks.frontmatter(text)['description'].startswith(trigger))
+                self.assertEqual(checks.inspect_text(text, path), [])
+        for role, peak in (('writer', 'sol'), ('planner', 'sol'), ('triage', 'sol'), ('researcher', 'luna')):
+            for variant, window in ((peak, 'inside'), ('opus', 'outside')):
+                with self.subTest(role=role, variant=variant):
+                    path = agents / f'{role}--{variant}.md'
+                    self.assertIn(f'{window} 08:00-20:00Z', checks.frontmatter(path.read_text())['description'])
         for role, variants in (('reviewer', ('sol', 'opus', 'sonnet', 'fable52')),
                                ('triage', ('sol', 'opus')),
                                ('researcher', ('luna', 'opus', 'sonnet')),

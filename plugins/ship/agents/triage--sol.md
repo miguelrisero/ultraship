@@ -1,6 +1,6 @@
 ---
 name: triage--sol
-description: Classify CI failures, review findings, and advisory Prelint decisions. Follow skills/ship/references/roster.md#peak-window-rule.
+description: Sol triage for CI failures, review findings, and advisory Prelint decisions inside 08:00-20:00Z. Follow skills/ship/references/roster.md#peak-window-rule.
 model: gpt-6.2-sol
 effort: xhigh
 tools: Read, Grep, Glob, LSP, WebFetch, WebSearch

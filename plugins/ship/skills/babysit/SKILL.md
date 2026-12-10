@@ -88,7 +88,9 @@ Require green CI and all merge gates on the pushed head before `/merge`.
   One exception to the rule above: the Better Review reconciler covers only `patricia-monorepo`. In another repository, when the final head after the last push has no `better-review/review` check and admission skipped it with `commit-storm-active`, post one trigger for that head. The `Admit review before application build` job of the `automatic-review.yml` run in `bettergroupinc/better-review` shows that reason as a notice.
   Read the UTC trigger time before each trigger or rerun using the [Better Review wait procedure](../ship/references/ci-and-locks.md#github-quota). Pass `--after <trigger time>` on every wait after that trigger or rerun.
 - Run budget. A PR gets at most 2 Better Review runs. Better Review cannot count earlier runs, so the lane counts them. Record each `better-review/review` check on the run board with its URL, head and trigger. Post no trigger on a PR that already has 2 runs. Where a push starts a run automatically, the budget counts only the runs that the lane requests; record the automatic runs on the board without counting them.
-- First request. Close everything in one run. Request run 1 only when the PR is complete: every planned change is pushed, required CI is green on the exact head, an independent [completion-gate review](../ship/SKILL.md#completion-gate) covers that head, and every human thread is resolved.
+- First request. Close everything in one run. Request run 1 only when every planned change is pushed and required CI is green on the exact head.
+  Run the [completion-gate review](../ship/SKILL.md#completion-gate-review) if that head lacks its record.
+  Require a passing review for that role. Resolve every human thread before you request run 1.
 - Run 2. Triage every run 1 finding, fix all real items in one batch, and push once. Request run 2 only when run 1 found a real P0 or P1, or when the fix touches money, auth, tenant isolation or a migration.
 - Coverage is a `better-review/review` check with conclusion `success` on the current head. A `neutral` conclusion is not coverage; within the run budget, trigger a new run when the head did not move, and wait for it with `--after <trigger time>`.
 - Budget coverage. After run 1, when the lane spends no further run, a `success` check on an ancestor `R` covers the current head. `R` must be a head of this PR that the run board records. Coverage also needs one of these: an equal tree, an equal PR patch, or a verification read of `R..HEAD` posted as the infrastructure fallback below defines.
@@ -97,7 +99,7 @@ Require green CI and all merge gates on the pushed head before `/merge`.
   - An attempt with one of those conclusions that reports it ended incomplete, with no findings and no named cause, also counts. It counts only after the driver reruns the Better Review dispatch job once on the same head, waits with `--after <trigger time>`, and the rerun again ends incomplete with no findings and no named cause. When the rerun starts a second review, record the `better-review/review` check URL of both attempts with the fallback.
   - Better Review deduplicates dispatches by repository, PR and head, so the rerun can succeed without starting a second review. That deduplicated rerun counts as the second incomplete attempt. It counts only when the dispatch log reports the deduplication, or when no new `better-review/review` check appears on the head within the 25-minute custody window after the rerun. In both cases the next snapshot still shows the incomplete check as the latest `better-review/review` check on the head. For a deduplicated rerun, record the dispatch job URL of both attempts and the incomplete check URL with the fallback.
   - It never applies to a `neutral`, `skipped`, queued or in-progress check, or to a check still in progress when the 25-minute custody window expires. It never applies to a PR whose diff changes the Better Review workflow or its configuration. Any Better Review run on that head that produced findings rules it out; require a `success` run.
-  - Coverage: use the [roster rule](../ship/references/roster.md#peak-window-rule) to select one reviewer independent of the PR author and every writer. Use the completion-gate chain when this review also covers the completion gate. The seat reviews the full PR diff from the merge base to that head.
+  - Coverage: use the [roster rule](../ship/references/roster.md#peak-window-rule) to select one reviewer independent of the PR author and every writer. When the same review covers the completion gate, dispatch and record it under [Completion-gate review](../ship/SKILL.md#completion-gate-review). The seat reviews the full PR diff from the merge base to that head.
   - The seat covers correctness, security, tenancy, tests, and contract or migration drift. For each area it names its findings or states `none`.
   - The driver posts the seat's result verbatim as one PR comment. The comment names the full head SHA, the seat, its agent ID and the failed check.
   - The driver records the seat, the head and the comment URL on the run board, or in the run's scratch log in a direct invocation.
@@ -145,7 +147,7 @@ Never use a path grep to find migration conflicts.
 
 ## Done
 
-Require the independent review from the [completion gate](../ship/SKILL.md#completion-gate) on the current pushed head.
+Run the [completion-gate review](../ship/SKILL.md#completion-gate-review) on the current pushed head if its record is missing.
 
 Post `/merge` only on a ready PR whose required checks are green at the exact current head; GitHub branch protection and the merge queue refuse a red merge.
 

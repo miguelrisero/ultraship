@@ -10,13 +10,16 @@ Use the UTC time at dispatch. The peak window starts at 08:00Z and ends before 2
 |---|---|---|---|
 | Writer | `writer--sol`, `writer--opus` | `writer--opus`, `writer--sol` | [Neon writer](neon-seat.md#writer) |
 | Slice and verification reviewer | `reviewer--sol`, `reviewer--opus` | `reviewer--opus`, `reviewer--sol` | `reviewer--sonnet` |
+| Deep review and simplify | `reviewer--sol`, `reviewer--opus`, `reviewer--sonnet` | `reviewer--opus`, `reviewer--sonnet` | — |
 | Triage | `triage--sol`, `triage--opus` | `triage--opus`, `triage--sol` | `reviewer--sonnet` |
 | Planner (normal, important, and P0) | `planner--sol`, `planner--opus` | `planner--opus`, `planner--sol` | [Neon planner](neon-seat.md#roles) |
 | Researcher | `researcher--luna`, `researcher--opus` | `researcher--opus`, `researcher--luna` | `researcher--sonnet` |
 | Driver | `ship:driver`, `driver--sol` | `ship:driver`, `driver--sol` | — |
-| Chief | Opus session | Opus session | — |
-| Completion-gate review (exact pushed head before merge) | `reviewer--opus`, `reviewer--sol` | `reviewer--opus`, `reviewer--sol` | `reviewer--sonnet` |
+| Chief | Launch with `claude-opus-5-5` | Launch with `claude-opus-5-5` | — |
+| Completion-gate review (exact pushed head before merge) | `reviewer--opus`, `reviewer--sol` | `reviewer--opus`, `reviewer--sol` | — |
 
+Give every triage seat, including `reviewer--sonnet`, the [Babysit triage contract](../../babysit/SKILL.md#one-round) with per-item dispositions.
+Use `reviewer--sol` for the completion-gate review only when `reviewer--opus` is unavailable.
 Use `driver--sol` only when `ship:driver` is unavailable.
 Use `planner--fable52`, `writer--fable52`, or `reviewer--fable52` only when the owner names Fable for that lane or brief.
 Start batch work (benchmarks, mutation batteries, eval cells) only from 20:00Z to before 07:00Z, unless it blocks an owner topic due today.
