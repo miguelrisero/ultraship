@@ -4,23 +4,26 @@
 Usage:
   pr_state.py snapshot <PR URL or number> [--cache-since <UTC epoch seconds>]
   pr_state.py required <owner/repo> <base branch>
-  pr_state.py run <owner/repo> <run ID> | run <owner/repo> --workflow <file or name> --commit <SHA>
+  pr_state.py run <owner/repo> <run ID> | run <owner/repo> --workflow <file or name> --commit <full SHA>
   pr_state.py deploy <owner/repo> <SHA> <environment>
 
 `snapshot` reads live GitHub: one `gh api graphql` call with QUERY. A list with more than 100 items adds one call
 per page. With --cache-since, it first asks the BetterCoding server cache and uses an answer polled at or after
-that time and at most 180 seconds ago.
+that time and at most 180 seconds ago, then the host-wide cache below.
 `required` prints the base branch's required contexts, one per line, from a one-hour cache or from one GitHub
 GraphQL call. `run` prints `run <ID> <status> [<conclusion>]`, or `no run yet` for a commit with no run of the
-workflow. `deploy` prints `deployment <ID> <state>`, or `no deployment yet`. No read here uses the REST budget, which
-other tools on a host can spend.
-PR_STATE_SOURCE=github skips the server cache and the required-context cache.
+workflow. `deploy` prints `deployment <ID> <state>`, or `no deployment yet`.
+Snapshots and runs go through one host-wide cache: one file per PR, run or commit, which one process at a time
+fills, and which serves every reader for 60 seconds. `run` reads REST with the kept ETag, so an unchanged run costs
+no quota. A read that finds a GitHub budget spent records its reset, and no read on the host runs before it.
+PR_STATE_SOURCE=github skips the server cache, the host-wide cache and the required-context cache.
 Exit 0 with the answer; 4 with a reason on a hard error; 75 on a temporary error (HTTP 5xx or 429,
 a rate limit, a network error or a timeout); 64 on a usage error. The reason goes to stderr first,
 then one line for each refused server answer.
 references/pr-state.md documents the snapshot fields.
 """
 from datetime import datetime, timezone
+import fcntl
 import grp
 import http.client
 import json
@@ -112,6 +115,7 @@ PAGED_QUERY = (QUERY
 SERVER_MAX_AGE = 180
 SERVER_MAX_FUTURE = 5
 REQUIRED_MAX_AGE = 3600
+SHARED_MAX_AGE = 60
 MAX_PAGES = 20
 HARD, TEMPORARY = 4, 75
 # Fixed gh and GitHub phrases only: an error text also carries repository and branch names.
@@ -396,22 +400,128 @@ def server_snapshot(owner, repo, number, since, notes):
     return None
 
 
-def graphql_data(query, **fields):
-    """Run one GraphQL query and return its data. An integer field goes as a number; an empty field is left out."""
-    argv = ['gh', 'api', 'graphql', '-f', f'query={query}']
-    for name, value in fields.items():
-        if isinstance(value, int):
-            argv += ['-F', f'{name}={value}']
-        elif value:
-            argv += ['-f', f'{name}={value}']
+def state_folder():
+    return Path(os.environ.get('XDG_STATE_HOME') or os.path.join(os.path.expanduser('~'), '.local/state'),
+                'ultraship/pr-state')
+
+
+def write_private(path, text):
+    """Write a temporary file that only the user can read, then rename it. The caches only save reads, so a failed
+    write leaves no file behind and no error."""
+    temporary = None
+    try:
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile('w', dir=path.parent, prefix=f'.{path.name}-', delete=False) as handle:
+            temporary = handle.name
+            handle.write(text)
+        os.replace(temporary, path)
+    except OSError:
+        if temporary:
+            Path(temporary).unlink(missing_ok=True)
+
+
+def spent_until(resource):
+    """The recorded reset (epoch seconds) of a spent `core` or `graphql` budget, or None when it has passed."""
+    try:
+        reset = int((state_folder() / f'rate-limit-{resource}').read_text())
+    except (OSError, ValueError):
+        return None
+    return reset if reset > time.time() else None
+
+
+def gh_api(*args, etag=None):
+    """Run one `gh api` read. Return the HTTP status (0 when gh got no answer), the lower-case headers, the body and
+    the finished process. Every reader on the host waits out a budget that a read found spent."""
+    resource = 'graphql' if args[0] == 'graphql' else 'core'
+    reset = spent_until(resource)
+    if reset:
+        raise ReadError(TEMPORARY, f'API rate limit: the {resource} budget is spent until {reset} (epoch seconds)')
+    argv = ['gh', 'api', *args, '--include'] + (['-H', f'If-None-Match: {etag}'] if etag else [])
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=45)
     except subprocess.TimeoutExpired:
         raise ReadError(TEMPORARY, 'the GitHub read timed out after 45 seconds') from None
     except OSError as error:
         raise ReadError(HARD, f'gh could not run: {error.strerror}') from None
+    status, headers, body = 0, {}, done.stdout
+    lines = done.stdout.split('\n')
+    match = re.match(r'HTTP/\S+ ([0-9]{3})', lines[0])
+    if match:  # --include puts the status line and the headers before the body
+        status = int(match[1])
+        for index, line in enumerate(lines[1:], 1):
+            name, _, value = line.rstrip('\r').partition(':')
+            if not name:
+                body = '\n'.join(lines[index + 1:])
+                break
+            headers[name.strip().lower()] = value.strip()
+    reset = headers.get('x-ratelimit-reset', '')
+    if headers.get('x-ratelimit-remaining') == '0' and reset.isdigit():
+        write_private(state_folder() / f'rate-limit-{resource}', reset)
+    return status, headers, body, done
+
+
+def shared(key, fetch, since):
+    """Read one answer through the host-wide cache: one file per key, which one process at a time fills while the
+    others wait on its lock. An answer polled at or after `since` and at most SHARED_MAX_AGE seconds ago serves every
+    caller with no call; since=None always fetches. fetch(etag) returns (ETag, answer), or None when GitHub
+    answers 304 Not Modified, which keeps the cached answer and costs no quota."""
+    path = state_folder() / ('ci-' + '-'.join(key) + '.json')
     try:
-        answer = json.loads(done.stdout)
+        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        lock = open(os.open(f'{path}.lock', os.O_RDWR | os.O_CREAT, 0o600))
+    except OSError:
+        return fetch(None)[1]
+    with lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # the lock ends when the file closes, also when the process dies
+        try:
+            kept = json.loads(path.read_text())
+            # Two keys can share a file name, so the file names its key.
+            if kept['key'] != list(key) or not isinstance(kept['polled'], (int, float)) or 'answer' not in kept:
+                kept = None
+        except (OSError, ValueError, KeyError, TypeError):
+            kept = None
+        if (kept and since is not None and since <= kept['polled'] <= time.time()
+                and time.time() - kept['polled'] <= SHARED_MAX_AGE):
+            return kept['answer']
+        polled = time.time()
+        fresh = fetch(kept.get('etag') if kept else None)
+        if fresh is None:
+            kept.update(polled=polled, free=kept.get('free', 0) + 1)
+        else:
+            kept = {'key': list(key), 'polled': polled, 'etag': fresh[0], 'answer': fresh[1], 'free': 0}
+        write_private(path, json.dumps(kept))
+        return kept['answer']
+
+
+def rest(path, etag, keep, missing):
+    """One REST read of path, sent with If-None-Match when an ETag is kept. Return (ETag, keep(answer)), or None
+    for 304 Not Modified. HTTP 404 is a hard error with the reason `missing`."""
+    status, headers, body, done = gh_api(path, etag=etag)
+    if status == 304 and etag:
+        return None
+    if status == 404:
+        raise ReadError(HARD, missing)
+    if done.returncode:
+        lines = done.stderr.strip().splitlines()
+        raise ReadError(TEMPORARY if TEMPORARY_TEXT.search(done.stderr) else HARD,
+                        lines[0] if lines else f'gh api exited {done.returncode}')
+    try:
+        return headers.get('etag'), keep(json.loads(body))
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        raise ReadError(HARD, f'the GitHub answer lacks an expected field: {type(error).__name__} {error}') from None
+
+
+def graphql_data(query, **fields):
+    """Run one GraphQL query and return its data. An integer field goes as a number; an empty field is left out."""
+    args = ['graphql', '-f', f'query={query}']
+    for name, value in fields.items():
+        if isinstance(value, int):
+            args += ['-F', f'{name}={value}']
+        elif value:
+            args += ['-f', f'{name}={value}']
+    _, _, body, done = gh_api(*args)
+    try:
+        answer = json.loads(body)
     except ValueError:
         answer = None
     errors = answer.get('errors') if isinstance(answer, dict) else None
@@ -467,14 +577,18 @@ def github_snapshot(owner, repo, number):
 
 
 def snapshot(reference, since=None, notes=None):
-    """Read live GitHub; with since (epoch seconds), first try a server answer polled at or after it."""
+    """Read live GitHub; with since (epoch seconds), first try a server answer, then a host-wide cache answer, polled
+    at or after it."""
     owner, repo, number = pr_reference(reference)
-    if since is not None and os.environ.get('PR_STATE_SOURCE') != 'github':
+    if os.environ.get('PR_STATE_SOURCE') == 'github':
+        since = None
+    if since is not None:
         cached = server_snapshot(owner, repo, number, since, notes if notes is not None else [])
         if cached:
             return cached
     try:
-        return github_snapshot(owner, repo, number)
+        return shared((owner.lower(), repo.lower(), f'pr{number}'),
+                      lambda _: (None, github_snapshot(owner, repo, number)), since)
     except (KeyError, TypeError, IndexError, AttributeError) as error:
         raise ReadError(HARD, f'the GitHub answer lacks an expected field: {type(error).__name__} {error}') from None
 
@@ -523,9 +637,7 @@ def required_contexts(repo, base):
 def required(repo, base):
     """Return the base branch's required contexts from classic protection and branch rules."""
     owner, name = repo.split('/')
-    folder = Path(os.environ.get('XDG_STATE_HOME') or os.path.join(os.path.expanduser('~'), '.local/state'),
-                  'ultraship/pr-state')
-    cache = folder / f'required-{owner}-{name}-{quote(base, safe="")}.json'
+    cache = state_folder() / f'required-{owner}-{name}-{quote(base, safe="")}.json'
     if os.environ.get('PR_STATE_SOURCE') != 'github':
         try:
             kept = json.loads(cache.read_text())
@@ -536,56 +648,42 @@ def required(repo, base):
         except (OSError, ValueError, KeyError, TypeError):
             pass
     contexts = sorted(set(required_contexts(repo, base)))
-    temporary = None
-    try:
-        folder.mkdir(parents=True, exist_ok=True)
-        with tempfile.NamedTemporaryFile('w', dir=folder, prefix='.required-', delete=False) as handle:
-            temporary = handle.name
-            json.dump({'repo': repo, 'base': base, 'fetched_at': time.time(), 'contexts': contexts}, handle)
-        os.replace(temporary, cache)
-    except OSError:
-        if temporary:  # The cache only saves reads; a failed write leaves no file behind.
-            Path(temporary).unlink(missing_ok=True)
+    write_private(cache, json.dumps({'repo': repo, 'base': base, 'fetched_at': time.time(), 'contexts': contexts}))
     return contexts
 
 
-RUN_QUERY = ('query($url: URI!) { resource(url: $url) { ... on WorkflowRun { databaseId '
-             'checkSuite { status conclusion } } } }')
-COMMIT_RUNS_QUERY = (
-    'query($owner: String!, $repo: String!, $commit: String!) { repository(owner: $owner, name: $repo) { '
-    'object(expression: $commit) { ... on Commit { checkSuites(last: 100) { nodes { status conclusion '
-    'workflowRun { databaseId file { path } workflow { name } } } } } } } }')
 DEPLOY_QUERY = (
     'query($owner: String!, $repo: String!, $environment: String!) { repository(owner: $owner, name: $repo) { '
     'deployments(environments: [$environment], first: 100, orderBy: {field: CREATED_AT, direction: DESC}) { '
     'nodes { databaseId commitOid latestStatus { state } } } } }')
 
 
-def run_line(run_id, suite):
-    """The line `gh run view --json databaseId,status,conclusion` gave, in lower case."""
-    words = ('run', str(run_id), (suite['status'] or '').lower(), (suite['conclusion'] or '').lower())
+def run_line(run_id, run):
+    """`run <ID> <status> [<conclusion>]` in lower case."""
+    words = ('run', str(run_id), (run['status'] or '').lower(), (run['conclusion'] or '').lower())
     return ' '.join(word for word in words if word)
 
 
+def rest_run(run):
+    return {'id': run['id'], 'name': run.get('name'), 'path': run.get('path') or '', 'status': run['status'],
+            'conclusion': run['conclusion']}
+
+
 def workflow_run(repo, run_id):
-    run = graphql_data(RUN_QUERY, url=f'https://github.com/{repo}/actions/runs/{run_id}').get('resource')
-    if not run or run.get('databaseId') != int(run_id):
-        raise ReadError(HARD, f'run {run_id} not found in {repo}')
-    return run_line(run_id, run['checkSuite'])
+    run = shared((*repo.lower().split('/'), f'run{run_id}'), lambda etag: rest(
+        f'repos/{repo}/actions/runs/{run_id}', etag, rest_run, f'run {run_id} not found in {repo}'), 0)
+    return run_line(run_id, run)
 
 
 def commit_run(repo, workflow, commit):
-    """The newest run of `workflow` (its file name or its name) at `commit`, as `gh run list --limit 1` gave it."""
-    owner, name = repo.split('/')
-    target = (graphql_data(COMMIT_RUNS_QUERY, owner=owner, repo=name, commit=commit).get('repository') or {}
-              ).get('object')
-    # shortcut: the newest 100 check suites of a commit only; read more pages if an older run ever matters.
-    runs = [(suite['workflowRun']['databaseId'], suite) for suite in ((target or {}).get('checkSuites') or {}
-                                                                      ).get('nodes', [])
-            if suite.get('workflowRun') and workflow in (
-                ((suite['workflowRun'].get('file') or {}).get('path') or '').rsplit('/', 1)[-1],
-                (suite['workflowRun'].get('workflow') or {}).get('name'))]
-    return run_line(*max(runs, key=lambda run: run[0])) if runs else 'no run yet'
+    """The newest run of `workflow` (its file name or its name) at `commit`, from one read of every run there."""
+    commit = commit.lower()
+    runs = shared((*repo.lower().split('/'), commit), lambda etag: rest(
+        f'repos/{repo}/actions/runs?head_sha={commit}&per_page=100', etag,
+        lambda answer: [rest_run(run) for run in answer['workflow_runs']], f'{repo} not found'), 0)
+    # shortcut: the newest 100 runs of a commit only; read more pages if an older run ever matters.
+    found = [run for run in runs if workflow in (run['path'].split('@')[0].rsplit('/', 1)[-1], run['name'])]
+    return run_line(*max(((run['id'], run) for run in found), key=lambda pair: pair[0])) if found else 'no run yet'
 
 
 def deployment(repo, sha, environment):
@@ -615,7 +713,8 @@ def main(argv):
               and re.fullmatch(r'[1-9][0-9]*', argv[3])):
             print(workflow_run(argv[2], argv[3]))
         elif (len(argv) == 7 and argv[1] == 'run' and re.fullmatch(rf'{NAME}/{NAME}', argv[2])
-              and argv[3] == '--workflow' and argv[4] and argv[5] == '--commit' and argv[6]):
+              and argv[3] == '--workflow' and argv[4] and argv[5] == '--commit'
+              and re.fullmatch(r'[0-9a-fA-F]{40}', argv[6])):
             print(commit_run(argv[2], argv[4], argv[6]))
         elif (len(argv) == 5 and argv[1] == 'deploy' and re.fullmatch(rf'{NAME}/{NAME}', argv[2])
               and re.fullmatch(r'[0-9a-fA-F]{7,40}', argv[3]) and argv[4]):
@@ -623,7 +722,7 @@ def main(argv):
         else:
             print('usage: pr_state.py snapshot <PR URL or number> [--cache-since <UTC epoch seconds>]'
                   ' | required <owner/repo> <base branch> | run <owner/repo> <run ID>'
-                  ' | run <owner/repo> --workflow <file or name> --commit <SHA>'
+                  ' | run <owner/repo> --workflow <file or name> --commit <full SHA>'
                   ' | deploy <owner/repo> <SHA> <environment>', file=sys.stderr)
             return 64
     except ReadError as error:

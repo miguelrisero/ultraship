@@ -32,11 +32,11 @@ Apply [CI reads and flaky guard locks](../ship/references/ci-and-locks.md) durin
 Apply only to protected-row PRs in `bettergroupinc/patricia-monorepo` whose last push occurred in draft.
 Require passing independent row review and ready status on the current head `H`. Record `H`.
 
-Use the sole CI reader to find `.github/workflows/ci.yml` `pull_request` runs for this PR at `H` with `gh run view <run-id> --json jobs`.
+Use the sole CI reader to find `.github/workflows/ci.yml` `pull_request` runs for this PR at `H` in the `runId` and `workflow` fields of one [PR state snapshot](../ship/references/pr-state.md). Read each run's jobs once with `gh run view <run-id> --json jobs`. Never repeat that read in a loop.
 Identify ready-state events (`draft: false`) by the `mq-tested-merge-v1:` marker in `tier · integration tier decision`.
 Wait for the newest ready-state run to finish with one background `gh-wait run <run-id> -R <repo>` before deciding whether to push.
 If no ready-state run appears, decide after one 300-second read interval from readiness.
-Check the newest completed run, including cancellations, for a `success` marker. Read the tier log once with `gh run view <run-id> --job <tier-job-id> --log` if present.
+Check the newest completed run, including cancellations, for a `success` marker. Read the tier log once with `gh run view <run-id> --job <tier-job-id> --log` if present, after the run completes.
 Treat a cancelled run without a tier log as missing `Integration tier:`. Hold on failed reads or unclear evidence.
 
 Push one empty commit as the authorized driver while the PR stays ready when either condition holds:

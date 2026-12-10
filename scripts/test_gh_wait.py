@@ -112,7 +112,7 @@ class GhWaitTests(unittest.TestCase):
             (self.fake / name).write_text('')
         env = {**os.environ, 'PATH': f'{self.fake}{os.pathsep}{os.environ["PATH"]}', 'GH_FAKE': str(self.fake),
                'PR_STATE_CMD': str(self.fake / 'pr_state'), 'GH_WAIT_INTERVAL': '0', 'GH_WAIT_TIMEOUT': timeout,
-               **env}
+               'XDG_STATE_HOME': str(self.fake / 'state'), **env}
         env = {key: value for key, value in env.items() if value is not None}
         result = subprocess.run([str(script), *args], env=env, capture_output=True, text=True, timeout=30)
         return result, (self.fake / 'calls').read_text().splitlines()
