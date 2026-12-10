@@ -2355,6 +2355,7 @@ def api_merge_comment_scan(command, normalized, data_mode, rulesets):
             static_read, field_count, document = True, 0, None
             scalar_fields = set()
             query_fields, field_mutation = 0, False
+            body = None
             expanded_values = set()
             value_options = {'-H', '-X', '-f', '-F', '-q', '-t', '-p', '--method', '--field', '--raw-field',
                              '--input', '--header', '--jq', '--template', '--hostname', '--cache', '--preview'}
@@ -2406,6 +2407,9 @@ def api_merge_comment_scan(command, normalized, data_mode, rulesets):
                         field_count += 1
                         inputs = inputs or option == '--input'
                         query_fields += option_value.startswith('query=')
+                        if option_value.startswith('body=') and (option in ('-f', '--raw-field') or '=@' not in option_value):
+                            if not unresolved_shell_word(option_raw):
+                                body = option_value[5:]
                         # A typed `@file` value uploads a local file, so it also blocks the read admission.
                         field_mutation = (field_mutation or 'mutation' in option_value.casefold()
                                           or option not in ('-f', '--raw-field') and '=@' in option_value)
@@ -2477,9 +2481,7 @@ def api_merge_comment_scan(command, normalized, data_mode, rulesets):
                     continue
                 return 'repository ruleset write requires the registered CoC session'
             if write and re.fullmatch(r'repos/[^/]+/[^/]+/pulls/[^/]+/comments/[^/]+/replies', route):
-                bodies = [value[5:] for value, raw in arguments if value.startswith('body=')
-                          and not unresolved_shell_word(raw)]
-                if field_count == len(bodies) == 1 and not inputs and not MERGE_LINE.search(bodies[0]):
+                if method == 'POST' and field_count == 1 and body is not None and not MERGE_LINE.search(body):
                     continue
             if route == 'graphql' and not inputs and query_fields == 1 and document and re.fullmatch(
                     r'\s*mutation(?:\s*\([^{}]*\))?\s*\{\s*(?:un)?resolveReviewThread\s*\([^{}]*?(?:\{[^{}]*\}[^{}]*?)?\)\s*'
@@ -2647,6 +2649,7 @@ def merge_comment_api_denial(command, data):
     reason = api_merge_comment_denial(command, rulesets=coc_session(data))
     if reason in API_WRITE_REASONS:
         return reason
+    merge_text = '/merge' in literal_ps_awk_filter(command).casefold()
     if reason:
         hard = opaque_api_write_denial(command, reason)
         if hard:
@@ -2655,9 +2658,9 @@ def merge_comment_api_denial(command, data):
                 and literal_gh_subcommands(command) or not could_build_api_call(command)
                 or reason.startswith(SCAN_UNREAD_REASONS) and api_call_visible(command)):
             return None
-        if api_call_visible(command) or obfuscated_shell(command) and '/merge' in command.casefold():
+        if api_call_visible(command) or merge_text and obfuscated_shell(command):
             return reason
-    if obfuscated_shell(command) and '/merge' in command.casefold():
+    if merge_text and obfuscated_shell(command):
         return MERGE_UNPARSED
     return None
 
@@ -3184,6 +3187,8 @@ def checks(data):
                                  'the driver may grant it or run the step itself.')
             try:
                 command = tin.get('command', '')
+                if any(char.isspace() and char not in ' \t\n' for char in command):
+                    deny(classifier_reason + ' Rule: line separator rule.')
                 # Publish words inside a quoted `cat` heredoc are file text; every executable part keeps the scan.
                 file_text_removed = cat_heredoc_data(command)
                 reason = git_push(command)
@@ -3235,7 +3240,9 @@ def checks(data):
         if reason:
             deny('Ship posts `/merge` only on a ready PR whose required checks are green at the current head. '
                  'Rule: ' + reason)
-    if LEDGER_ROLES.match(data.get('agent_type') or '') and tool in ('Read', 'Grep', 'Glob', 'LSP', 'WebFetch'):
+    if LEDGER_ROLES.match(agent_type) and tool.startswith('mcp__'):
+        deny('Reviewers cannot use mcp__ tools. Use Grep or Glob with an explicit path.')
+    if LEDGER_ROLES.match(agent_type) and tool in ('Read', 'Grep', 'Glob', 'LSP', 'WebFetch'):
         try:
             protected = PROTECTED_ROW
             blocked = 'Reviewers cannot access explicit tests/mutation/ paths. Report the blocked scope to the coordinator.'

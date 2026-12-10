@@ -385,6 +385,18 @@ class MergeCommentGateTests(unittest.TestCase):
         self.assertEqual(self.wait in text, wait, text)
         return text
 
+    def test_api_merge_comment_routes_stay_closed(self):
+        for command in (
+                'gh api repos/o/r/issues/7/comments -fbody=/merge',
+                'gh api repos/o/r/issues/$N/comments -fbody=/merge',
+                'set -- api repos/o/r/issues/1/comments -fbody=/merge; gh "$@"; gh api repos/o/r/pulls/1',
+                'gh api -X POST repos/o/r/pulls/7/reviews --input review.json',
+                'gh api graphql --input comment.json',
+        ):
+            with self.subTest(command=command):
+                self.assert_refused(command, 'Ship posts `/merge` only on a ready PR', wait=False)
+        self.assertEqual(self.calls, [])
+
     def test_draft_pr_is_refused(self):
         self.view = '{"isDraft": true, "headRefOid": "abc123"}'
         self.assert_refused(self.command, 'o/r#7 is a draft')

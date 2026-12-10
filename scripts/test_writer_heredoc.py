@@ -486,6 +486,12 @@ class WriterHeredocTests(unittest.TestCase):
     def test_github_run_watch_is_a_read_only_command(self):
         self.assertFalse(self.denied('gh run watch 123 --exit-status'))
 
+    def test_writer_line_separators_are_denied(self):
+        for separator in ('\r', '\v', '\f', '\x1c', '\x1d', '\x1e', '\x1f', '\x85', '\xa0', ' ', ' ', '　'):
+            with self.subTest(separator=repr(separator)):
+                self.assertTrue(self.denied(f'printf a{separator}b'))
+                self.assertIn('Rule: line separator rule.', self.reason)
+
     def test_legacy_data_body_scan_preserves_base_denial_reasons(self):
         self.assertTrue(self.denied('cat <<EOF\n$(git push)\nEOF'))
         self.assertIn('git writer expansion or glob rule', self.reason)

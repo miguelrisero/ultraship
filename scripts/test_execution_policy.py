@@ -175,6 +175,21 @@ class ReviewerSearchTests(unittest.TestCase):
                 with self.subTest(tool=tool, arguments=arguments):
                     self.assertEqual(self.decision(tool, arguments), {})
 
+    def test_every_mcp_tool_is_denied_for_reviewers(self):
+        for tool, arguments in (
+            ('mcp__fff__grep', {'query': 'src/ identifier'}),
+            ('mcp__fff__multi_grep', {'patterns': ['identifier'], 'constraints': 'src/'}),
+            ('mcp__fff__find_files', {'query': 'src/ identifier'}),
+            ('mcp__fff__future_tool', {}),
+            ('mcp__linear-server__list_issues', {}),
+            ('mcp__patricia__read_file', {'path': 'tests/mutation/x.py'}),
+        ):
+            for agent in ('ship:reviewer--sol', 'reviewer--sol'):
+                with self.subTest(tool=tool, agent=agent):
+                    decision = self.decision(tool, arguments, agent)
+                    self.assertEqual(decision.get('permissionDecision'), 'deny')
+                    self.assertIn('Use Grep or Glob with an explicit path', decision['permissionDecisionReason'])
+
     def test_relative_paths_and_globs_are_denied_whatever_the_event_directory(self):
         for tool, arguments in (
             ('Read', {'file_path': '../mutation/x.txt'}),
