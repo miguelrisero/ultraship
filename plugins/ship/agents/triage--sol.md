@@ -1,6 +1,6 @@
 ---
 name: triage--sol
-description: Fallback triage on GPT-6.2 Sol. Use only when ship:triage--opus is unavailable.
+description: Classify CI failures, review findings, and advisory Prelint decisions. Follow skills/ship/references/roster.md#peak-window-rule.
 model: gpt-6.2-sol
 effort: xhigh
 tools: Read, Grep, Glob, LSP, WebFetch, WebSearch

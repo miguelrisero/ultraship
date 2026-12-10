@@ -1,6 +1,6 @@
 ---
 name: writer--sol
-description: Fallback writer on GPT-6.2 Sol. Use only when ship:writer--opus is unavailable.
+description: Write code for one assigned slice. Follow skills/ship/references/roster.md#peak-window-rule.
 model: gpt-6.2-sol
 effort: xhigh
 disallowedTools: Agent

@@ -17,12 +17,10 @@ class NativePeerRoutingTests(unittest.TestCase):
     def test_chief_selects_planners_by_class_and_uses_the_shared_confirmation_gate(self):
         chief = (ROOT / 'plugins/chief/skills/run/SKILL.md').read_text()
         prepare = chief.split('## Prepare the run\n', 1)[1].split('## Dispatch\n', 1)[0]
-        self.assertIn('| Planning | `ship:planner--opus` |', chief)
-        self.assertIn('| Important planning, including P0 | `ship:planner--fable52` |', chief)
-        self.assertIn('Dispatch `ship:planner--fable52` first for important and P0 plans.', prepare)
+        self.assertIn('| Planning (normal, important, and P0) | Ship roster planner |', chief)
+        self.assertIn('Select the planner with the Ship roster at `skills/ship/references/roster.md#peak-window-rule`.', prepare)
         self.assertIn('Important planning includes architecture, contracts, migrations, security, and billing.', prepare)
-        self.assertIn('Dispatch `ship:planner--opus` first for normal plans.', prepare)
-        self.assertIn('Follow the Ship roster at `skills/ship/references/roster.md` for fallback order.', prepare)
+        self.assertNotIn('ship:planner--', chief)
         self.assertIn('Apply the installed Ship plugin\'s '
                       '`skills/ship/references/pipeline.md#important-planning` gate only to important plans.', prepare)
         self.assertIn('Record the refutation and confirmation results on the run board.', prepare)

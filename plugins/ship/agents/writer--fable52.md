@@ -1,6 +1,6 @@
 ---
 name: writer--fable52
-description: Opt-in writer on Claude Fable 5.2. Use only when the brief or the owner names Fable 5.2; otherwise use ship:writer--opus.
+description: Opt-in Fable writer for one assigned slice. Follow skills/ship/references/roster.md#peak-window-rule.
 model: claude-fable-5-2
 effort: high
 disallowedTools: Agent

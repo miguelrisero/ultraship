@@ -3,7 +3,7 @@
 Freeze the task first. Substitute it into this block, print it, and stop. Do not run the workflow.
 
 ```text
-/goal Ship "<task>" to a ready-for-review pull request with /ship:ship <mode>. Start normal plans with ship:planner--opus. Start important and P0 plans with ship:planner--fable52. Apply the Ship important planning gate to important plans. Use the Ship roster for the fallback order for each class. Use ship:writer--opus for code and the ship:* reviewers for each review at a frozen SHA. Resolve real findings and task-related test failures. Require green required CI at the current head, an independent review of that head, and zero unresolved review threads. Keep scope fixed, preserve product guards, and follow the repository's attribution and version rules. Continue until these conditions hold or a concrete external blocker needs user action. Merge and production actions need their own authority.
+/goal Ship "<task>" to a ready-for-review pull request with /ship:ship <mode>. Use the Ship roster rule at skills/ship/references/roster.md#peak-window-rule for seat selection and fallbacks. Apply the Ship important planning gate to important plans. Review each subject at a frozen SHA. Resolve real findings and task-related test failures. Require green required CI at the current head, an independent review of that head, and zero unresolved review threads. Keep scope fixed, preserve product guards, and follow the repository's attribution and version rules. Continue until these conditions hold or a concrete external blocker needs user action. Merge and production actions need their own authority.
 ```
 
 Check the length before you print it:

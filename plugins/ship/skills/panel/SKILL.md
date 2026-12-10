@@ -21,7 +21,7 @@ Return one verdict from independent model seats that review the same frozen subj
 Close every helper you start under [Helper close](../ship/references/ci-and-locks.md#helper-close).
 Every initial, verification, and replacement brief carries the `Readable files` field and safety sentences of the [helper standing request](../ship/references/owner-decisions.md#helper-standing-request) verbatim, and follows the [reviewer search rules](../ship/references/pipeline.md#reviewer-search-rules).
 
-1. Read `${CLAUDE_SKILL_DIR}/references/panels.md` for the seats and persona lenses.
+1. Select the tier's [panel seats](../ship/references/roster.md#panel-seats). Read `${CLAUDE_SKILL_DIR}/references/panels.md` for persona lenses.
 2. Read the selected `${CLAUDE_SKILL_DIR}/personas/<name>.md` files and `personas/_format.md`.
    Read each persona in this order: lens, checklist, scope limits, and reporting style.
 3. Freeze the subject. For code, record the base SHA, head SHA, and diff. All seats get the same SHA.
@@ -32,7 +32,7 @@ Every initial, verification, and replacement brief carries the `Readable files` 
 5. In `high` and `final`, first prepare the optional [Neon seat](../ship/references/neon-seat.md#run): find the wrapper, write the brief file, and make the seat directory.
    Launch one Agent call per seat, together in one message. Use the scoped `ship:reviewer--*` names and leave `model` unset.
    In `high` and `final`, start the Neon seat in the same message. It never fills a missing seat.
-6. On an unavailable seat, dispatch the next agent in its fallback chain from `${CLAUDE_PLUGIN_ROOT}/skills/ship/references/roster.md`. Seats with no fallback stay missing.
+6. On an unavailable seat, use the [panel fallback chain](../ship/references/roster.md#seat-details). Seats with no fallback stay missing.
 
 ## Verdict
 
@@ -42,6 +42,6 @@ Read `${CLAUDE_SKILL_DIR}/references/synthesis.md` and return its report contrac
 - State explicit none with inspected scope when the panel finds no flaky risk.
 - Count one vote per model family. Two seats from one family count as one vote.
 - A failed, empty, or refused seat is missing. A missing required seat makes the verdict `provisional`.
-- Compute the quorum, the required seats and the verdict without the optional Neon seat. A present Neon vote adds evidence only. A Neon finding counts only at the severity that another seat or `ship:reviewer--opus` confirms ([Neon findings](../ship/references/neon-seat.md#findings)).
+- Compute the quorum, the required seats and the verdict without the optional Neon seat. A present Neon vote adds evidence only. Apply the [Neon findings rule](../ship/references/neon-seat.md#findings) for verification.
 - Never invent a missing response or claim a full panel when a seat is missing.
 - A panel gives advice. Implementation, commits, and publication need their own authority.

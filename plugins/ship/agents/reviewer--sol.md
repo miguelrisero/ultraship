@@ -1,6 +1,6 @@
 ---
 name: reviewer--sol
-description: Fallback reviewer on GPT-6.2 Sol. Use only when ship:reviewer--opus or ship:reviewer--astra is unavailable.
+description: Reviewer for frozen evidence. Follow skills/ship/references/roster.md#peak-window-rule.
 model: gpt-6.2-sol
 effort: xhigh
 tools: Read, Grep, Glob, LSP, WebFetch, WebSearch

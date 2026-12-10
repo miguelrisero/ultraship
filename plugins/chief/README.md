@@ -12,14 +12,8 @@ Chief runs at the session model and needs the `ship` plugin.
 Upgrade Chief to `1.8.9` and Ship to `1.15.58` together before using these routes.
 Start a fresh session with both plugins loaded.
 
-| Work | Agent |
-|---|---|
-| Planning | `ship:planner--opus` |
-| Important planning, including P0 | `ship:planner--fable52` |
-| Code | `ship:writer--opus` |
-| A lane's ship tail | `ship:driver` (`claude-opus-5-5`), running `/ship:ship light`; `ship:driver--sol` at low Claude quota only |
-| Research | `ship:researcher--opus` |
-| Billing and authorization verification | `ship:verifier--opus` |
+Use the [Ship roster rule](../ship/skills/ship/references/roster.md#peak-window-rule) for planning, code, research, and lane drivers.
+Drivers run `/ship:ship light` for the lane. Billing and authorization verification uses `ship:verifier--opus`.
 
 - Lanes: no cap; when cap risk is flagged, the recovery rules apply ([`skills/run/SKILL.md`](skills/run/SKILL.md)).
 - Board and recovery: [`skills/run/references/state.md`](skills/run/references/state.md).

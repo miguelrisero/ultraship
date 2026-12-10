@@ -32,7 +32,7 @@ Only the owner's own words approve a critical item.
 Route decisions through the CoC, or the designated driver in a standalone run.
 Keep product, billing, security policy, and major architecture scope holds. Keep live authority separate.
 
-Chief needs the `ship` plugin. Check that `ship:driver` and `ship:writer--opus` are available before the first dispatch.
+Chief needs the `ship` plugin. Check that the selected driver and writer routes are available before the first dispatch.
 
 Read the [native peer routing contract](references/dispatch.md#native-peer-routing-contract) and the shared owner-decision contract at `skills/ship/references/owner-decisions.md` in the installed ship plugin.
 Apply both contracts before dispatch and after every timer or recovery wake.
@@ -63,16 +63,15 @@ Preserve actual owner Input event delivery and the canonical CoC Input ID → ex
 
 | Work | Agent |
 |---|---|
-| Planning | `ship:planner--opus` |
-| Important planning, including P0 | `ship:planner--fable52` |
-| Code for one slice | `ship:writer--opus` |
-| A lane's ship tail: reviews, PR, CI, gate | `ship:driver` |
-| Broad research | `ship:researcher--opus` |
-| Independent review | `ship:review` or a `ship:reviewer--*` seat |
+| Planning (normal, important, and P0) | Ship roster planner |
+| Code for one slice | Ship roster writer |
+| A lane's ship tail: reviews, PR, CI, gate | Ship roster driver |
+| Broad research | Ship roster researcher |
+| Independent review | `ship:review` or a Ship roster reviewer |
 | Billing and authorization verification | `ship:verifier--opus` |
 
 Apply the [verifier dispatch check](references/landing.md#verifier-dispatch-check) before each billing or authorization verification dispatch.
-Leave the Agent `model` field unset. Fallback chains are in the ship plugin's `skills/ship/references/roster.md`. Record every substitution on the board.
+Leave the Agent `model` field unset. Use the installed Ship plugin's `skills/ship/references/roster.md#peak-window-rule` for seat selection and fallback order. Record every substitution on the board.
 
 Nesting: chief → driver → writers and reviewers. Keep ship, panel, and review inline inside the driver.
 Close every driver and helper you start under the installed ship plugin's `skills/ship/references/ci-and-locks.md` Helper close section.
@@ -92,11 +91,8 @@ Answer small questions and one-line edits directly. Open lanes for work that nee
 2. Read only the source needed for decisions. Send broad searches and long logs to a researcher.
 3. Investigate an unproven symptom before you commission a fix.
 4. Create a run-owned board with [state and recovery](references/state.md). Persist every transition.
-5. Select the planner by plan class.
-   - Dispatch `ship:planner--opus` first for normal plans.
-   - Dispatch `ship:planner--fable52` first for important and P0 plans.
+5. Select the planner with the Ship roster at `skills/ship/references/roster.md#peak-window-rule`.
    - Important planning includes architecture, contracts, migrations, security, and billing.
-   - Follow the Ship roster at `skills/ship/references/roster.md` for fallback order.
    - Apply the installed Ship plugin's `skills/ship/references/pipeline.md#important-planning` gate only to important plans.
      Record the refutation and confirmation results on the run board.
      Keep dependent lanes pending until the gate passes.
@@ -117,7 +113,7 @@ D6575, 2026-10-29: CoC coordination direction, separate from actual owner receip
 
 Each lane gets a branch and a linked worktree based on current remote main, inside the permitted workspace. Serialize overlapping file ownership.
 
-Dispatch `ship:driver` for each lane. Drivers run `claude-opus-5-5`. Dispatch `ship:driver--sol` only when the Claude quota is low, and record the current quota reading on the board first.
+Dispatch one driver per lane using the Ship roster.
 
 Each driver brief has:
 
@@ -128,7 +124,7 @@ Each driver brief has:
 - The instruction to run `ship:ship light` inline, with this contract as its task.
 - The report fields: agent ID, head SHA, PR URL, CI and review state, next action.
 
-The driver dispatches `ship:writer--opus` for code and keeps every fix inside its lane.
+The driver selects writers with the Ship roster and keeps every fix inside its lane.
 
 There is no lane cap (owner, 2026-10-22, until new notice). Run as many lanes as the work needs. When cap risk is flagged, follow [state and recovery](references/state.md). Surface lanes queued over four hours with an ETA or a priority decision.
 
@@ -141,6 +137,7 @@ Before you advance a lane or report its status, inspect the lane's commit stack 
 ## Execution and publication safeguards
 
 Apply the installed ship plugin's `references/writer.md` execution admission and cleanup contract to every lane.
+Use its `skills/ship/references/roster.md#peak-window-rule` to schedule batch work.
 Run ordinary touched-file pytest and vitest as plain commands without a per-run CoC GO; hold new runs at 90% RAM or 93% disk.
 Keep timing, shared-database, and paid-run GOs, spending caps, host safeguards, and caller-owned TERM-grace cleanup.
 The CoC can always issue a GO within existing authority when a lane or chief is stuck.

@@ -20,11 +20,11 @@ Then set up the tools the agents use:
 
 ```text
 /chief:run <task>
-  └─ plan (ship:planner--opus; ship:planner--fable52 for important or P0) → freeze lanes → panel
-  └─ per lane: ship:driver runs /ship:ship light
-       ├─ ship:writer--opus writes each slice
-       ├─ ship:reviewer--opus reviews each slice
-       ├─ /ship:review simplify + /ship:review (Opus)
+  └─ plan → freeze lanes → panel
+  └─ per lane: driver runs /ship:ship light
+       ├─ writer writes each slice
+       ├─ reviewer reviews each slice
+       ├─ /ship:review simplify + /ship:review
        ├─ one fix batch, one fix read
        ├─ push, PR, /ship:babysit (CI + Better Review)
        └─ completion gate
@@ -35,30 +35,8 @@ Use `/ship:ship <task>` alone for one task. Full mode adds a plan, a high panel,
 
 ## Models
 
-| Role | Model | Effort | Fallback |
-|---|---|---|---|
-| Normal planner | `claude-opus-5-5` | xhigh | `gpt-6.2-sol` (xhigh) |
-| Important planner, including P0 | `claude-fable-5-2` | xhigh | `claude-opus-5-5` (xhigh), then `gpt-6.2-sol` (xhigh) |
-| Writer | `claude-opus-5-5` | xhigh | `gpt-6.2-sol` (xhigh) |
-| Opt-in Fable 5.2 writer and reviewer, only when the brief or the owner names Fable 5.2 | `claude-fable-5-2` | high (writer), xhigh (reviewer) | `claude-opus-5-5` (writer, xhigh), then `gpt-6.2-sol` (writer, xhigh); `claude-opus-5-5` (reviewer) |
-| Slice review, fix read, closing pass, selection, breaker, light and high panels | `claude-opus-5-5` | xhigh | `gpt-6.2-sol` (xhigh), `claude-sonnet-5-5` |
-| Deep review, simplify | `claude-opus-5-5` | xhigh | `claude-sonnet-5-5` |
-| Required panel seat, billing and authorization verifier | `claude-opus-5-5` | xhigh | `gpt-6.2-astra` (xhigh) |
-| Babysit triage | `claude-opus-5-5` | xhigh | `gpt-6.2-sol` (xhigh), `claude-sonnet-5-5` (reviewer) |
-| Research | `claude-opus-5-5` | xhigh | `gpt-6-luna` (medium), `claude-sonnet-5-5` |
-| Chief | session model (`claude-opus-5-5`) | — | — |
-| Driver | `claude-opus-5-5` | xhigh | `gpt-6.2-sol` (xhigh), at low Claude quota only |
-
-Reviewer and researcher Sonnet fallbacks run `claude-sonnet-5-5` at effort high. Opus never runs at effort max. Sol runs `gpt-6.2-sol` at explicit effort xhigh. A Sol seat that is silent for 10 minutes, with no tool call running, is unavailable. The full roster, with panels, is in [`plugins/ship/skills/ship/references/roster.md`](plugins/ship/skills/ship/references/roster.md).
-
-## Panels
-
-| Panel | Seats | Use |
-|---|---|---|
-| `light` | Luna, Astra, Opus | Cheap checks |
-| `design` | Astra, Opus, Luna | Design and architecture |
-| `high` | Opus, Astra, Luna | Plan refutation and branch review |
-| `final` | Astra, Opus, Luna | Final review before push |
+See the [Ship roster rule](plugins/ship/skills/ship/references/roster.md#peak-window-rule) for dispatch and fallbacks.
+See [panel seats](plugins/ship/skills/ship/references/roster.md#panel-seats) for panel composition.
 
 ## Rules the plugins enforce
 

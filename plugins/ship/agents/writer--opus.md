@@ -1,6 +1,6 @@
 ---
 name: writer--opus
-description: Write code for one assigned slice in an assigned worktree. Default writer.
+description: Write code for one assigned slice. Follow skills/ship/references/roster.md#peak-window-rule.
 model: claude-opus-5-5
 effort: xhigh
 disallowedTools: Agent

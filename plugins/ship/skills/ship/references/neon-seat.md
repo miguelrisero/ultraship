@@ -6,7 +6,7 @@ Gemini 4 Neon (`agy`, model `gemini-4-neon-xhigh`) is an optional extra seat. It
 
 - High and final panels: one optional extra vote. The [panel](../../panel/SKILL.md) computes its quorum, required seats and verdict without it.
 - Research: a second researcher on the same research brief, in parallel with each `ship:researcher--luna` dispatch. Merge its leads with Luna's answer.
-- Planning: the last fallback after every planner in the plan class's chain is unavailable. A Neon plan goes through the same premises, falsifiers and plan review as any plan.
+- Planning: the last fallback after every native planner in the [roster chain](roster.md#peak-window-rule) is unavailable. A Neon plan goes through the same premises, falsifiers and plan review as any plan.
 - Writing: the last fallback after every writer in the writer's chain is unavailable. Use the [writer route](#writer).
 
 Neon is never a verifier (security, billing, tenant isolation or any other), the only reviewer, or a required seat. In a panel it never fills a missing seat.
@@ -77,6 +77,6 @@ Never retry the seat or extend the wait. The seat's absence never changes a verd
 
 Treat Neon findings like the findings of any panel seat: they go through the same selection and verification.
 A Neon vote or finding alone never changes a verdict.
-A Neon finding counts only at the severity that another seat or `ship:reviewer--opus` confirms.
-For a high panel, the `ship:reviewer--opus` confirmation is the selection read of [step 6](pipeline.md#6-select-findings).
-For a final panel, give each Neon-only P0 or P1 to `ship:reviewer--opus` in one selection read at step 8, before any return to step 7 and before step 9.
+A Neon finding counts only at the severity that another seat or a verification reviewer from the [roster rule](roster.md#peak-window-rule) confirms.
+For a high panel, use the selection read of [step 6](pipeline.md#6-select-findings).
+For a final panel, give each Neon-only P0 or P1 to that reviewer in one selection read at step 8, before any return to step 7 and before step 9.

@@ -41,9 +41,8 @@ An explicit repository-root path does not authorize broader discovery.
 
 ## 2. Plan and premises
 
-Start normal plans with `ship:planner--opus`. Follow the normal planner chain in the [roster](roster.md).
-Start important and P0 plans with `ship:planner--fable52`, then follow the important planner chain in the [roster](roster.md). Apply the [important planning gate](#important-planning) only to important plans.
-When every planner in the plan class's chain is unavailable, run the optional [Neon seat](neon-seat.md) as the last planner fallback. A Neon plan takes the same premise checks and plan review as any plan.
+Select the planner with the [roster rule](roster.md#peak-window-rule).
+Apply the [important planning gate](#important-planning) only to important plans.
 Give the planner the objective, constraints, and evidence paths. Freeze its output in the run scratch file:
 
 - Slices in build order, each with files, a test, and an acceptance check.
@@ -56,13 +55,11 @@ Run `ship:panel design` on the frozen plan before step 3 for design-heavy work.
 ### Important planning
 
 Use this route only for important planning, such as architecture, contracts, migrations, security, and billing.
-P0 alone selects the Fable 5.2 planner chain. The gate applies only if the plan also qualifies as important.
 Apply the [helper standing request](owner-decisions.md#helper-standing-request) to every brief, including fallbacks.
 List exact permitted paths and exclusions. Apply the reviewer search rules and [security review triage](#security-review-triage) above.
 Share only authorized evidence. Keep secrets, protected content, and confidential data outside the brief and any external query.
 
-Dispatch `ship:planner--fable52` first for important planning. If Fable is unavailable, use `ship:planner--opus` next.
-Follow the important planner chain in the [roster](roster.md). Record the planner that authored the draft.
+Record the planner that authored the draft.
 
 Before refutation, freeze all evidence outside the repository commit in permitted read-only snapshots.
 Record the source identity, exact readable snapshot path, and SHA256 of each item in an evidence manifest.
@@ -70,18 +67,18 @@ Use the same manifest in both rounds. Review only the frozen commit and the name
 Include the evidence manifest SHA256 in both briefs and both review records.
 Use an empty manifest when the commit contains all evidence.
 
-1. Dispatch one independent `ship:reviewer--astra` to refute the frozen draft.
+1. Dispatch one independent [plan refuter](roster.md#seat-details) to refute the frozen draft.
    Give the refuter the draft, evidence locations, constraints, and falsifiers without earlier verdicts or coordinator conclusions.
    Ask for counterexamples to material premises, alternatives that meet the constraints, and missing checks, with cited evidence.
 2. Resolve each material finding with cited evidence or a change to the plan. Record its disposition separately from the plan.
    Freeze the final plan with its decision, slices, constraints, evidence, falsifiers, and acceptance checks.
    Return to refutation if the final plan introduces a material decision, premise, or scope outside the reviewed draft.
-3. Start a fresh `ship:reviewer--opus` Agent with only the frozen final plan, its permitted evidence, and the required brief rules.
+3. Start a fresh verification reviewer from the [roster rule](roster.md#peak-window-rule). Give it only the frozen final plan, its permitted evidence, and the required brief rules.
    Do not resume any earlier agent. Omit earlier verdicts, review transcripts, and coordinator conclusions.
    Keep the refute findings and the disposition record out of the confirmation brief and its readable files.
    Give the confirmer this task: "Confirm the exact final plan against its evidence and falsifiers. Report a verdict with coverage."
 
-Leave `model` unset. Use the [existing roster fallback chains](roster.md) for unavailable or ineligible seats and record substitutions.
+Leave `model` unset. Use the [roster](roster.md) for unavailable or ineligible seats and record substitutions.
 Skip any seat whose pinned model authored the plan or served in the other round. Never use a fallback to bypass a refusal.
 Include the frozen repository SHA and the SHA256 of the reviewed draft or final plan in each brief.
 Use a new agent for each replacement. Require each verdict to name the reviewed identities and its evidence coverage.
@@ -113,9 +110,9 @@ Apply [Loaded instructions and refusals](owner-decisions.md#loaded-instructions-
 
 For each slice, in order:
 
-1. Dispatch `writer--opus` with the driver's spec (Opus-written; `driver--sol` writes it at low Claude quota), the worktree, base SHA, tests, and commit authority.
+1. Dispatch a writer from the [roster rule](roster.md#peak-window-rule). Include the driver's spec, the worktree, the base SHA, the tests, and the commit authority.
 2. Confirm the tests pass on the writer's head. When the brief bans local test execution, the writer runs no tests and CI or the coordinator's gated run proves them instead.
-3. Dispatch `reviewer--opus` on the slice diff at that SHA, with `reviewer--sol` as fallback.
+3. Dispatch a slice reviewer from the [roster rule](roster.md#peak-window-rule) on the diff at that SHA.
 4. Send real P0 and P1 findings to the slice's writer under the [writer continuation rule](../SKILL.md#roles). Commit the fixed slice.
 
 ## 4. High panel
@@ -128,12 +125,12 @@ Freeze the branch head. Run `ship:review simplify` and `ship:review` on the same
 
 ## 6. Select findings
 
-Give `reviewer--opus` every finding from steps 4 and 5 with its evidence. It returns the accepted list, each with a reason, and the rejected list, each with the refuting evidence.
+Give a verification reviewer from the [roster rule](roster.md#peak-window-rule) every finding from steps 4 and 5 with its evidence. It returns the accepted list, each with a reason, and the rejected list, each with the refuting evidence.
 
 ## 7. One fix batch and one fix read
 
-1. Send the accepted list to `writer--opus` as one batch. Follow the [writer brief rules](#3-slices). The writer returns one fix commit.
-2. Dispatch `reviewer--opus` once on the fix diff, with `reviewer--sol` as fallback: did each fix land, and did it break anything?
+1. Send the accepted list as one batch to a writer from the [roster rule](roster.md#peak-window-rule). Follow the [writer brief rules](#3-slices). The writer returns one fix commit.
+2. Dispatch one verification reviewer from the [roster rule](roster.md#peak-window-rule) on the fix diff. Ask whether each fix landed and whether it broke anything.
 3. A new P0 or P1 from the fix read gets one more fix commit and one more read. After that, stop and report.
 
 ## 8. Final panel
@@ -254,7 +251,7 @@ Treat this as an instruction gate; source-contract checks establish zero actual 
 
 ## 11. Closing pass
 
-Dispatch `reviewer--opus` on the first-parent commits since the last reviewed SHA: `git log --first-parent <last-reviewed>..HEAD`. Use `reviewer--sol` as fallback. A real finding goes back to step 7, then step 10.
+Use the [completion-gate review chain](roster.md#peak-window-rule) on the exact pushed head. Reuse an eligible review if it already covers that head. Otherwise, review the first-parent commits since the last reviewed SHA: `git log --first-parent <last-reviewed>..HEAD`. A real finding goes back to step 7, then step 10.
 
 ## 12. Completion gate
 

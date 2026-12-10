@@ -1,6 +1,6 @@
 ---
 name: reviewer--fable52
-description: Opt-in review and panel seat on Claude Fable 5.2. Use only when the brief or the owner names Fable 5.2.
+description: Opt-in Fable reviewer. Follow skills/ship/references/roster.md#peak-window-rule.
 model: claude-fable-5-2
 effort: xhigh
 tools: Read, Grep, Glob, LSP, WebFetch, WebSearch

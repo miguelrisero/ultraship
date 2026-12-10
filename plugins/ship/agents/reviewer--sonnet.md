@@ -1,6 +1,6 @@
 ---
 name: reviewer--sonnet
-description: Last-resort reviewer. Use only when the fallback chain for a seat is exhausted.
+description: Reviewer for frozen evidence. Follow skills/ship/references/roster.md#peak-window-rule.
 model: claude-sonnet-5-5
 effort: high
 tools: Read, Grep, Glob, LSP, WebFetch, WebSearch

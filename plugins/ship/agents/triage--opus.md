@@ -1,6 +1,6 @@
 ---
 name: triage--opus
-description: Classify CI failures, review-bot threads, Better Review fallback findings, and advisory Prelint decisions during babysit.
+description: Classify CI failures, review findings, and advisory Prelint decisions. Follow skills/ship/references/roster.md#peak-window-rule.
 model: claude-opus-5-5
 effort: xhigh
 tools: Read, Grep, Glob, LSP, WebFetch, WebSearch

@@ -52,11 +52,9 @@ Apply its [helper standing request](references/owner-decisions.md#helper-standin
 Never use BetterCoding `send_workspace_message`, `run_session_prompt`, or simulated user input for peer coordination.
 Apply [scoped owner event verification](references/owner-decisions.md#scoped-owner-event-verification) only as the named lane's brief-level exception to its Input call ban.
 
-- Read [roster](references/roster.md) before the first dispatch. Use each scoped `ship:*` agent and leave the Agent `model` field unset.
-- On an unavailable agent, dispatch the next agent in its fallback chain and record the substitution on the run board.
-- If all admitted writer or planner seats are unavailable, retain the task as pending and report the missing seat.
-- Code goes to `ship:writer--opus`, one slice at a time, in the assigned worktree. Continue a writer with SendMessage for fixes on its slice within its cache life after its last turn (1 hour for `writer--fable52`, else 5 minutes); later, a fresh writer with the slice, head SHA, findings and files costs less than a resume, which rewrites its whole cached history.
-- Send broad research to `ship:researcher--opus`. Run the optional [Neon seat](references/neon-seat.md) in parallel with each `ship:researcher--luna` dispatch.
+- Select each seat and its fallbacks with the [roster rule](references/roster.md#peak-window-rule).
+- Dispatch one writer per slice in the assigned worktree. Continue a writer with SendMessage for fixes on its slice within its cache life after its last turn (1 hour for `writer--fable52`, else 5 minutes); later, a fresh writer with the slice, head SHA, findings and files costs less than a resume, which rewrites its whole cached history.
+- Apply the [Neon research route](references/neon-seat.md#roles) for broad research.
 - Freeze one subject SHA per review step. Give every seat the same brief and keep sibling verdicts out of it.
 - Send the full reviewer brief in the first message. Never ask for a readiness word first.
 - Run a [helper stall watch](references/ci-and-locks.md#helper-stall-watch) for each running background helper.
@@ -65,6 +63,7 @@ Apply [scoped owner event verification](references/owner-decisions.md#scoped-own
 ## Execution admission
 
 Apply [execution admission and cleanup](../../references/writer.md#execution-admission-and-cleanup) to each run and inherited brief.
+Use the [roster rule](references/roster.md#peak-window-rule) to schedule batch work.
 Review every script that is not read-only before it runs.
 
 ## Dispatch boundary
@@ -82,7 +81,8 @@ All conditions must hold on the current pushed head SHA:
 
 1. The head is pushed and the working tree is clean.
 2. `bash "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/watch-checks.sh" <PR> 0 0` exits 0 and its `head <SHA>` line names that head: every required check is green at that head. For ready status and `/merge`, apply [Babysit's queue check rule](../babysit/SKILL.md#one-round) only to checks that start after `/merge`. Require those checks before the actual merge.
-3. An independent review covers that head, with the not-weaker row review when the PR changes a mutation row, and every P0 and P1 finding is fixed or answered with evidence.
+3. An independent review from the [completion-gate chain](references/roster.md#peak-window-rule) covers that head, with the not-weaker row review when the PR changes a mutation row, and every P0 and P1 finding is fixed or answered with evidence.
+   Dispatch that review if the current pushed head lacks a qualifying review, including in light mode.
    Record each review result on the run board as it returns, with the actor and the exact head SHA it read. When the head moves past that SHA, review the new commits again.
    Require both [important planning](references/pipeline.md#important-planning) results only for important plans, including in light mode.
 4. Every review thread is dispositioned: zero unresolved Better Review and human threads.
