@@ -851,6 +851,95 @@ class ReviewerSearchTests(unittest.TestCase):
         url = base + 'tests/x/mutation_helpers.toml'
         self.assertEqual(self.decision('WebFetch', {'url': url, 'prompt': 'summarize'}), {})
 
+    def test_lsp_allows_only_hover_and_document_symbol_on_a_safe_file(self):
+        safe = self.root + '/src/x.py'
+        for operation in ('hover', 'documentSymbol'):
+            with self.subTest(operation=operation):
+                self.assertEqual(self.decision('LSP', {'operation': operation, 'filePath': safe,
+                                                      'line': 1, 'character': 1}), {})
+        for operation in ('findReferences', 'goToDefinition', 'goToImplementation', 'workspaceSymbol',
+                          'prepareCallHierarchy', 'incomingCalls', 'outgoingCalls', None):
+            with self.subTest(operation=operation):
+                arguments = {'filePath': safe, 'line': 1, 'character': 1}
+                if operation:
+                    arguments['operation'] = operation
+                decision = self.decision('LSP', arguments)
+                self.assertEqual(decision.get('permissionDecision'), 'deny')
+                self.assertIn('hover and documentSymbol', decision['permissionDecisionReason'])
+        self.assert_denied('LSP', {'operation': 'hover'})
+
+    def test_walk_time_limit_is_checked_before_each_directory_is_read(self):
+        arguments = {'path': self.root + '/missing', 'glob': '**/*.py', 'pattern': 'identifier'}
+        for elapsed in (5.0, 5.001):
+            clock = iter([0.0])
+            with self.subTest(elapsed=elapsed):
+                with patch.object(ultraship.time, 'monotonic', side_effect=lambda: next(clock, elapsed)):
+                    decision = self.decision('Grep', arguments)
+                if elapsed == 5.0:
+                    self.assertEqual(decision, {})
+                else:
+                    self.assertEqual(decision.get('permissionDecision'), 'deny')
+                    self.assertIn('narrow the search scope', decision['permissionDecisionReason'])
+
+    def test_walk_time_limit_is_checked_inside_a_large_directory(self):
+        import types
+
+        top = self.root + '/src'
+        real_scandir = ultraship.os.scandir
+
+        def fake_scandir(path):
+            if str(path) != top:
+                return real_scandir(path)
+            return [types.SimpleNamespace(name=f'f{index}.py', path=f'{top}/f{index}.py',
+                                          is_symlink=lambda: False, is_dir=lambda follow_symlinks=True: False)
+                    for index in range(count)]
+
+        arguments = {'path': top, 'glob': '**/*.py', 'pattern': 'identifier'}
+        for count, elapsed, denied in ((255, 5.001, False), (256, 5.0, False), (256, 5.001, True)):
+            clock = iter([0.0, 0.0])
+            with self.subTest(count=count, elapsed=elapsed):
+                with patch.object(ultraship.os, 'scandir', side_effect=fake_scandir), \
+                        patch.object(ultraship.time, 'monotonic', side_effect=lambda: next(clock, elapsed)):
+                    decision = self.decision('Grep', arguments)
+                if denied:
+                    self.assertEqual(decision.get('permissionDecision'), 'deny')
+                    self.assertIn('narrow the search scope', decision['permissionDecisionReason'])
+                else:
+                    self.assertEqual(decision, {})
+
+    def test_walk_bound_accepts_limit_and_denies_one_more_directory(self):
+        import types
+
+        top = self.root + '/src/wide'
+        inodes = {}
+        real_stat, real_scandir = ultraship.os.stat, ultraship.os.scandir
+
+        def fake_stat(path, *args, **kwargs):
+            if not str(path).startswith(top):
+                return real_stat(path, *args, **kwargs)
+            return types.SimpleNamespace(st_mode=ultraship.stat.S_IFDIR, st_dev=1,
+                                         st_ino=inodes.setdefault(str(path), len(inodes)))
+
+        def fake_scandir(path):
+            if not str(path).startswith(top):
+                return real_scandir(path)
+            if str(path) != top:
+                return []
+            return [types.SimpleNamespace(name=f'd{index}', path=f'{top}/d{index}',
+                                          is_symlink=lambda: False, is_dir=lambda follow_symlinks=True: True)
+                    for index in range(count - 1)]
+
+        arguments = {'path': top, 'glob': '**/*.py', 'pattern': 'identifier'}
+        for count in (20000, 20001):
+            with self.subTest(count=count), patch.multiple(ultraship.os, stat=fake_stat, scandir=fake_scandir):
+                with patch.object(ultraship.time, 'monotonic', return_value=0.0):
+                    decision = self.decision('Grep', arguments)
+                if count == 20000:
+                    self.assertEqual(decision, {})
+                else:
+                    self.assertEqual(decision.get('permissionDecision'), 'deny')
+                    self.assertIn('narrow the search scope', decision['permissionDecisionReason'])
+
     def test_walk_errors_fail_closed(self):
         with patch.object(ultraship.os, 'scandir', side_effect=PermissionError('synthetic inaccessible scope')):
             decision = self.decision('Grep', {'path': self.root + '/src', 'pattern': 'identifier'})

@@ -427,6 +427,34 @@ class ApiGateTests(unittest.TestCase):
         text = output.getvalue()
         return json.loads(text)['hookSpecificOutput'] if text else {}
 
+    def test_writer_admits_literal_commit_abbreviation_override(self):
+        command = ('git -C /abs/lane -c core.abbrev=40 commit --only '
+                   '-m "fix(mcp): pull editable skill versions" -- src/example.py')
+        self.assertEqual(self.decision(command, 'ship:writer--sol'), {})
+        for shell, rule in (
+            ('git -C /abs/lane config --local core.abbrev 40', 'git stored config write rule'),
+            ('git -C /abs/lane -c core.abbrev=40 status', 'git config value rule'),
+            (command.replace('core.abbrev=40', 'core.editor=cat'), 'git config value rule'),
+            (command.replace('core.abbrev=40', 'core.abbrev=12'), 'git config value rule'),
+            (command + ' && git push origin HEAD', 'git remote writer rule (push)'),
+        ):
+            with self.subTest(command=shell):
+                result = self.decision(shell, 'ship:writer--sol')
+                self.assert_guarded(result)
+                self.assertIn(rule, result['permissionDecisionReason'])
+
+    def test_quoted_api_writes_stay_refused_for_each_caller(self):
+        for route in ('issues/7/comments', 'pulls/7/comments'):
+            command = f'test "$(gh api -X POST repos/o/r/{route} -f body=x)" = abc'
+            for caller in ('', 'ship:driver', 'ship:writer--sol'):
+                with self.subTest(route=route, caller=caller):
+                    self.assert_guarded(self.decision(command, caller))
+
+    def test_relative_comment_body_file_stays_behind_the_merge_gate(self):
+        result = self.decision('gh pr comment 7 --body-file .scratch/reconciliation.md', 'ship:driver')
+        self.assert_guarded(result)
+        self.assertIn('one lone command with a literal absolute `--body-file` path', result['permissionDecisionReason'])
+
     def test_only_the_coc_session_writes_rulesets(self):
         writes = ('gh api --method PUT repos/o/r/rulesets/123 --input ruleset.json',
                   'gh api -X POST repos/o/.github/rulesets --input ruleset.json',

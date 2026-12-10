@@ -4,7 +4,6 @@ import importlib.util
 import io
 import json
 from pathlib import Path
-import signal
 import tempfile
 import unittest
 
@@ -15,8 +14,6 @@ spec.loader.exec_module(ultraship)
 
 
 class WriterHeredocTests(unittest.TestCase):
-    BYTECODE_FLAGS = ('-I -B', '-B -I', '-B', '-IB', '-BI')
-
     def denied(self, command, cwd=None):
         output = io.StringIO()
         payload = {'agent_type': 'ship:writer--sol', 'tool_name': 'Bash', 'tool_input': {'command': command}}

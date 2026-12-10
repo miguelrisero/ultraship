@@ -2407,9 +2407,10 @@ def api_merge_comment_scan(command, normalized, data_mode, rulesets):
                         field_count += 1
                         inputs = inputs or option == '--input'
                         query_fields += option_value.startswith('query=')
-                        if option_value.startswith('body=') and (option in ('-f', '--raw-field') or '=@' not in option_value):
-                            if not unresolved_shell_word(option_raw):
-                                body = option_value[5:]
+                        if (option != '--input' and option_value.startswith('body=')
+                                and (option in ('-f', '--raw-field') or not option_value.startswith('body=@'))
+                                and not unresolved_shell_word(option_raw)):
+                            body = option_value[5:]
                         # A typed `@file` value uploads a local file, so it also blocks the read admission.
                         field_mutation = (field_mutation or 'mutation' in option_value.casefold()
                                           or option not in ('-f', '--raw-field') and '=@' in option_value)
@@ -2660,8 +2661,8 @@ def merge_comment_api_denial(command, data):
             return None
         if api_call_visible(command) or merge_text and obfuscated_shell(command):
             return reason
-    if merge_text and obfuscated_shell(command):
-        return MERGE_UNPARSED
+    if obfuscated_shell(literal_ps_awk_filter(command)) and could_build_api_call(command):
+        return 'an obfuscated shell command can hide a GitHub API write' + MERGE_REPLY
     return None
 
 
@@ -3363,10 +3364,17 @@ def checks(data):
                     if not token.startswith('!') and re.search(
                             protected, posixpath.normpath(posixpath.join(base, token)), re.IGNORECASE):
                         deny(blocked)
+            if tool == 'LSP' and (tin.get('operation') not in ('hover', 'documentSymbol')
+                                  or paths != [tin.get('filePath')] or not tin.get('filePath')):
+                deny('Reviewers may use LSP hover and documentSymbol on one explicit file only. '
+                     'Use Grep or Glob with an explicit path for other lookups.')
             if tool in ('Grep', 'Glob'):
                 roots = [base]
+                deadline = time.monotonic() + 5
                 seen, row_folders = set(), []
-                while roots:
+                while roots:  # bound: time and directory count
+                    if time.monotonic() > deadline:
+                        deny('Reviewers must narrow the search scope: directory walk exceeds 5 seconds.')
                     directory = roots.pop()
                     if not admitted and re.search(protected, directory, re.IGNORECASE):
                         row_folders.append(directory)
@@ -3381,9 +3389,14 @@ def checks(data):
                     if not stat.S_ISDIR(status.st_mode) or identity in seen:
                         continue
                     seen.add(identity)
+                    if len(seen) > 20000:
+                        deny('Reviewers must narrow the search scope: directory walk exceeds 20000 directories.')
+                    entries = []
                     try:
-                        with os.scandir(directory) as scan:
-                            entries = list(scan)
+                        for entry in os.scandir(directory):
+                            entries.append(entry)
+                            if len(entries) % 256 == 0 and time.monotonic() > deadline:
+                                deny('Reviewers must narrow the search scope: directory walk exceeds 5 seconds.')
                     except FileNotFoundError:
                         continue
                     for entry in entries:

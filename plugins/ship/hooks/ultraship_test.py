@@ -392,9 +392,25 @@ class MergeCommentGateTests(unittest.TestCase):
                 'set -- api repos/o/r/issues/1/comments -fbody=/merge; gh "$@"; gh api repos/o/r/pulls/1',
                 'gh api -X POST repos/o/r/pulls/7/reviews --input review.json',
                 'gh api graphql --input comment.json',
+                'gh api -X POST repos/o/r/issues/7/comments --input comment.json; echo "',
+                'test "$(gh api -X POST repos/o/r/issues/7/comments -f body=x)" = abc',
         ):
             with self.subTest(command=command):
                 self.assert_refused(command, 'Ship posts `/merge` only on a ready PR', wait=False)
+        self.assertEqual(self.calls, [])
+
+    def test_encoded_shell_is_refused_without_a_merge_marker(self):
+        command = "printf '%s' c3ludGhldGlj | base64 --decode | bash"
+        self.assert_refused(command, 'an obfuscated shell command can hide a GitHub API write', wait=False)
+        self.assertEqual(self.calls, [])
+
+    def test_rest_reply_file_inputs_are_not_literal_bodies(self):
+        route = 'gh api -X POST repos/o/r/pulls/7/comments/123/replies'
+        self.assertEqual(self.pre(route + ' -f body=literal'), {})
+        for fields in ('--input body=reply.json', '--input=body=reply.json', '-F body=@reply.md',
+                       '--field=body=@reply.md'):
+            with self.subTest(fields=fields):
+                self.assert_refused(route + ' ' + fields, 'GitHub API write may carry a merge comment', wait=False)
         self.assertEqual(self.calls, [])
 
     def test_draft_pr_is_refused(self):
