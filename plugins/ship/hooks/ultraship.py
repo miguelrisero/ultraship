@@ -2240,7 +2240,7 @@ def opaque_api_write_denial(command, reason):
             'expansion, as in gh api "repos/o/r/pulls/$N"')
 
 
-def api_merge_comment_denial(command, data_mode=False, rulesets=False):
+def github_api_write_denial(command, data_mode=False, rulesets=False):
     if read_only_shell(command) or literal_search_shell(command):
         return None
     if '$' not in command and re.fullmatch(
@@ -2268,7 +2268,7 @@ def api_merge_comment_denial(command, data_mode=False, rulesets=False):
         if reason:
             return reason
         scan_text = shell_text
-    return api_merge_comment_scan(scan_text, normalized, data_mode, rulesets)
+    return github_api_scan(scan_text, normalized, data_mode, rulesets)
 
 
 PR_METADATA_READ = re.compile(
@@ -2296,7 +2296,7 @@ def literal_pr_metadata_inspection(command):
         for read, segment in zip(reads, segments))
 
 
-def api_merge_comment_scan(command, normalized, data_mode, rulesets):
+def github_api_scan(command, normalized, data_mode, rulesets):
     try:
         lexer = shlex.shlex(command, posix=True, punctuation_chars=';&|\n()')
         lexer.whitespace = ' \t\r'
@@ -2368,7 +2368,7 @@ def api_merge_comment_scan(command, normalized, data_mode, rulesets):
             if any(gh_word(token) for token in re.split(r'[\s;&|()<>`]+', text)):
                 api_calls = hidden_gh_api_calls(text)
                 argument_data = data_command and position > 0 and not api_calls
-                reason = api_merge_comment_denial(text if argument_data else value, data_mode=argument_data, rulesets=rulesets)
+                reason = github_api_write_denial(text if argument_data else value, data_mode=argument_data, rulesets=rulesets)
                 if reason == 'unparsed shell syntax rule: No closing quotation' and (
                         position > 0 and words[0][1] == 'grep' and '"' in value and not api_calls
                         and re.fullmatch(r"'[^']*'", raw)
@@ -2575,148 +2575,6 @@ def api_merge_comment_scan(command, normalized, data_mode, rulesets):
     return None
 
 
-WATCH_CHECKS = Path(__file__).resolve().parents[1] / 'skills/ship/scripts/watch-checks.sh'
-PR_STATE = Path(__file__).resolve().parents[1] / 'skills/ship/scripts/pr_state.py'
-MERGE_LINE = re.compile(r'(?im)^[\s\ufeff]*/merge(?:\s|$)')
-MERGE_REPLY = (' Post an ordinary reply as one lone command with a literal absolute `--body-file` path.'
-               ' The hook treats the body as `/merge` after `|`, `;`, `&`, `&&`, `||`, a newline, an input redirect,'
-               ' `$(...)` or a backtick in the command, or `$` or a glob in the path.')
-MERGE_WAIT = ' Wait until the PR is ready and its required checks are green, then post `/merge` again.' + MERGE_REPLY
-MERGE_UNPARSED = ('the hook could not parse the PR number and repository of a `/merge` comment. '
-                  'Name the PR by URL, or add `--repo`, and post the comment again.' + MERGE_REPLY)
-COMMENT_WRITERS = (['pr', 'comment'], ['issue', 'comment'], ['pr', 'review'])
-COMMENT_OPTIONS = {'--body': 'b', '--body-file': 'F', '--repo': 'R'}
-
-
-# shortcut: a text scan, so an inline body from a variable set in an earlier call passes; a same-command
-# substitution or assignment runs the check. A body file is read only in a lone command; a copy, `mv` or other
-# step runs the check instead.
-# Upgrade to a merge-bot check on GitHub. The API guard covers opaque comment writes.
-def merge_comment_targets(command):
-    """Return the PR word and `--repo` value of each gh comment write whose body is or can be `/merge`."""
-    folded = re.sub(r'''['"\\]''', '', command).casefold()
-    if not re.search(r'\bgh\b', folded):
-        return []
-    try:
-        raw_words = shell_raw_words(shell_without_heredoc_bodies(command.replace('\\\n', '')).rstrip())
-    except (ValueError, IndexError):
-        if '/merge' in folded:
-            raise ValueError('unparsed /merge comment') from None
-        return []
-    # Join adjacent operator characters, so `2>&1`, `&>`, `>|` and `&&` each read as one operator.
-    tokens = []
-    for raw, value, start, end in raw_words:
-        if (raw in ('<', '>', '&', '|') and tokens and tokens[-1][3] == start
-                and set(tokens[-1][0]) <= set('<>&|')):
-            previous = tokens.pop()
-            raw = value = previous[0] + raw
-            start = previous[2]
-        tokens.append((raw, value, start, end))
-    # With no separator, input redirect or substitution, nothing in the command can write or feed a body file.
-    alone = not re.search(r'\$\(|`', outside_single_quotes(command)) and not any(
-        set(raw) <= set(';&|()`\n') and not set(raw) & set('<>') or set(raw) <= set('<>&|') and '<' in raw
-        for raw, _, _, _ in tokens)
-    targets = []
-    for index, (_, word, _, _) in enumerate(tokens):
-        if os.path.basename(word) != 'gh':
-            continue
-        path, values, repo, options, position = [], [], None, True, index + 1
-        while position < len(tokens):
-            raw, value, _, end = tokens[position]
-            position += 1
-            operator = set(raw) <= set(';&|()<>`\n')
-            if operator and set(raw) & set('<>'):
-                position += 1  # A redirect and its target.
-                continue
-            if operator:
-                break
-            if (raw.isdigit() and position < len(tokens) and tokens[position][2] == end
-                    and set(tokens[position][0]) & set('<>')):
-                continue  # A file descriptor number before a redirect.
-            if options and value == '--':
-                options = False
-            elif options and value.startswith('--'):
-                name, equals, argument = value.partition('=')
-                if name in COMMENT_OPTIONS:
-                    if not equals and position < len(tokens):
-                        raw, argument = tokens[position][:2]
-                        position += 1
-                    values.append((COMMENT_OPTIONS[name], raw, argument))
-            elif options and value.startswith('-') and value != '-':
-                # Short options group like pflag reads them: `-cb x` sets `-c` and gives `-b` the value `x`.
-                for offset in range(1, len(value)):
-                    if value[offset] in 'bFR':
-                        argument = value[offset + 1:].removeprefix('=')
-                        if not argument and position < len(tokens):
-                            raw, argument = tokens[position][:2]
-                            position += 1
-                        values.append((value[offset], raw, argument))
-                        break
-            else:
-                path.append(value)
-        if path[:2] not in COMMENT_WRITERS:
-            continue
-        texts = []  # Each body, or None when the hook cannot read it.
-        for kind, raw, argument in values:
-            visible = outside_single_quotes(raw)
-            if kind == 'R':
-                repo = argument
-            elif kind == 'b':
-                texts.append(argument if not re.search(r'[$`]', visible) else None if alone else '/merge')
-            else:
-                # Bash expands only an unquoted tilde prefix that ends at the first slash.
-                file = os.path.expanduser(argument) if re.match(r'~[A-Za-z0-9_.-]*/', raw) else argument
-                text = '/merge'  # Fail closed: only a read of a regular file that nothing else can write replaces it.
-                if (alone and [token[1] for token in tokens].count(argument) == 1
-                        and not re.search(r'[$`*?[]', visible) and os.path.isabs(file) and os.path.isfile(file)
-                        and not any(re.match(r'/(?:dev|proc)(?:/|$)', name)
-                                    for name in (os.path.normpath(file), os.path.realpath(file)))):
-                    try:
-                        with open(file, errors='replace') as handle:
-                            text = handle.read(65537)  # GitHub limits a comment body to 65,536 characters.
-                    except OSError:
-                        pass
-                texts.append(text)
-        if not texts and path[1] == 'review':
-            continue  # A review without a body posts no comment.
-        # An inline body with an expansion, an editor or a prompt is unknown; the command text then decides.
-        if any(MERGE_LINE.search(text) if text is not None else '/merge' in folded for text in texts or [None]):
-            targets.append((path[2] if len(path) > 2 else '', repo))
-    return targets
-
-
-# A repository's merge queue repairs a conflict in its file here itself, so a PR whose only conflict it is may take
-# `/merge`.
-QUEUE_REPAIRED_FILES = {'bettergroupinc/patricia-monorepo': 'backend/api/benchmarks/instrument_versions.json'}
-
-
-def pin_only_conflict(repo, base, head, cwd):
-    """Return the queue-repaired file when the local checkout shows that `head` conflicts with `base` only there.
-
-    GitHub names no conflicting path, so local git fetches both tips and runs `git merge-tree`. Every failed step
-    answers None, so the conflict refusal stays."""
-    pin = QUEUE_REPAIRED_FILES.get(repo.casefold())
-    env = dict(os.environ, GIT_TERMINAL_PROMPT='0')
-
-    def git(*args, timeout=20):
-        return subprocess.run(['git', '-C', cwd or os.getcwd(), '-c', 'gc.auto=0', '-c', 'maintenance.auto=false', *args],
-                              capture_output=True, text=True, timeout=timeout, env=env)
-    if pin is None or not re.fullmatch(r'[0-9a-f]{40}', head):
-        return None
-    try:
-        remotes = git('config', '--get-regexp', r'^remote\..*\.url$').stdout.splitlines()
-        remote = next((key[len('remote.'):-len('.url')] for key, _, url in (line.partition(' ') for line in remotes)
-                       if github_repo(url) == repo.casefold()), None)
-        # A per-worktree private ref keeps the lane's remote-tracking branches and other worktrees' checks apart.
-        if remote is None or git('fetch', '--no-tags', '--no-write-fetch-head', '--refmap=', '-q', '--', remote, head,
-                                 f'+refs/heads/{base}:refs/worktree/ship-pin-base').returncode:
-            return None
-        merged = git('merge-tree', '--write-tree', '--name-only', '--no-messages', 'refs/worktree/ship-pin-base', head)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return pin if merged.returncode == 1 and merged.stdout.splitlines()[1:] == [pin] else None
-
-
 # In this literal Git read, the only dollar signs belong to the single-quoted pattern.
 LITERAL_GIT_GREP_ANCHOR = re.compile(
     r"[ \t]*git(?:[ \t]+-C[ \t]+(?!-)[\w./-]+)*[ \t]+grep"
@@ -2759,14 +2617,14 @@ def api_command_config(command):
     return False
 
 
-def merge_comment_api_denial(command, data):
-    """Keep API comment writes and the owner ruleset route behind their gates."""
+def ruleset_api_denial(command, data):
+    """Admit ruleset writes through the registered CoC session and refuse opaque API writes."""
     # A decoded stream piped into a shell can hide every API word from the scan.
     if re.search(r'\bbase64[ \t]+(?:-d|--decode)(?=[ \t|])[^;\n]*\|[ \t]*(?:\S*/)?(?:ba|z|da|k|mk)?sh\b', command) and obfuscated_shell(command):
         return 'an obfuscated shell command can hide a GitHub API write'
     try:
         command = pr_comment_body_removed(command)
-        reason = api_merge_comment_denial(command, rulesets=coc_session(data))
+        reason = github_api_write_denial(command, rulesets=coc_session(data))
         if reason is None:
             separated = re.sub(r'''['"\\]''', ' ', command).casefold()
             normalized = re.sub(r'''['"\\]''', '', command.replace('\\\n', '')).casefold()
@@ -2799,75 +2657,6 @@ def merge_comment_api_denial(command, data):
                 or reason.startswith(SCAN_UNREAD_REASONS) and api_call_visible(command)):
             return None
     return reason
-
-
-def merge_comment_denial(command, cwd=None):
-    """Return a refusal reason unless each `/merge` PR comment targets a ready PR with green required checks."""
-    try:
-        targets = merge_comment_targets(command)
-    except ValueError:
-        return MERGE_UNPARSED
-    for pr, repo in targets:
-        url = re.fullmatch(r'https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/(?:pull|issues)/([1-9][0-9]*)', pr)
-        if url:
-            repo, number = url[1], url[2]
-        elif re.fullmatch(r'[1-9][0-9]*', pr) and re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', repo or ''):
-            number = pr
-        else:
-            return MERGE_UNPARSED
-        url = f'https://github.com/{repo}/pull/{number}'
-        # A merge decision reads live GitHub: no server cache, no cached required contexts and no test reader.
-        env = {key: value for key, value in os.environ.items() if key != 'PR_STATE_CMD'}
-        env.update(PR_STATE_SOURCE='github', WATCH_CHECKS_IGNORE='Merge Queue Gate')
-        try:
-            view = subprocess.run([sys.executable, str(PR_STATE), 'snapshot', url],
-                                  capture_output=True, text=True, timeout=20, env=env)
-            if view.returncode:
-                return f'the draft check could not run: `pr_state.py snapshot` exited {view.returncode}.' + MERGE_WAIT
-            state = json.loads(view.stdout)
-            draft, head = state['isDraft'], state['headRefOid']
-            if draft is True:
-                return f'{repo}#{number} is a draft.' + MERGE_WAIT
-            if draft is not False or not head:
-                return 'the draft check could not run: `pr_state.py snapshot` returned no draft state or head.' + MERGE_WAIT
-            checks = subprocess.run(['bash', str(WATCH_CHECKS), url, '0', '0'],
-                                    capture_output=True, text=True, timeout=30, env=env)
-        except (OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError) as error:
-            return f'the draft and CI check could not run: {type(error).__name__}.' + MERGE_WAIT
-        if checks.returncode == 3:
-            # A read that still failed at the deadline is no red check: name it, so the caller retries after it clears.
-            failed = [line for line in checks.stdout.splitlines()
-                      if re.match(r'(?:required contexts|PR state) read failed: ', line)]
-            if failed:
-                return f'the required checks could not be read at {head}: {failed[-1][:300]}.' + MERGE_WAIT
-        if checks.returncode in (1, 2, 3):
-            # A draft-era run that skipped a job never turns green by waiting; pass on only the watcher's own remedy line.
-            last = (checks.stdout.splitlines() or [''])[-1]
-            remedy = (' ' + last + '.' if checks.returncode == 3 and re.fullmatch(
-                r'run [0-9]+(?:,[0-9]+)* started while the PR was a draft and skipped a job; '
-                r'start a run while the PR is ready', last) else '')
-            return f'required checks are not green at {head}.' + remedy + MERGE_WAIT
-        if checks.returncode == 4 and 'WATCH_CHECKS_IGNORE removed every required context' in checks.stdout:
-            return (f'the base branch of {repo} requires no check before `/merge`: Merge Queue Gate is its only '
-                    'required check, and it runs after `/merge`. Waiting changes nothing. '
-                    'Do not post `/merge`. Ask the CoC how this PR may merge.')
-        if checks.returncode == 5:
-            # The conflict read counts only for the head that the draft check read.
-            pin = f'head {head}' in checks.stdout.splitlines() and pin_only_conflict(
-                repo, state.get('baseRefName') or '', head, cwd)
-            if pin:
-                warn('pin conflict', f'{repo}#{number} conflicts with its base only in {pin}, which the merge '
-                                     'queue repairs, so `/merge` goes through.')
-                continue
-            return 'the branch conflicts with its base; merge the base branch, push, and post `/merge` after CI is green.'
-        if checks.returncode:
-            lines = checks.stdout.strip().splitlines()
-            detail = ': ' + lines[-1] if lines else ''
-            return f'the CI check could not run: watch-checks.sh exited {checks.returncode}{detail}.' + MERGE_WAIT
-        # watch-checks.sh reads again; green checks count only for the head that the draft check read.
-        if f'head {head}' not in checks.stdout.splitlines():
-            return f'the head moved from {head} during the CI check.' + MERGE_WAIT
-    return None
 
 
 MERGE_LOCK = Path(__file__).resolve().parents[1] / 'scripts/merge_lock.py'
@@ -3372,10 +3161,9 @@ def checks(data):
         if reason:
             deny(reason)
         command = str(tin.get('command', ''))
-        reason = merge_comment_api_denial(command, data) or merge_comment_denial(command, data.get('cwd'))
+        reason = ruleset_api_denial(command, data)
         if reason:
-            deny('Ship posts `/merge` only on a ready PR whose required checks are green at the current head. '
-                 'Rule: ' + reason)
+            deny('Ship guards repository ruleset writes. Rule: ' + reason)
     if LEDGER_ROLES.match(agent_type) and tool.startswith('mcp__'):
         deny('Reviewers cannot use mcp__ tools. Use Grep or Glob with an explicit path.')
     if LEDGER_ROLES.match(agent_type) and tool in ('Read', 'Grep', 'Glob', 'LSP', 'WebFetch'):

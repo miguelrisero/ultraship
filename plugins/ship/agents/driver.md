@@ -15,6 +15,7 @@ Apply `owner-decisions:owner-decisions` through the [owner policy and hold rules
 
 Before every authorized feature push, perform the [resolved destination preflight](../skills/ship/references/pipeline.md#9-push-and-pr), including retries and later pushes. Writers prepare evidence only; the authorized driver executes the preflight and push; writers retain zero push authority, including push dry-runs.
 Apply [CI reads and flaky guard locks](../skills/ship/references/ci-and-locks.md) during polling and guard execution.
+Post `/merge` only on a ready PR whose required checks are green at the exact current head; GitHub branch protection and the merge queue refuse a red merge.
 Close every helper you start under [Helper close](../skills/ship/references/ci-and-locks.md#helper-close).
 Write the spec for each writer brief as plain text; the writer applies judgement to it.
 Lessons are context: read the rules in this brief and the skill; hooks enforce only hard gates (tenant isolation, security exploits, money invariants, owner-only decisions, secret files, host capacity).

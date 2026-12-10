@@ -452,23 +452,20 @@ class ApiGateTests(unittest.TestCase):
                 self.assert_guarded(self.decision('git --config-env=alias.x=V x', caller))
 
     def test_quoted_api_writes_stay_refused_for_each_caller(self):
-        for route in ('issues/7/comments', 'pulls/7/comments'):
-            command = f'test "$(gh api -X POST repos/o/r/{route} -f body=x)" = abc'
+        for route in ('rulesets/7', '$ENDPOINT'):
+            command = f'test "$(gh api -X PUT repos/o/r/{route} --input ruleset.json)" = abc'
             for caller in ('', 'ship:driver', 'ship:writer--sol'):
                 with self.subTest(route=route, caller=caller):
                     self.assert_guarded(self.decision(command, caller))
-
-    def test_relative_comment_body_file_stays_behind_the_merge_gate(self):
-        result = self.decision('gh pr comment 7 --body-file .scratch/reconciliation.md', 'ship:driver')
-        self.assert_guarded(result)
-        self.assertIn('one lone command with a literal absolute `--body-file` path', result['permissionDecisionReason'])
 
     def test_only_the_coc_session_writes_rulesets(self):
         writes = ('gh api --method PUT repos/o/r/rulesets/123 --input ruleset.json',
                   'gh api -X POST repos/o/.github/rulesets --input ruleset.json',
                   'gh api repos/o/r/rulesets --input ruleset.json',
                   "cd /work/coc/.scratch && gh api -X PUT repos/o/r/rulesets/123 --input rs.json --jq '[.rules[].type]'")
-        refused = ('gh api -X PATCH repos/o/r/rulesets/123 --input ruleset.json',
+        refused = ("printf '%s' c3ludGhldGlj | base64 --decode | bash",
+                   'gh api "$ENDPOINT" -X PUT --input ruleset.json',
+                   'gh api -X PATCH repos/o/r/rulesets/123 --input ruleset.json',
                    'gh api -X DELETE repos/o/r/rulesets/123',
                    'gh api -X PUT repos/o/r/rulesets --input ruleset.json',
                    'gh api -X POST repos/o/r/rulesets/123 --input ruleset.json',

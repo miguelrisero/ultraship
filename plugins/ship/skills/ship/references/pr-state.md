@@ -31,11 +31,11 @@ A wait passes its own start time as `<t>`, so only its later reads can use the c
 
 - `gh-wait check`, `gh-wait merged` and `gh-wait run`: reads are live until one succeeds, and every later read passes the wait's start time.
 - `watch-checks.sh`, also through `gh-wait checks`: polls are live until one read succeeds, and every later poll passes the script's start time. A single snapshot (`<PR> 0 0`) is always live.
-- `threads.sh` and the hook's `/merge` gate: always live.
+- `threads.sh`: always live.
 - `required` never uses the server cache.
 
-`PR_STATE_SOURCE=github` skips the server cache, the [host-wide cache](#host-wide-cache) and the required-context cache. The hook's `/merge` gate always sets it.
-`PR_STATE_CMD` names a fake reader for the tests of `watch-checks.sh`, `gh-wait` and `threads.sh`; the hook removes it.
+`PR_STATE_SOURCE=github` skips the server cache, the [host-wide cache](#host-wide-cache) and the required-context cache.
+`PR_STATE_CMD` names a fake reader for the tests of `watch-checks.sh`, `gh-wait` and `threads.sh`.
 
 The reader uses the server answer only when all of these are true:
 

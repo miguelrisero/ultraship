@@ -145,6 +145,8 @@ Never use a path grep to find migration conflicts.
 
 ## Done
 
+Post `/merge` only on a ready PR whose required checks are green at the exact current head; GitHub branch protection and the merge queue refuse a red merge.
+
 Require passing pre-command CI, an empty `threads.sh` result, and successful Better Review, its budget coverage, or its recorded infrastructure fallback, on the exact head where its workflow exists. Each fallback finding needs a disposition with the fix commit or the refuting evidence, recorded where the fallback is recorded. Apply the queue check rule above for checks that start after `/merge`.
 Before `/merge`, save the PR body with `gh pr view <PR-URL> --json body --jq .body` to `<run-scratch>/claims/body.md` and each overflow claim comment body (§9 overflow claim rows, which keep the `row` cell) to its own file under `<run-scratch>/claims/`, run the [claim rows check](../ship/scripts/claim_rows.py) on the exact head with one `--body-file` for each file, as [completion gate](../ship/SKILL.md#completion-gate) condition 6 shows, require exit 0, and re-run it after any push or body edit.
 Apply the [ready-state integration check](#ready-state-integration-check) in Push boundary before `/merge` for a protected-row PR in `bettergroupinc/patricia-monorepo` whose last push happened while it was a draft.

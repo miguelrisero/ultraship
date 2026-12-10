@@ -109,18 +109,18 @@ class PreciseMatcherTests(unittest.TestCase):
         self.assert_allowed(r"rg -n 'resolveReviewThread\|gh.*api' thread_reply.py")
 
     def test_unparsed_shape_with_api_write_denies(self):
-        self.assert_denied('gh pr view 1 | sed -n 1p; gh api -X POST repos/o/r/issues/1/comments -f body=$B',
-                           start='Ship posts `/merge` only on a ready PR')
+        self.assert_denied('gh pr view 1 | sed -n 1p; gh api -X PUT "$ENDPOINT" --input ruleset.json',
+                           start='Ship guards repository ruleset writes.')
 
     def test_fail_closed_2_graphql_extra_query_or_mutation_field(self):
         for command in ("gh api graphql -f query='query{viewer{login}}' -f query='mutation{x}'",
                         "gh api graphql -f query='query($m:String){viewer{login}}' -f m='mutation{x}'"):
             with self.subTest(command=command):
-                self.assert_denied(command, 'ship:driver', 'Ship posts `/merge` only on a ready PR')
+                self.assert_denied(command, 'ship:driver', 'Ship guards repository ruleset writes.')
 
     def test_fail_closed_review_round_two(self):
         self.assert_denied("gh api graphql -f query='query($id:ID!){node(id:$id){id}}' -F id=@notes.txt",
-                           'ship:driver', 'Ship posts `/merge` only on a ready PR')
+                           'ship:driver', 'Ship guards repository ruleset writes.')
 
     def test_listings_and_name_searches_of_the_home_folder_pass(self):
         self.assert_allowed('ls -la ~/.local/state')
