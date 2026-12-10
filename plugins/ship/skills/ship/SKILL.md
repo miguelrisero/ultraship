@@ -103,7 +103,7 @@ Give the reviewer the PR diff at that SHA.
 Ask for an `approve` or `block` decision with the review report when the reviewer covers the full scope.
 Apply the [reviewer search rules](references/pipeline.md#reviewer-search-rules) and [security review triage](references/pipeline.md#security-review-triage) to the brief.
 Record the `completion-gate` role, agent type and ID, exact head SHA, and verdict on the run board.
-Record `approve` or `block` as final only when the reviewer covers the full scope and gives a decision on the head.
+Record `approve` or `block` as a verdict only when the reviewer covers the full scope and gives a decision on the head.
 Record a missing verdict, provider error, or timeout as an incomplete attempt without a verdict.
 Dispatch again on the same head when a seat is available after an incomplete attempt.
 Keep all refusal and retry rules in force.

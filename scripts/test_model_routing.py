@@ -205,11 +205,12 @@ class ModelRoutingTests(unittest.TestCase):
         gate = skill.split('### Completion-gate review\n', 1)[1].split('\n## ', 1)[0]
         for requirement in (
             'a `completion-gate` review of the exact current pushed head',
-            'If that head lacks a complete verdict, dispatch an independent reviewer from the '
+            'If that head lacks an `approve` verdict, dispatch an independent reviewer from the '
             '[completion-gate chain](references/roster.md#peak-window-rule) when a seat is available.',
             "Set the brief's review role to `completion-gate` and include the exact pushed head SHA.",
             'Record the `completion-gate` role, agent type and ID, exact head SHA, and verdict on the run board.',
-            'Record `approve` or `block` as final only when the reviewer covers the full scope and gives a decision on the head.',
+            'Record `approve` or `block` as a verdict only when the reviewer covers the full scope and gives a decision on the head.',
+            'After a `block`, record evidence on the run board that fixes or refutes each finding, then dispatch the review again on the same head.',
             'Record a missing verdict, provider error, or timeout as an incomplete attempt without a verdict.',
             'Dispatch again on the same head when a seat is available after an incomplete attempt.',
             'A slice review never satisfies this gate, even at the same SHA.',
