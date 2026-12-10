@@ -610,12 +610,24 @@ def simple_scalar(field, *, expression=False):
     return value
 
 
+PLAIN_NAME = re.compile(r'[A-Za-z0-9 _.()/-]+', re.ASCII)
+
+
+def plain_name(raw, nested=()):
+    # Accept only names that need no YAML interpretation, so the checker and YAML read the same text.
+    if nested or not PLAIN_NAME.fullmatch(raw.strip()):
+        raise ValueError('unsupported workflow job name')
+    return raw.strip()
+
+
 INPUT = r'inputs\.([A-Za-z_][A-Za-z0-9_-]*)'
 OPERAND = re.compile(rf'{INPUT}|true|false|null|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?|\'[^\']*\'', re.ASCII)
 OPERATOR = re.compile(r'&&|\|\||==|!=|<=|>=|<|>')
 
 
 def condition_inputs(field):
+    if '#' in field[0]:
+        raise ValueError('comment in workflow condition')
     value = simple_scalar(field, expression=True)
     if value.startswith('${{') and value.endswith('}}'):
         value = value[3:-2].strip()
@@ -722,7 +734,7 @@ def draft_skips(snapshot, rows, cache, deadline):
             raise ValueError('cyclic workflow call')
         for key, fields in block_mapping(workflow['jobs']).items():
             job = block_mapping(fields, fold_keys=True)
-            label = simple_scalar(job['name']) if 'name' in job else key
+            label = plain_name(*job['name']) if 'name' in job else plain_name(key)
             prefix = label + ' / '
             if 'strategy' in job and name.startswith(label + ' ('):
                 raise ValueError('possible matrix job')
@@ -742,6 +754,7 @@ def draft_skips(snapshot, rows, cache, deadline):
                     yield (step, *tail)
 
     def independent(repo, path, revisions, name):
+        plain_name(name)
         candidates = paths(repo, path, revisions, name)
         match = next(candidates, None)
         if not match or next(candidates, None) is not None:

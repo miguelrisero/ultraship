@@ -589,7 +589,9 @@ fi
                 ('Gitleaks', 'name: ${{ inputs.job_name }}\n    if: inputs.gitleaks_enabled'),
                 ('Gitleaks', r'name: Gitleaks' + '\n' + r'    if: "github.event.pull_request.dr\x61ft == false"'),
                 ('Gitleaks', 'name: Gitleaks\n    if: startsWith(github.ref, \'refs/heads/src/\')'),
-                ('Gitleaks', 'name: Gitleaks\n    if: >-\n      inputs.gitleaks_enabled')):
+                ('Gitleaks', 'name: Gitleaks\n    if: >-\n      inputs.gitleaks_enabled'),
+                ("Gitleaks 'A", "name: Gitleaks 'A # comment'\n    if: inputs.gitleaks_enabled"),
+                ('Gitleaks', 'name: Gitleaks\n    if: inputs.gitleaks_enabled # draft guard elsewhere')):
             with self.subTest(properties=properties):
                 caller = ('jobs:\n  security:\n    uses: ./.github/workflows/scan.yml\n'
                           '    with:\n      gitleaks_enabled: false\n')
