@@ -200,8 +200,7 @@ class ModelRoutingTests(unittest.TestCase):
         self.assertEqual(fields['name'], 'writer--sol')
         self.assertIn('ship:writer--opus', fields['description'])
         self.assertEqual(checks.inspect_text(writer, ship / 'agents/writer--sol.md'), [])
-        # The cache lifetime is an Anthropic request option, so each seat sets its own.
-        own = {'name', 'description', 'model', 'effort', 'experimental'}
+        own = {'name', 'description', 'model', 'effort'}
         self.assertEqual({k: v for k, v in fields.items() if k not in own},
                          {k: v for k, v in base_fields.items() if k not in own})
         hold = 'If all admitted writer or planner seats are unavailable, retain the task as pending and report the missing seat.'

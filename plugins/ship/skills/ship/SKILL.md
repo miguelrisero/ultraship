@@ -55,7 +55,7 @@ Apply [scoped owner event verification](references/owner-decisions.md#scoped-own
 - Read [roster](references/roster.md) before the first dispatch. Use each scoped `ship:*` agent and leave the Agent `model` field unset.
 - On an unavailable agent, dispatch the next agent in its fallback chain and record the substitution on the run board.
 - If all admitted writer or planner seats are unavailable, retain the task as pending and report the missing seat.
-- Code goes to `ship:writer--opus`, one slice at a time, in the assigned worktree. Continue a writer with SendMessage for fixes on its slice within 5 minutes of its last turn; later, a fresh writer with the slice, head SHA, findings and files costs less than a resume, which rewrites its whole cached history.
+- Code goes to `ship:writer--opus`, one slice at a time, in the assigned worktree. Continue a writer with SendMessage for fixes on its slice within its cache life after its last turn (1 hour for `writer--fable52`, else 5 minutes); later, a fresh writer with the slice, head SHA, findings and files costs less than a resume, which rewrites its whole cached history.
 - Send broad research to `ship:researcher--opus`. Run the optional [Neon seat](references/neon-seat.md) in parallel with each `ship:researcher--luna` dispatch.
 - Freeze one subject SHA per review step. Give every seat the same brief and keep sibling verdicts out of it.
 - Send the full reviewer brief in the first message. Never ask for a readiness word first.
