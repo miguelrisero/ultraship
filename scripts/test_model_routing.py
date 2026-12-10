@@ -210,7 +210,7 @@ class ModelRoutingTests(unittest.TestCase):
             "Set the brief's review role to `completion-gate` and include the exact pushed head SHA.",
             'Record the `completion-gate` role, agent type and ID, exact head SHA, and verdict on the run board.',
             'Record `approve` or `block` as a verdict only when the reviewer covers the full scope and gives a decision on the head.',
-            'After a `block`, record evidence on the run board that fixes or refutes each finding, then dispatch the review again on the same head.',
+            'After a `block`, record evidence on the run board that fixes or refutes each finding, then dispatch the review again on the same head with that evidence in the brief.',
             'Record a missing verdict, provider error, or timeout as an incomplete attempt without a verdict.',
             'Dispatch again on the same head when a seat is available after an incomplete attempt.',
             'A slice review never satisfies this gate, even at the same SHA.',
