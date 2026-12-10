@@ -22,6 +22,8 @@ folder = Path(os.environ['FAKE_GH'])
 args = sys.argv[1:]
 with open(folder / 'events', 'a') as events:
     events.write(json.dumps({'lane': os.environ.get('LANE', 'waiter'), 'call': args}) + '\n')
+if args[1] == 'rate_limit':  # the filtered reset of a spent budget; empty when none is spent
+    sys.exit(print((folder / 'rate_limit').read_text() if (folder / 'rate_limit').exists() else ''))
 query = next((arg for arg in args if arg.startswith('query=')), '')
 kind = 'required' if 'ref(qualifiedName' in query else 'graphql' if args[1] == 'graphql' else 'runs'
 queue = folder / kind
@@ -53,6 +55,11 @@ def runs(status='completed', conclusion='success', etag='"r1"', **extra):
     run = {'id': 9, 'name': 'CI', 'path': '.github/workflows/ci.yml', 'status': status, 'conclusion': conclusion}
     return {'headers': {'ETag': etag, 'X-Ratelimit-Remaining': '4000'},
             'body': {'total_count': 1, 'workflow_runs': [run]}, **extra}
+
+
+def one_run(run_id, status='completed', conclusion='success', etag='"o1"'):
+    return {'headers': {'ETag': etag}, 'body': {'id': run_id, 'name': 'CI', 'path': '.github/workflows/ci.yml',
+                                                'status': status, 'conclusion': conclusion}}
 
 
 def pull_request(bucket, **extra):
@@ -141,7 +148,7 @@ class SharedCIStatusTests(unittest.TestCase):
 
     def test_two_concurrent_callers_make_one_fetch(self):
         self.queue('runs', runs(delay=1))
-        commit_run = ('run', 'o/r', '--workflow', 'ci.yml', '--commit', SHA)
+        commit_run = ('run', 'o/r', '--workflow', 'ci.yml', '--commit', SHA, '--cache-since', str(int(time.time())))
         first, second = self.reader(*commit_run), self.reader(*commit_run)
         for process in (first, second):
             out, err = process.communicate(timeout=30)
@@ -165,12 +172,12 @@ class SharedCIStatusTests(unittest.TestCase):
 
     def test_a_second_read_within_60_seconds_makes_no_call(self):
         self.queue('runs', runs('in_progress', None))
+        commit_run = ('run', 'o/r', '--workflow', 'CI', '--commit', SHA, '--cache-since', str(int(time.time())))
         for _ in range(3):
-            self.assertEqual(self.read('run', 'o/r', '--workflow', 'CI', '--commit', SHA)[:2],
-                             (0, 'run 9 in_progress\n'))
+            self.assertEqual(self.read(*commit_run)[:2], (0, 'run 9 in_progress\n'))
         self.assertEqual(len(self.calls()), 1)
         self.age(SHA)
-        self.read('run', 'o/r', '--workflow', 'CI', '--commit', SHA)
+        self.read(*commit_run)
         self.assertEqual(len(self.calls()), 2)
         # A wait's snapshot uses an answer polled after the wait started; a live read always reads GitHub.
         self.queue('graphql', pull_request('pending'))
@@ -189,7 +196,7 @@ class SharedCIStatusTests(unittest.TestCase):
                          (0, 'run 9 in_progress\n'))
         self.assertEqual(self.spent(), 1)
         kept = json.loads(self.entry(SHA).read_text())
-        self.age(SHA)
+        # A live read still sends the kept ETag.
         self.assertEqual(self.read('run', 'o/r', '--workflow', 'ci.yml', '--commit', SHA), (0, 'run 9 in_progress\n', ''))
         call = self.calls()[-1]
         self.assertEqual(call[call.index('-H') + 1], 'If-None-Match: "r1"')
@@ -199,7 +206,6 @@ class SharedCIStatusTests(unittest.TestCase):
         self.assertGreaterEqual(again['polled'], kept['polled'])
         # A changed run comes back as 200 with a new ETag and replaces the answer.
         self.queue('runs', runs(etag='"r2"'))
-        self.age(SHA)
         self.assertEqual(self.read('run', 'o/r', '--workflow', 'ci.yml', '--commit', SHA)[:2],
                          (0, 'run 9 completed success\n'))
         self.assertEqual((self.spent(), json.loads(self.entry(SHA).read_text())['etag']), (2, '"r2"'))
@@ -222,8 +228,9 @@ class SharedCIStatusTests(unittest.TestCase):
         self.assertEqual(self.read('snapshot', URL)[0], 75)
         self.assertEqual((self.state / 'rate-limit-graphql').read_text(), str(reset + 60))
         self.assertEqual(len(self.calls()), 2)
-        # Each waiter sleeps until the later recorded reset plus a random 0-300 seconds, with no call. The fake sleep
-        # stands for the reset of the waiter's own budget passing, so the next read calls GitHub once.
+        # Each waiter sleeps until the later recorded reset plus a random 0-300 seconds. Before that it reads only the
+        # free rate_limit endpoint. The fake sleep stands for the reset of the waiter's own budget passing, so the next
+        # read calls GitHub once.
         self.queue('required', REQUIRED)
         waiters = (
             ('core', [str(SCRIPTS / 'gh-wait'), 'run', '--workflow', 'ci.yml', '--commit', SHA, '-R', 'o/r'],
@@ -240,12 +247,12 @@ class SharedCIStatusTests(unittest.TestCase):
                 after = time.time()
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertIn(final, result.stdout)
-                first, *later = self.events()
-                self.assertIn('sleep', first, self.events())
-                self.assertTrue(reset + 60 - after <= first['sleep'] <= reset + 60 - before + 301,
-                                (first['sleep'], reset + 60 - before))
-                self.assertEqual([event['lane'] for event in later if 'call' in event][:1], ['waiter'], later)
-        self.assertFalse(any(call[1] == 'rate_limit' for call in self.calls()), self.calls())
+                events = self.events()
+                slept = next(index for index, event in enumerate(events) if 'sleep' in event)
+                self.assertEqual([event['call'][1] for event in events[:slept]], ['rate_limit'], events)
+                pause = events[slept]['sleep']
+                self.assertTrue(reset + 60 - after <= pause <= reset + 60 - before + 301, (pause, reset + 60 - before))
+                self.assertEqual([event['lane'] for event in events[slept:] if 'call' in event][:1], ['waiter'])
 
     def test_waiters_report_green_pending_and_failed_through_the_cache(self):
         # The waiter's first poll is live. While it sleeps, another lane reads the PR live and fills the shared
@@ -277,6 +284,63 @@ class SharedCIStatusTests(unittest.TestCase):
                 self.assertEqual(result.returncode, code, result.stdout + result.stderr)
                 self.assertIn(line, result.stdout)
                 self.assertEqual(len(self.snapshot_calls('waiter')), 1)
+
+    def test_a_new_run_wait_reads_live_after_a_rerun(self):
+        # An earlier wait cached a failed run, then `gh run rerun` started it again: a new wait's first read calls
+        # GitHub, and the changed ETag brings the new state.
+        for argv, line in ((['run', '123', '-R', 'o/r'], 'run 123: run 123 completed success'),
+                           (['run', '--workflow', 'ci.yml', '--commit', SHA, '-R', 'o/r'],
+                            f'workflow ci.yml at {SHA}: run 9 completed success')):
+            with self.subTest(argv=argv):
+                by_id = argv[1] == '123'
+                self.queue('runs', one_run(123, conclusion='failure') if by_id else runs(conclusion='failure'))
+                self.assertIn('completed failure', self.read('run', 'o/r', *(
+                    ['123'] if by_id else ['--workflow', 'ci.yml', '--commit', SHA]))[1])
+                self.queue('runs', one_run(123, etag='"o2"') if by_id else runs(etag='"r2"'))
+                env = {**self.env, 'GH_WAIT_INTERVAL': '300', 'GH_WAIT_TIMEOUT': '5'}
+                result = subprocess.run([str(SCRIPTS / 'gh-wait'), *argv], env=env, capture_output=True, text=True,
+                                        timeout=60)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertIn(line, result.stdout)
+        # The forced GitHub source reads live even with --cache-since.
+        calls = len(self.calls())
+        self.queue('runs', one_run(123, 'in_progress', None, etag='"o3"'))
+        self.env['PR_STATE_SOURCE'] = 'github'
+        self.assertEqual(self.read('run', 'o/r', '123', '--cache-since', str(int(time.time())))[:2],
+                         (0, 'run 123 in_progress\n'))
+        self.assertEqual(len(self.calls()), calls + 1)
+
+    def test_a_write_deletes_answer_files_older_than_a_day(self):
+        self.state.mkdir(parents=True)
+        old, old_lock, recent = self.entry('pr1'), self.state / 'ci-o-r-pr1.json.lock', self.entry('pr2')
+        required = self.state / 'required-o-r-main.json'
+        day_ago = time.time() - 86400 - 60
+        for path in (old, old_lock, recent, required):
+            path.write_text('{}')
+        for path in (old, old_lock, required):
+            os.utime(path, (day_ago, day_ago))
+        self.queue('runs', one_run(5))
+        self.assertEqual(self.read('run', 'o/r', '5')[:2], (0, 'run 5 completed success\n'))
+        self.assertFalse(old.exists())
+        self.assertTrue(all(path.exists() for path in (old_lock, recent, required, self.entry('run5'))))
+
+    def test_a_recorded_reset_more_than_3700_seconds_ahead_is_ignored(self):
+        # A host clock far behind GitHub must not block every read, the merge gate included, for over an hour.
+        self.state.mkdir(parents=True)
+        (self.state / 'rate-limit-core').write_text(str(int(time.time()) + 4000))
+        self.queue('runs', one_run(5))
+        self.assertEqual(self.read('run', 'o/r', '5')[:2], (0, 'run 5 completed success\n'))
+        self.assertEqual(len(self.calls()), 1)
+        (self.state / 'rate-limit-core').write_text(str(int(time.time()) + 3600))
+        self.assertEqual(self.read('run', 'o/r', '6')[0], 75)
+        self.assertEqual(len(self.calls()), 1)
+
+    def test_an_existing_cache_folder_gets_mode_700(self):
+        self.state.mkdir(parents=True)
+        self.state.chmod(0o755)
+        self.queue('runs', one_run(5))
+        self.assertEqual(self.read('run', 'o/r', '5')[0], 0)
+        self.assertEqual(stat.S_IMODE(self.state.stat().st_mode), 0o700)
 
 
 if __name__ == '__main__':

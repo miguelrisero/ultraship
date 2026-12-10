@@ -4,7 +4,8 @@
 Usage:
   pr_state.py snapshot <PR URL or number> [--cache-since <UTC epoch seconds>]
   pr_state.py required <owner/repo> <base branch>
-  pr_state.py run <owner/repo> <run ID> | run <owner/repo> --workflow <file or name> --commit <full SHA>
+  pr_state.py run <owner/repo> <run ID> [--cache-since <t>]
+  pr_state.py run <owner/repo> --workflow <file or name> --commit <full SHA> [--cache-since <t>]
   pr_state.py deploy <owner/repo> <SHA> <environment>
 
 `snapshot` reads live GitHub: one `gh api graphql` call with QUERY. A list with more than 100 items adds one call
@@ -14,8 +15,9 @@ that time and at most 180 seconds ago, then the host-wide cache below.
 GraphQL call. `run` prints `run <ID> <status> [<conclusion>]`, or `no run yet` for a commit with no run of the
 workflow. `deploy` prints `deployment <ID> <state>`, or `no deployment yet`.
 Snapshots and runs go through one host-wide cache: one file per PR, run or commit, which one process at a time
-fills, and which serves every reader for 60 seconds. `run` reads REST with the kept ETag, so an unchanged run costs
-no quota. A read that finds a GitHub budget spent records its reset, and no read on the host runs before it.
+fills. A read with --cache-since uses an answer polled at or after that time and at most 60 seconds ago; a read
+without it is live. `run` reads REST with the kept ETag, so an unchanged run costs no quota. A read that finds a
+GitHub budget spent records its reset, and no read on the host runs before it.
 PR_STATE_SOURCE=github skips the server cache, the host-wide cache and the required-context cache.
 Exit 0 with the answer; 4 with a reason on a hard error; 75 on a temporary error (HTTP 5xx or 429,
 a rate limit, a network error or a timeout); 64 on a usage error. The reason goes to stderr first,
@@ -116,6 +118,8 @@ SERVER_MAX_AGE = 180
 SERVER_MAX_FUTURE = 5
 REQUIRED_MAX_AGE = 3600
 SHARED_MAX_AGE = 60
+SHARED_KEEP = 86400
+RESET_MAX_AHEAD = 3700
 MAX_PAGES = 20
 HARD, TEMPORARY = 4, 75
 # Fixed gh and GitHub phrases only: an error text also carries repository and branch names.
@@ -405,12 +409,18 @@ def state_folder():
                 'ultraship/pr-state')
 
 
+def private_folder(folder):
+    """Create the folder if needed and give it mode 700, also when it already existed."""
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    folder.chmod(0o700)
+
+
 def write_private(path, text):
     """Write a temporary file that only the user can read, then rename it. The caches only save reads, so a failed
     write leaves no file behind and no error."""
     temporary = None
     try:
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        private_folder(path.parent)
         with tempfile.NamedTemporaryFile('w', dir=path.parent, prefix=f'.{path.name}-', delete=False) as handle:
             temporary = handle.name
             handle.write(text)
@@ -426,7 +436,8 @@ def spent_until(resource):
         reset = int((state_folder() / f'rate-limit-{resource}').read_text())
     except (OSError, ValueError):
         return None
-    return reset if reset > time.time() else None
+    # A budget resets within one hour, so a later reset comes from a skewed clock and must not block every read.
+    return reset if time.time() < reset <= time.time() + RESET_MAX_AHEAD else None
 
 
 def gh_api(*args, etag=None):
@@ -464,10 +475,13 @@ def shared(key, fetch, since):
     """Read one answer through the host-wide cache: one file per key, which one process at a time fills while the
     others wait on its lock. An answer polled at or after `since` and at most SHARED_MAX_AGE seconds ago serves every
     caller with no call; since=None always fetches. fetch(etag) returns (ETag, answer), or None when GitHub
-    answers 304 Not Modified, which keeps the cached answer and costs no quota."""
+    answers 304 Not Modified, which keeps the cached answer and costs no quota. PR_STATE_SOURCE=github always
+    fetches. A write deletes answer files older than SHARED_KEEP seconds; lock files stay."""
+    if os.environ.get('PR_STATE_SOURCE') == 'github':
+        since = None
     path = state_folder() / ('ci-' + '-'.join(key) + '.json')
     try:
-        path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        private_folder(path.parent)
         lock = open(os.open(f'{path}.lock', os.O_RDWR | os.O_CREAT, 0o600))
     except OSError:
         return fetch(None)[1]
@@ -490,7 +504,13 @@ def shared(key, fetch, since):
         else:
             kept = {'key': list(key), 'polled': polled, 'etag': fresh[0], 'answer': fresh[1], 'free': 0}
         write_private(path, json.dumps(kept))
-        return kept['answer']
+    for old in path.parent.glob('ci-*.json'):
+        try:
+            if time.time() - old.stat().st_mtime > SHARED_KEEP:
+                old.unlink()
+        except OSError:
+            pass  # another reader deleted it first
+    return kept['answer']
 
 
 def rest(path, etag, keep, missing):
@@ -669,18 +689,18 @@ def rest_run(run):
             'conclusion': run['conclusion']}
 
 
-def workflow_run(repo, run_id):
+def workflow_run(repo, run_id, since=None):
     run = shared((*repo.lower().split('/'), f'run{run_id}'), lambda etag: rest(
-        f'repos/{repo}/actions/runs/{run_id}', etag, rest_run, f'run {run_id} not found in {repo}'), 0)
+        f'repos/{repo}/actions/runs/{run_id}', etag, rest_run, f'run {run_id} not found in {repo}'), since)
     return run_line(run_id, run)
 
 
-def commit_run(repo, workflow, commit):
+def commit_run(repo, workflow, commit, since=None):
     """The newest run of `workflow` (its file name or its name) at `commit`, from one read of every run there."""
     commit = commit.lower()
     runs = shared((*repo.lower().split('/'), commit), lambda etag: rest(
         f'repos/{repo}/actions/runs?head_sha={commit}&per_page=100', etag,
-        lambda answer: [rest_run(run) for run in answer['workflow_runs']], f'{repo} not found'), 0)
+        lambda answer: [rest_run(run) for run in answer['workflow_runs']], f'{repo} not found'), since)
     # shortcut: the newest 100 runs of a commit only; read more pages if an older run ever matters.
     found = [run for run in runs if workflow in (run['path'].split('@')[0].rsplit('/', 1)[-1], run['name'])]
     return run_line(*max(((run['id'], run) for run in found), key=lambda pair: pair[0])) if found else 'no run yet'
@@ -700,7 +720,11 @@ def deployment(repo, sha, environment):
 
 
 def main(argv):
-    notes, code = [], 0
+    notes, code, since = [], 0, None
+    # A run read takes --cache-since last, with the snapshot's rule.
+    if (argv[1:2] == ['run'] and len(argv) in (6, 9) and argv[-2] == '--cache-since'
+            and re.fullmatch(r'[0-9]+(\.[0-9]+)?', argv[-1])):
+        argv, since = argv[:-2], float(argv[-1])
     try:
         if (argv[1:2] == ['snapshot'] and len(argv) in (3, 5)
                 and (len(argv) == 3 or argv[3] == '--cache-since' and re.fullmatch(r'[0-9]+(\.[0-9]+)?', argv[4]))):
@@ -711,18 +735,18 @@ def main(argv):
                 print(context)
         elif (len(argv) == 4 and argv[1] == 'run' and re.fullmatch(rf'{NAME}/{NAME}', argv[2])
               and re.fullmatch(r'[1-9][0-9]*', argv[3])):
-            print(workflow_run(argv[2], argv[3]))
+            print(workflow_run(argv[2], argv[3], since))
         elif (len(argv) == 7 and argv[1] == 'run' and re.fullmatch(rf'{NAME}/{NAME}', argv[2])
               and argv[3] == '--workflow' and argv[4] and argv[5] == '--commit'
               and re.fullmatch(r'[0-9a-fA-F]{40}', argv[6])):
-            print(commit_run(argv[2], argv[4], argv[6]))
+            print(commit_run(argv[2], argv[4], argv[6], since))
         elif (len(argv) == 5 and argv[1] == 'deploy' and re.fullmatch(rf'{NAME}/{NAME}', argv[2])
               and re.fullmatch(r'[0-9a-fA-F]{7,40}', argv[3]) and argv[4]):
             print(deployment(argv[2], argv[3], argv[4]))
         else:
             print('usage: pr_state.py snapshot <PR URL or number> [--cache-since <UTC epoch seconds>]'
-                  ' | required <owner/repo> <base branch> | run <owner/repo> <run ID>'
-                  ' | run <owner/repo> --workflow <file or name> --commit <full SHA>'
+                  ' | required <owner/repo> <base branch> | run <owner/repo> <run ID> [--cache-since <t>]'
+                  ' | run <owner/repo> --workflow <file or name> --commit <full SHA> [--cache-since <t>]'
                   ' | deploy <owner/repo> <SHA> <environment>', file=sys.stderr)
             return 64
     except ReadError as error:

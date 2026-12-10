@@ -29,7 +29,7 @@ After the reason, stderr has one line for each server answer that the reader ref
 The BetterCoding server cache is opt-in. `--cache-since <t>` makes the reader ask the server first. The server's PR monitor runs the [query](#query) once per open PR per cycle.
 A wait passes its own start time as `<t>`, so only its later reads can use the cache:
 
-- `gh-wait check` and `gh-wait merged`: reads are live until one succeeds, and every later read passes the wait's start time.
+- `gh-wait check`, `gh-wait merged` and `gh-wait run`: reads are live until one succeeds, and every later read passes the wait's start time.
 - `watch-checks.sh`, also through `gh-wait checks`: polls are live until one read succeeds, and every later poll passes the script's start time. A single snapshot (`<PR> 0 0`) is always live.
 - `threads.sh` and the hook's `/merge` gate: always live.
 - `required` never uses the server cache.
@@ -67,17 +67,19 @@ All readers on the host share one cache in `${XDG_STATE_HOME:-$HOME/.local/state
 
 One process at a time reads GitHub for a key, under an exclusive `flock` on `<file>.lock`. The other readers of that key wait for the lock, then use the new answer.
 
-- A snapshot read with `--cache-since <t>` uses an answer polled at or after `<t>` and at most 60 seconds ago. Every other snapshot read calls GitHub and writes the file.
-- A `run` read uses an answer polled at most 60 seconds ago. It reads an older answer again with `If-None-Match: <ETag>`. A 304 answer keeps the cached answer, costs no rate-limit quota and adds one to the file's `free` count.
+- A snapshot or `run` read with `--cache-since <t>` uses an answer polled at or after `<t>` and at most 60 seconds ago. Every other read calls GitHub and writes the file, so the first read of a wait sees a rerun.
+- A `run` read that calls GitHub sends `If-None-Match: <ETag>` when the file holds an answer. A 304 answer keeps the cached answer, costs no rate-limit quota and adds one to the file's `free` count.
 - `run --commit` needs the full 40-character SHA, because the REST filter matches only a full SHA.
 
-The reader writes each file to a temporary file, then renames it. The files have mode 600, and the folder has mode 700.
+The reader writes each file to a temporary file, then renames it. The files have mode 600. Each write sets the folder to mode 700, also when the folder already existed.
+Each write also deletes the `ci-*.json` files that are more than one day old. Lock files stay.
 
 ## Rate limits
 
 Every `gh api` call runs with `--include`. An answer with `x-ratelimit-remaining: 0` writes its `x-ratelimit-reset` to `rate-limit-core` for REST, or `rate-limit-graphql`, in the cache folder.
 Until that reset, every read of that budget exits 75 with `API rate limit: the <budget> budget is spent until <epoch seconds>` and calls nothing. The other budget still reads.
-`gh-wait limit` uses the later recorded reset with no call, and adds the random part of the [one rate-limit rule](ci-and-locks.md#github-quota).
+The reader ignores a recorded reset more than 3700 seconds ahead, because a budget resets within one hour and such a reset comes from a skewed clock.
+`gh-wait limit` reads `rate_limit`, which costs no quota, and takes the later of that reset and the recorded reset. It uses the recorded reset alone when that read fails. Then it adds the random part of the [one rate-limit rule](ci-and-locks.md#github-quota).
 
 ## Required contexts
 

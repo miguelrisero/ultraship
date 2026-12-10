@@ -7,7 +7,8 @@ set -euo pipefail
 
 usage() {
   echo 'usage: gh-wait checks <PR> [start-timeout] [timeout] | check <PR> <context-name> [--after <UTC time>]' >&2
-  echo '       | merged <PR> | run <run-id> [-R <owner/repo>] | run --workflow <file> --commit <sha> [-R <owner/repo>]' >&2
+  echo '       | merged <PR> | run <run-id> [-R <owner/repo>] | run --workflow <file> --commit <40-character sha>' >&2
+  echo '       [-R <owner/repo>]' >&2
   echo '       | deploy <owner/repo> <sha> <environment> | limit [floor-seconds]' >&2
   finish 64
 }
@@ -22,20 +23,21 @@ finish() {
 }
 # The one GitHub rate-limit rule (references/ci-and-locks.md#github-quota): wait for the reset of a spent REST or
 # GraphQL budget, at most 65 minutes, or the floor (default 60 seconds) for a secondary limit, plus a random 0-300
-# seconds, so the waiters that one reset releases read apart. A reset that pr_state.py recorded on this host needs no
-# call; otherwise reading the limits costs no quota. Prints the pause.
+# seconds, so the waiters that one reset releases read apart. Reading the limits costs no quota. The later of that
+# reset and a reset that pr_state.py recorded on this host wins; a recorded reset alone counts when the read fails.
+# A recorded reset more than 3700 seconds ahead comes from a skewed clock and is ignored. Prints the pause.
 limit_pause() {
-  local reset='' now pause floor="$1" file kept
-  now="$(date +%s)"
-  for file in "${XDG_STATE_HOME:-$HOME/.local/state}"/ultraship/pr-state/rate-limit-{core,graphql}; do
-    kept="$(cat "$file" 2>/dev/null)" || continue
-    if [[ "$kept" =~ ^[0-9]+$ ]] && [ "$kept" -gt "$now" ] && [ "$kept" -gt "${reset:-0}" ]; then reset=$kept; fi
-  done
-  [ -n "$reset" ] || reset="$(timeout 60 gh api rate_limit --jq \
+  local reset now pause floor="$1" file kept
+  reset="$(timeout 60 gh api rate_limit --jq \
     '[.resources.core, .resources.graphql] | map(select(.remaining == 0) | .reset) | max // empty' 2>/dev/null)" ||
     reset=''
-  pause=0
-  if [[ "$reset" =~ ^[0-9]+$ ]]; then pause=$((reset - now)); fi
+  now="$(date +%s)"
+  [[ "$reset" =~ ^[0-9]+$ ]] || reset=0
+  for file in "${XDG_STATE_HOME:-$HOME/.local/state}"/ultraship/pr-state/rate-limit-{core,graphql}; do
+    kept="$(cat "$file" 2>/dev/null)" || continue
+    if [[ "$kept" =~ ^[0-9]+$ ]] && [ "$kept" -gt "$reset" ] && [ "$kept" -le $((now + 3700)) ]; then reset=$kept; fi
+  done
+  pause=$((reset - now))
   [ "$pause" -le 3900 ] || pause=3900
   [ "$pause" -ge "$floor" ] || pause=$floor
   echo $((pause + $(od -An -N2 -tu2 /dev/urandom) % 301))
@@ -115,7 +117,8 @@ case "$mode" in
       [ -z "$workflow$commit" ] || usage
       label="run $id"
     else
-      [[ -n "$workflow" && -n "$commit" ]] || usage
+      # GitHub filters runs by the full SHA only; a short one would match no run.
+      [[ -n "$workflow" && "$commit" =~ ^[0-9a-fA-F]{40}$ ]] || usage
       label="workflow $workflow at $commit"
     fi
     ;;
@@ -136,7 +139,7 @@ reader=(python3 "$(dirname -- "${BASH_SOURCE[0]}")/pr_state.py")
 [ -z "${PR_STATE_CMD:-}" ] || reader=("$PR_STATE_CMD")
 started="$(date +%s)"
 # Reads are live until one succeeds; a later read can use the BetterCoding server cache or the host-wide cache polled
-# after the wait started. `run` reads always go through the host-wide cache.
+# after the wait started.
 cache=()
 # Print the current state. A failed read returns nonzero. The caller sends this function's stderr to "$err".
 sample() {
@@ -162,9 +165,9 @@ else:
       ;;
     run)
       if [ -n "$id" ]; then
-        timeout 60 "${reader[@]}" run "$repo" "$id"
+        timeout 60 "${reader[@]}" run "$repo" "$id" ${cache[@]+"${cache[@]}"}
       else
-        timeout 60 "${reader[@]}" run "$repo" --workflow "$workflow" --commit "$commit"
+        timeout 60 "${reader[@]}" run "$repo" --workflow "$workflow" --commit "$commit" ${cache[@]+"${cache[@]}"}
       fi
       ;;
     deploy)

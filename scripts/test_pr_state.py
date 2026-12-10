@@ -743,14 +743,14 @@ class PrStateTests(unittest.TestCase):
                 run(9, '.github/workflows/ci.yml', 'CI'),
                 run(11, '.github/workflows/deploy.yml@refs/heads/main', 'Deploy', 'in_progress', None)]
         self.queue('runs', rest({'total_count': 3, 'workflow_runs': runs}))
-        commit = 'ABC123' + '0' * 34
+        commit, since = 'ABC123' + '0' * 34, str(int(time.time()))
         for workflow, printed in (('ci.yml', 'run 9 completed success'), ('CI', 'run 9 completed success'),
                                   ('deploy.yml', 'run 11 in_progress'), ('Deploy', 'run 11 in_progress'),
                                   ('lint.yml', 'no run yet')):
             with self.subTest(workflow=workflow):
-                self.assertEqual(self.run_main('run', 'o/r', '--workflow', workflow, '--commit', commit),
-                                 (0, printed + '\n', ''))
-        # One read of every run at the commit answers every workflow.
+                self.assertEqual(self.run_main('run', 'o/r', '--workflow', workflow, '--commit', commit,
+                                               '--cache-since', since), (0, printed + '\n', ''))
+        # Within a wait, one read of every run at the commit answers every workflow.
         self.assertEqual([call[2] for call in self.gh_calls()],
                          [f'repos/o/r/actions/runs?head_sha={commit.lower()}&per_page=100'])
         # A commit with no run yet.
