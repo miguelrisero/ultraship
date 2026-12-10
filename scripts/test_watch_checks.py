@@ -458,6 +458,22 @@ fi
                                     base_sha=base_sha)], workflow=workflow, timeout=timeout, reusable=reusable,
                           run_event=event, **fixture)
 
+    def test_a_hidden_draft_skip_still_blocks(self):
+        # A newer passing report hides the draft run's skip in `checks`; `runSkips` still holds it.
+        workflow = 'jobs:\n  gitleaks:\n    name: Gitleaks\n    if: github.event.pull_request.draft == false\n'
+        skipped = check('skipping', 'Gitleaks', run=111, required=False)
+        skipped.update(runPath='.github/workflows/security.yml', runRepo='example/repo', runEvent='pull_request',
+                       runHead='def4560000000000000000000000000000000000')
+        state = snapshot([check('pass', 'build', run=111)], draft=False, ready=READY,
+                         base_sha='bad1230000000000000000000000000000000000')
+        body = json.loads(state['out'])
+        body['runSkips'] = [skipped]
+        state['out'] = json.dumps(body)
+        result = self.watch([state], workflow=workflow, timeout='0', run_event='pull_request',
+                            base_workflow=workflow)
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn('started while the PR was a draft and skipped a job', result.stdout)
+
     def test_draft_run_waits_when_a_literal_job_collides_with_a_reusable_job(self):
         caller = ('jobs:\n  call:\n    name: Build / Security\n'
                   '    uses: example/shared/.github/workflows/scan.yml@abc1230000000000000000000000000000000000\n'

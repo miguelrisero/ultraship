@@ -52,7 +52,8 @@ from pathlib import Path
 s = json.load(sys.stdin)
 bad = set()
 cache_failed = False
-if not s["isDraft"] and s["readyAt"] and any(c["conclusion"] == "SKIPPED" for c in s["checks"]):
+if not s["isDraft"] and s["readyAt"] and any(c["conclusion"] == "SKIPPED"
+                                             for c in s.get("runSkips", s["checks"])):
     state = runpy.run_path(sys.argv[1])
     candidates = state["draft_skip_rows"](s)
     if candidates:
