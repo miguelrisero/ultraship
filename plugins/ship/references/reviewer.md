@@ -49,6 +49,7 @@ Confirm that its `[[retired]]` table names a `replacement` row that guards the n
 For each added row, confirm its claim, designated test, subject and mutant, and that the test detects the claimed violation.
 For Add and Retire, confirm that each changed row file is a named row file. Each base range (`-a,b`) has count 0 or lies inside a named row at the base.
 Each head range (`+c,d`) lies inside a named row or `[[retired]]` table at the frozen head. Blank lines between tables count as inside.
+In a row file that is new at the frozen head (absent at the base), its `[project]` header table is Add scope too.
 Require a passing anchor guard run at the frozen head. Read no file under `.git`.
 Return a blocking finding for an unapproved changed claim, mutant or test, or a weaker row. The CoC decides those rows.
 Report only paths, row IDs, fields and content-free findings. Quote no row text.
