@@ -450,7 +450,7 @@ def spent_until(resource):
     return reset if time.time() < reset <= time.time() + RESET_MAX_AHEAD else None
 
 
-def gh_api(*args, etag=None):
+def gh_api(*args, etag=None, timeout=45):
     """Run one `gh api` read. Return the HTTP status (0 when gh got no answer), the lower-case headers, the body and
     the finished process. Every reader on the host waits out a budget that a read found spent."""
     resource = 'graphql' if args[0] == 'graphql' else 'core'
@@ -459,9 +459,9 @@ def gh_api(*args, etag=None):
         raise ReadError(TEMPORARY, f'API rate limit: the {resource} budget is spent until {reset} (epoch seconds)')
     argv = ['gh', 'api', *args, '--include'] + (['-H', f'If-None-Match: {etag}'] if etag else [])
     try:
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=45)
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
-        raise ReadError(TEMPORARY, 'the GitHub read timed out after 45 seconds') from None
+        raise ReadError(TEMPORARY, f'the GitHub read timed out after {timeout:g} seconds') from None
     except OSError as error:
         raise ReadError(HARD, f'gh could not run: {error.strerror}') from None
     status, headers, body = 0, {}, done.stdout
@@ -547,8 +547,11 @@ def yaml_fields(lines):
     for depth, line in lines:
         if depth == indent:
             key, sep, value = line.partition(':')
-            key = key.strip().strip('\'"')
-            if not sep or not re.fullmatch(r'[\w-]+', key) or key in fields:
+            key = key.strip()
+            if len(key) >= 2 and key[0] in '\'"' and key[-1] == key[0]:
+                key = key[1:-1]
+            if (not sep or value and not value.startswith((' ', '\t'))
+                    or not re.fullmatch(r'[A-Za-z0-9_-]+', key) or key in fields):
                 raise ValueError('unsupported workflow mapping')
             nested = []
             fields[key] = (value.strip(), nested)
@@ -575,131 +578,166 @@ def yaml_value(value):
     return value
 
 
-def workflow_jobs(body):
-    # shortcut: read block mappings and common job scalars, defer unfamiliar YAML to the fail-closed verdict.
+def block_mapping(field, *, fold_keys=False):
+    raw, nested = field
+    if yaml_value(raw):
+        raise ValueError('unsupported workflow mapping')
+    fields = yaml_fields(nested)
+    if fold_keys:
+        folded = {key.lower(): value for key, value in fields.items()}
+        if len(folded) != len(fields):
+            raise ValueError('ambiguous workflow keys')
+        return folded
+    return fields
+
+
+def simple_scalar(field, *, expression=False):
+    raw, nested = field
+    value = yaml_value(raw)
+    if not value or nested or '\\' in value or value[0] in '[{&*|>%@`' or value.startswith(('! ', '!!', '!<')):
+        raise ValueError('unsupported workflow scalar')
+    if value[0] in '\'"':
+        if value[-1] != value[0] or value[0] in value[1:-1]:
+            raise ValueError('unsupported quoted workflow scalar')
+        value = value[1:-1]
+    elif ': ' in value or value.startswith('!'):
+        raise ValueError('unsupported plain workflow scalar')
+    if not expression and '${{' in value:
+        raise ValueError('workflow scalar contains an expression')
+    return value
+
+
+INPUT = r'inputs\.([A-Za-z_][A-Za-z0-9_-]*)'
+OPERAND = re.compile(rf'{INPUT}|true|false|null|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?|\'[^\']*\'', re.ASCII)
+OPERATOR = re.compile(r'&&|\|\||==|!=|<=|>=|<|>')
+
+
+def condition_inputs(field):
+    value = simple_scalar(field, expression=True)
+    if value.startswith('${{') and value.endswith('}}'):
+        value = value[3:-2].strip()
+    if not value or '${{' in value:
+        raise ValueError('unsupported workflow expression')
+    inputs, depth, operand = set(), 0, True
+    while value:
+        if operand and value[0] in '!(':
+            depth += value[0] == '('
+            value = value[1:].lstrip()
+            continue
+        if not operand and depth and value[0] == ')':
+            depth -= 1
+            value = value[1:].lstrip()
+            continue
+        match = (OPERAND if operand else OPERATOR).match(value)
+        if not match:
+            raise ValueError('condition requires a context other than inputs or uses unsupported syntax')
+        if operand and match[1]:
+            inputs.add(match[1].lower())
+        operand = not operand
+        value = value[match.end():].lstrip()
+    if operand or depth:
+        raise ValueError('incomplete workflow expression')
+    return inputs
+
+
+def workflow_fields(body):
+    # shortcut: read simple block mappings, keep unfamiliar YAML pending until a parser can prove it safe.
+    if any(c.isspace() and c not in ' \t\r\n' for c in body):
+        raise ValueError('unsupported workflow whitespace')
     lines = [(len(line) - len(line.lstrip(' ')), line.strip()) for line in body.splitlines()
              if line.strip() and not line.lstrip().startswith('#')]
-    value, jobs = yaml_fields(lines)['jobs']
-    if yaml_value(value) or not jobs or (lines and lines[0][0] != 0):
-        raise ValueError('unsupported jobs mapping')
-    result = {}
-    for key, (header, block) in yaml_fields(jobs).items():
-        if yaml_value(header) or not block:
-            raise ValueError('unsupported job mapping')
-        job = {}
-        for field, (raw, nested) in yaml_fields(block).items():
-            if field not in ('name', 'if', 'needs', 'uses'):
-                continue
-            raw = yaml_value(raw)
-            if field == 'if' and raw in ('>', '>-', '>+', '|', '|-', '|+'):
-                raw = yaml_value(' '.join(line for _, line in nested))
-                nested = []
-            if field == 'needs':
-                if not raw and nested and all(line.startswith('- ') for _, line in nested):
-                    raw, nested = '[' + ','.join(yaml_value(line[2:]) for _, line in nested) + ']', []
-                if raw.startswith('[') and raw.endswith(']'):
-                    raw = raw[1:-1]
-                deps = [dep.strip().strip('\'"') for dep in raw.split(',')] if raw else []
-                if nested or any(not re.fullmatch(r'[\w-]+', dep) for dep in deps):
-                    raise ValueError('unsupported needs list')
-                job[field] = deps
-                continue
-            if nested or not raw or raw[0] in '[{&*!>|' or ': ' in raw and raw[0] not in '\'"':
-                raise ValueError('unsupported job scalar')
-            if raw[0] in '\'"':
-                if raw[-1] != raw[0]:
-                    raise ValueError('incomplete quoted job scalar')
-                raw = raw[1:-1]
-            if field == 'if' and (not raw.strip() or raw.count('${{') != raw.count('}}')):
-                raise ValueError('incomplete job expression')
-            job[field] = raw
-        result[key] = job
-    return result
+    if any(line.lstrip(' ').startswith('\t') for line in body.splitlines()):
+        raise ValueError('unsupported workflow indentation')
+    if not lines or lines[0][0] != 0:
+        raise ValueError('unsupported workflow indentation')
+    return block_mapping(('', lines), fold_keys=True)
 
 
-def draft_skips(snapshot, cache):
-    """Return the draft-era runs with a draft-dependent or unknown job skip."""
-    bad = set()
+def draft_skip_rows(snapshot):
     ready = snapshot['readyAt']
-    if not ready or snapshot['isDraft']:
-        return bad
+    return [row for row in snapshot['checks'] if row['runId'] is not None and row['conclusion'] == 'SKIPPED'
+            and row['runCreatedAt'] and ready and row['runCreatedAt'] < ready and not snapshot['isDraft']]
+
+
+def draft_skips(snapshot, rows, cache, deadline):
+    """Return runs for which at least one skip lacks proof of draft independence."""
     runs = cache.setdefault('runs', {})
     workflows = cache.setdefault('workflows', {})
-    checks = {}
     for row in snapshot['checks']:
-        if row['runId'] is not None:
-            run = str(row['runId'])
-            checks.setdefault(run, {})[row['name']] = row['conclusion']
-            if row.get('runPath') and row.get('runRepo') and row.get('runHead'):
-                runs[run] = [row['runRepo'], row['runPath'], row['runHead']]
+        if row['runId'] is not None and row.get('runPath') and row.get('runRepo') and row.get('runHead'):
+            runs[str(row['runId'])] = [row['runRepo'], row['runPath'], row['runHead'], row.get('runEvent')]
 
     def read_workflow(repo, path, sha):
-        repo = repo.removeprefix('https://github.com/').strip('/')
+        repo = repo.removeprefix('https://github.com/').strip('/').lower()
         if not (re.fullmatch(rf'{NAME}/{NAME}', repo) and re.fullmatch(r'[0-9a-fA-F]{40}', sha)
                 and re.fullmatch(r'\.github/workflows/[\w.-]+\.ya?ml', path)):
             raise ValueError('workflow location missing or invalid')
-        endpoint = f'repos/{repo}/contents/{quote(path)}?ref={sha}'
+        endpoint = f'repos/{repo}/contents/{quote(path)}?ref={sha.lower()}'
         if endpoint not in workflows:
             workflows[endpoint] = None
-            _, _, body, done = gh_api(endpoint, '-H', 'Accept: application/vnd.github.raw+json')
-            if not done.returncode:
-                workflows[endpoint] = workflow_jobs(body)
+            left = deadline - time.time()
+            if left > 0:
+                _, _, body, done = gh_api(endpoint, '-H', 'Accept: application/vnd.github.raw+json', timeout=min(45, left))
+                if not done.returncode:
+                    workflows[endpoint] = workflow_fields(body)
         return repo, workflows[endpoint]
 
-    def depends(jobs, key, report, seen):
-        if key in seen:
-            raise ValueError('cyclic workflow needs')
-        job = jobs[key]
-        condition = job.get('if', '').lower()
-        words = ''.join(c if c.isalnum() or c in '_-' else ' ' for c in condition).split()
-        if 'draft' in words or 'ready_for_review' in words:
-            return True
-        for need in job.get('needs', []):
-            if report.get(report_name(jobs[need], need)) in (None, 'SKIPPED'):
-                if depends(jobs, need, report, seen | {key}):
-                    return True
-        return False
-
-    def report_name(job, key):
-        return job.get('name', key)
-
-    def skipped_job(repo, path, sha, name, report, seen=()):
-        if (repo, path, sha) in seen:
-            raise ValueError('cyclic reusable workflow')
-        repo, jobs = read_workflow(repo, path, sha)
-        if not jobs:
-            return True
+    def independent(repo, path, sha, event, name, bindings=None, seen=()):
+        repo, workflow = read_workflow(repo, path, sha)
+        identity = (repo, path, sha.lower())
+        if not workflow or identity in seen:
+            return False
         parent, slash, child = name.partition(' / ')
-        matches = [(key, job) for key, job in jobs.items()
-                   if name == report_name(job, key) or name.startswith(report_name(job, key) + ' (')
-                   or (slash and 'uses' in job and parent == report_name(job, key))]
+        matches = []
+        for key, fields in block_mapping(workflow['jobs']).items():
+            job = block_mapping(fields, fold_keys=True)
+            label = simple_scalar(job['name']) if 'name' in job else key
+            if 'strategy' in job and name.startswith(label + ' ('):
+                return False
+            if name == label or slash and 'uses' in job and label == parent:
+                matches.append((label, job))
         if len(matches) != 1:
-            return True
-        key, job = matches[0]
-        if depends(jobs, key, report, set()):
-            return True
-        if slash and 'uses' in job and parent == report_name(job, key):
-            uses = job['uses']
-            if uses.startswith('./'):
-                target = (repo, uses[2:], sha)
-            else:
-                remote, at, ref = uses.partition('@')
-                owner, repository, file = remote.split('/', 2)
-                target = (f'{owner}/{repository}', file, ref)
-            child_reports = {n[len(parent) + 3:]: c for n, c in report.items() if n.startswith(parent + ' / ')}
-            return skipped_job(*target, child, child_reports, (*seen, (repo, path, sha)))
-        return False
+            return False
+        label, job = matches[0]
+        if 'strategy' in job or 'needs' in job:
+            return False
+        if 'if' in job:
+            inputs = condition_inputs(job['if'])
+            if inputs and bindings is None and event not in ('workflow_dispatch', 'workflow_call'):
+                return False
+            for key in inputs if bindings is not None else ():
+                if key in bindings:
+                    simple_scalar(bindings[key])
+                elif 'on' in workflow:
+                    triggers = block_mapping(workflow['on'], fold_keys=True)
+                    call = block_mapping(triggers['workflow_call'], fold_keys=True)
+                    declared = block_mapping(call.get('inputs', ('', [])), fold_keys=True)
+                    options = block_mapping(declared.get(key, ('', [])), fold_keys=True)
+                    if 'default' in options:
+                        simple_scalar(options['default'])
+        elif label == name:
+            return False
+        if label == name:
+            return 'uses' not in job
+        uses = simple_scalar(job['uses'])
+        if uses.startswith('./'):
+            target = (repo, uses[2:], sha)
+        else:
+            remote, _, ref = uses.partition('@')
+            owner, repository, file = remote.split('/', 2)
+            target = (f'{owner}/{repository}', file, ref)
+        return independent(*target, event, child, block_mapping(job.get('with', ('', [])), fold_keys=True),
+                           (*seen, identity))
 
-    for row in snapshot['checks']:
+    bad = set()
+    for row in rows:
         run = str(row['runId'])
-        created = row['runCreatedAt']
-        if run in bad or row['runId'] is None or row['conclusion'] != 'SKIPPED' or not created or created >= ready:
-            continue
-        try:
-            if skipped_job(*runs[run], row['name'], checks[run]):
+        if run not in bad:
+            try:
+                if not independent(*runs[run], row['name']):
+                    bad.add(run)
+            except (ReadError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
                 bad.add(run)
-        except (ReadError, ValueError, KeyError, TypeError, RecursionError):
-            bad.add(run)
     return bad
 
 

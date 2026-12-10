@@ -87,7 +87,7 @@ def required(*names):
 
 class WatchChecksTests(unittest.TestCase):
     def watch(self, snapshots, listed=(required('build'),), ignore='', start='0', timeout='0', reset='',
-              workflow=None, reusable=None):
+              workflow=None, reusable=None, cache_error=False, expired=False):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             reader = folder / 'pr_state'
@@ -121,6 +121,22 @@ esac
                 (folder / 'workflow').write_text(workflow)
             if reusable is not None:
                 (folder / 'reusable').write_text(reusable)
+            if cache_error:
+                (folder / 'mktemp').write_text('''#!/bin/sh
+count=0
+[ ! -f "$FAKE_READER/mktemp-count" ] || read -r count < "$FAKE_READER/mktemp-count"
+count=$((count + 1))
+echo "$count" > "$FAKE_READER/mktemp-count"
+if [ "$count" = 3 ]; then
+  echo "$FAKE_READER/missing-cache"
+else
+  command -p mktemp
+fi
+''')
+                (folder / 'mktemp').chmod(0o755)
+            if expired:
+                (folder / 'date').write_text('#!/bin/sh\necho 1\n')
+                (folder / 'date').chmod(0o755)
             (folder / 'snapshot').write_text(json.dumps(list(snapshots)))
             (folder / 'required').write_text(json.dumps(list(listed)))
             env = {**os.environ, 'PATH': f'{folder}{os.pathsep}{os.environ["PATH"]}', 'PR_STATE_CMD': str(reader),
@@ -408,29 +424,72 @@ esac
                 self.assertEqual('run 111 started while the PR was a draft and skipped a job' in result.stdout,
                                  name == 'draft run skipped integration')
 
-    def draft_skip(self, workflow, timeout='0', reusable=None):
-        name = 'security / Secrets (gitleaks)' if reusable else 'Gitleaks'
-        skipped = check('skipping', name, run=111, required=False)
-        skipped.update(runPath='.github/workflows/security.yml', runRepo='example/repo',
+    def draft_skip(self, workflow, timeout='0', reusable=None, name=None, event='workflow_dispatch', **fixture):
+        skipped = check('skipping', name or ('security / Secrets (gitleaks)' if reusable else 'Gitleaks'),
+                        run=111, required=False)
+        skipped.update(runPath='.github/workflows/security.yml', runRepo='example/repo', runEvent=event,
                        runHead='def4560000000000000000000000000000000000')
         return self.watch([snapshot([check('pass', 'build', run=111), skipped], draft=False, ready=READY)],
-                          workflow=workflow, timeout=timeout, reusable=reusable)
+                          workflow=workflow, timeout=timeout, reusable=reusable, **fixture)
+
+    def test_draft_run_waits_when_the_contents_read_is_unavailable(self):
+        workflow = 'jobs:\n  scan:\n    name: Gitleaks\n    if: inputs.gitleaks_enabled\n'
+        for fixture in ({'cache_error': True}, {'expired': True}):
+            with self.subTest(fixture=fixture):
+                result = self.draft_skip(workflow, **fixture)
+                self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+                self.assertIn('started while the PR was a draft and skipped a job', result.stdout)
+                self.assertEqual(result.contents_reads, 0)
 
     def test_draft_run_passes_with_an_opt_in_skip_in_a_reusable_workflow(self):
         workflow = ('jobs:\n  security:\n'
                     '    uses: example/shared/.github/workflows/scan.yml@abc1230000000000000000000000000000000000\n')
-        result = self.draft_skip(workflow, reusable='jobs:\n  scan:\n    name: Secrets (gitleaks)\n'
-                                                   '    if: ${{ inputs.gitleaks_enabled }}\n')
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(result.contents_reads, 2)
+        for inputs in ('', '    with:\n      gitleaks_enabled: false\n'):
+            with self.subTest(inputs=inputs):
+                result = self.draft_skip(workflow + inputs, event='pull_request', reusable=(
+                    'on:\n  workflow_call:\n    inputs:\n      gitleaks_enabled:\n        type: boolean\n'
+                    '        default: false\njobs:\n  scan:\n    name: Secrets (gitleaks)\n'
+                    '    if: ${{ inputs.gitleaks_enabled }}\n'))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                self.assertEqual(result.contents_reads, 2)
 
     def test_draft_run_passes_with_an_opt_in_skip(self):
-        for condition in ('if: inputs.gitleaks_enabled', 'if: startsWith(github.ref, \'refs/heads/src/\')',
-                          'strategy: {matrix: {os: [linux], exclude: [{os: linux}]}}'):
+        for condition in ('inputs.gitleaks_enabled', '"${{ !(inputs.enabled == true) && inputs.mode != \'on\' }}"',
+                          'false'):
             with self.subTest(condition=condition):
-                result = self.draft_skip(f'jobs:\n  scan:\n    name: Gitleaks\n    {condition}\n')
+                result = self.draft_skip(f'jobs:\n  scan:\n    name: Gitleaks\n    if: {condition}\n')
                 self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
                 self.assertEqual(result.contents_reads, 1)
+
+    def test_draft_run_waits_when_the_skip_is_indirect(self):
+        for name, properties in (
+                ('Gitleaks', 'name: Gitleaks\n    if: needs.select.outputs.is_draft == \'false\''),
+                ('Gitleaks (linux)', 'name: Gitleaks\n    if: inputs.gitleaks_enabled\n'
+                                     '    strategy: {matrix: {os: [linux]}}'),
+                ('Gitleaks', 'name: ${{ inputs.job_name }}\n    if: inputs.gitleaks_enabled'),
+                ('Gitleaks', r'name: Gitleaks' + '\n' + r'    if: "github.event.pull_request.dr\x61ft == false"'),
+                ('Gitleaks', 'name: Gitleaks\n    if: startsWith(github.ref, \'refs/heads/src/\')'),
+                ('Gitleaks', 'name: Gitleaks\n    if: >-\n      inputs.gitleaks_enabled')):
+            with self.subTest(properties=properties):
+                result = self.draft_skip(f'jobs:\n  scan:\n    {properties}\n', name=name)
+                self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+                self.assertIn('started while the PR was a draft and skipped a job', result.stdout)
+
+    def test_draft_run_waits_when_a_reusable_input_uses_an_expression(self):
+        result = self.draft_skip(
+            'jobs:\n  security:\n'
+            '    uses: example/shared/.github/workflows/scan.yml@abc1230000000000000000000000000000000000\n'
+            '    with:\n      gitleaks_enabled: ${{ github.event.pull_request.draft }}\n',
+            event='pull_request', reusable=(
+                'jobs:\n  scan:\n    name: Secrets (gitleaks)\n    if: inputs.gitleaks_enabled\n'))
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn('started while the PR was a draft and skipped a job', result.stdout)
+
+    def test_draft_run_waits_when_a_pr_event_uses_input_conditions(self):
+        result = self.draft_skip('jobs:\n  scan:\n    name: Gitleaks\n    if: inputs.gitleaks_enabled\n',
+                                 event='pull_request')
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn('started while the PR was a draft and skipped a job', result.stdout)
 
     def test_draft_run_waits_when_the_skip_depends_on_draft_state(self):
         for properties in ('if: github.event.pull_request.draft == false',

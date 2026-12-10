@@ -119,7 +119,9 @@ Each `checks` entry has these fields:
 
 On a ready PR, `watch-checks.sh` reads workflow files for draft-era skips at their run SHAs.
 It caches one contents read per file and SHA for the duration of the wait.
-A skip holds the run when the condition depends on draft state or the checker cannot resolve the condition.
+A skip passes only when the checker finds a unique literal job name and proves the condition independent of draft state.
+The condition can use literals, operators and inputs with values that stay the same when the PR becomes ready.
+An unreadable file or cache, an expired read budget, or an unsupported condition keeps the run pending.
 
 The snapshot keeps the newest report of each check name of each workflow and event, as `gh pr checks` does.
 A report with no `startedAt` is queued, so it counts as the newest.
