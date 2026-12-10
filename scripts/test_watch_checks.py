@@ -102,7 +102,8 @@ class WatchChecksTests(unittest.TestCase):
             (folder / 'snapshot').write_text(json.dumps(list(snapshots)))
             (folder / 'required').write_text(json.dumps(list(listed)))
             env = {**os.environ, 'PATH': f'{folder}{os.pathsep}{os.environ["PATH"]}', 'PR_STATE_CMD': str(reader),
-                   'FAKE_READER': str(folder), 'WATCH_CHECKS_IGNORE': ignore, 'FAKE_RESET': reset}
+                   'FAKE_READER': str(folder), 'WATCH_CHECKS_IGNORE': ignore, 'FAKE_RESET': reset,
+                   'XDG_STATE_HOME': str(folder / 'state')}
             result = subprocess.run(['bash', str(WATCH), '7349', start, timeout],
                                     env=env, capture_output=True, text=True, timeout=20)
             calls = folder / 'calls'

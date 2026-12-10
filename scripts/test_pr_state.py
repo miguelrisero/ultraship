@@ -49,6 +49,14 @@ def check_run(name, status='COMPLETED', conclusion='SUCCESS', started='2026-12-0
                                            'workflow': {'name': workflow}}}}
 
 
+def rest(body, status='200 OK', **headers):
+    """What `gh api --include` prints for one REST answer: exit 1 and `gh: HTTP <code>` above 299, as gh does."""
+    code = int(status.split()[0])
+    head = ''.join(f'{name.replace("_", "-")}: {value}\r\n' for name, value in headers.items())
+    return (int(code > 299), f'HTTP/2.0 {status}\n{head}\r\n' + ('' if body is None else json.dumps(body)),
+            f'gh: HTTP {code}\n' if code > 299 else '')
+
+
 def utc(epoch):
     return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(epoch))
 
@@ -115,7 +123,8 @@ class PrStateTests(unittest.TestCase):
         self.calls.append(argv)
         if argv[0] == 'git':
             return subprocess.CompletedProcess(argv, 0, 'git@github.com:bettergroupinc/patricia-monorepo.git\n', '')
-        kind = 'graphql' if argv[2] == 'graphql' else 'classic' if '/protection/' in argv[2] else 'rules'
+        kind = ('graphql' if argv[2] == 'graphql' else 'runs' if '/actions/runs' in argv[2]
+                else 'classic' if '/protection/' in argv[2] else 'rules')
         answers = self.queues.get(kind) or [(1, '', 'unexpected call')]
         answer = answers.pop(0) if len(answers) > 1 else answers[0]
         if isinstance(answer, BaseException):
@@ -170,7 +179,7 @@ class PrStateTests(unittest.TestCase):
         snapshot = self.snapshot()
         self.assertEqual(self.gh_calls(), [['gh', 'api', 'graphql', '-f', 'query=' + pr_state.QUERY,
                                             '-f', 'owner=bettergroupinc', '-f', 'repo=patricia-monorepo',
-                                            '-F', 'number=10654']])
+                                            '-F', 'number=10654', '--include']])
         self.assertEqual({key: snapshot[key] for key in (
             'source', 'url', 'number', 'state', 'isDraft', 'headRefOid', 'baseRefName', 'mergeable',
             'mergeStateStatus', 'mergedAt', 'mergeCommitOid', 'readyAt', 'rollupState', 'threads', 'rateLimit')}, {
@@ -341,6 +350,9 @@ class PrStateTests(unittest.TestCase):
                 ('other PR', lambda: server.answer(other), 'the answer names another PR')):
             with self.subTest(name=name):
                 self.calls.clear()
+                # The previous subtest's GitHub answer would serve this read from the host-wide cache.
+                for path in (self.tmp / 'state/ultraship/pr-state').glob('ci-*.json'):
+                    path.unlink()
                 server.status, server.body = 200, b'{"registered": true}'
                 setup()
                 self.queue('graphql', RECORDED)
@@ -713,38 +725,40 @@ class PrStateTests(unittest.TestCase):
                 self.assertIn(reason, err)
         self.assertEqual(self.run_main('required', 'not-a-repo', 'main')[0], 64)
 
-    def test_a_workflow_run_reads_through_graphql(self):
-        self.queue('graphql', {'data': {'resource': {'databaseId': 5, 'checkSuite': {
-            'status': 'COMPLETED', 'conclusion': 'TIMED_OUT'}}}})
+    def test_a_workflow_run_reads_rest(self):
+        self.queue('runs', rest({'id': 5, 'status': 'completed', 'conclusion': 'timed_out'}))
         self.assertEqual(self.run_main('run', 'o/r', '5'), (0, 'run 5 completed timed_out\n', ''))
-        self.assertIn('url=https://github.com/o/r/actions/runs/5', self.gh_calls()[0])
-        self.queue('graphql', {'data': {'resource': {'databaseId': 5, 'checkSuite': {
-            'status': 'QUEUED', 'conclusion': None}}}})
-        self.assertEqual(self.run_main('run', 'o/r', '5')[:2], (0, 'run 5 queued\n'))
-        self.queue('graphql', {'data': {'resource': None}})
-        code, _, err = self.run_main('run', 'o/r', '5')
+        self.assertEqual(self.gh_calls()[0][:3], ['gh', 'api', 'repos/o/r/actions/runs/5'])
+        self.queue('runs', rest({'id': 6, 'status': 'queued', 'conclusion': None}))
+        self.assertEqual(self.run_main('run', 'o/r', '6')[:2], (0, 'run 6 queued\n'))
+        self.queue('runs', rest({'message': 'Not Found'}, '404 Not Found'))
+        code, _, err = self.run_main('run', 'o/r', '7')
         self.assertEqual(code, 4)
-        self.assertIn('run 5 not found in o/r', err)
+        self.assertIn('run 7 not found in o/r', err)
 
     def test_the_newest_run_of_a_workflow_at_a_commit(self):
-        def suite(run, path, name, status='COMPLETED', conclusion='SUCCESS'):
-            return {'status': status, 'conclusion': conclusion, 'workflowRun': {
-                'databaseId': run, 'file': {'path': path}, 'workflow': {'name': name}}}
-        nodes = [suite(7, '.github/workflows/ci.yml', 'CI', conclusion='FAILURE'),
-                 suite(9, '.github/workflows/ci.yml', 'CI'),
-                 suite(11, '.github/workflows/deploy.yml', 'Deploy', 'IN_PROGRESS', None),
-                 {'status': 'QUEUED', 'conclusion': None, 'workflowRun': None}]
-        answer = {'data': {'repository': {'object': {'checkSuites': {'nodes': nodes}}}}}
+        def run(number, path, name, status='completed', conclusion='success'):
+            return {'id': number, 'path': path, 'name': name, 'status': status, 'conclusion': conclusion}
+        runs = [run(7, '.github/workflows/ci.yml', 'CI', conclusion='failure'),
+                run(9, '.github/workflows/ci.yml', 'CI'),
+                run(11, '.github/workflows/deploy.yml@refs/heads/main', 'Deploy', 'in_progress', None)]
+        self.queue('runs', rest({'total_count': 3, 'workflow_runs': runs}))
+        commit, since = 'ABC123' + '0' * 34, str(int(time.time()))
         for workflow, printed in (('ci.yml', 'run 9 completed success'), ('CI', 'run 9 completed success'),
-                                  ('Deploy', 'run 11 in_progress'), ('lint.yml', 'no run yet')):
+                                  ('deploy.yml', 'run 11 in_progress'), ('Deploy', 'run 11 in_progress'),
+                                  ('lint.yml', 'no run yet')):
             with self.subTest(workflow=workflow):
-                self.queue('graphql', answer)
-                self.assertEqual(self.run_main('run', 'o/r', '--workflow', workflow, '--commit', 'abc123'),
-                                 (0, printed + '\n', ''))
-        # A commit that GitHub does not know yet has no run yet.
-        self.queue('graphql', {'data': {'repository': {'object': None}}})
-        self.assertEqual(self.run_main('run', 'o/r', '--workflow', 'ci.yml', '--commit', 'abc123')[:2],
+                self.assertEqual(self.run_main('run', 'o/r', '--workflow', workflow, '--commit', commit,
+                                               '--cache-since', since), (0, printed + '\n', ''))
+        # Within a wait, one read of every run at the commit answers every workflow.
+        self.assertEqual([call[2] for call in self.gh_calls()],
+                         [f'repos/o/r/actions/runs?head_sha={commit.lower()}&per_page=100'])
+        # A commit with no run yet.
+        self.queue('runs', rest({'total_count': 0, 'workflow_runs': []}))
+        self.assertEqual(self.run_main('run', 'o/r', '--workflow', 'ci.yml', '--commit', 'f' * 40)[:2],
                          (0, 'no run yet\n'))
+        # The REST filter needs the full SHA: a short one would match no run.
+        self.assertEqual(self.run_main('run', 'o/r', '--workflow', 'ci.yml', '--commit', 'abc123')[0], 64)
 
     def test_the_newest_deployment_of_a_commit_in_an_environment(self):
         nodes = [{'databaseId': 4, 'commitOid': 'f' * 40, 'latestStatus': {'state': 'SUCCESS'}},

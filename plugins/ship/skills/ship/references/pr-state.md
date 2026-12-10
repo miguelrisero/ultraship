@@ -1,12 +1,14 @@
 # PR state snapshot
 
 `scripts/pr_state.py` reads the state, checks and review threads of one pull request as one JSON snapshot.
-`watch-checks.sh`, `gh-wait check`, `gh-wait merged` and `babysit/scripts/threads.sh` read through it.
-`thread_reply.py`, the Prelint preflight, `gh-wait run`, `gh-wait deploy` and Chief's `lane-teardown.sh` read GitHub directly.
+`watch-checks.sh`, every `gh-wait` mode and `babysit/scripts/threads.sh` read through it.
+`thread_reply.py`, the Prelint preflight and Chief's `lane-teardown.sh` read GitHub directly.
 
 ```bash
 python3 "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/pr_state.py" snapshot <PR URL or number> [--cache-since <UTC epoch seconds>]
 python3 "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/pr_state.py" required <owner/repo> <base branch>
+python3 "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/pr_state.py" run <owner/repo> <run ID>
+python3 "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/pr_state.py" run <owner/repo> --workflow <file or name> --commit <full SHA>
 ```
 
 A bare PR number names a PR in `GH_REPO` or in the repository of the `origin` remote. Use the PR URL for any other repository.
@@ -27,12 +29,12 @@ After the reason, stderr has one line for each server answer that the reader ref
 The BetterCoding server cache is opt-in. `--cache-since <t>` makes the reader ask the server first. The server's PR monitor runs the [query](#query) once per open PR per cycle.
 A wait passes its own start time as `<t>`, so only its later reads can use the cache:
 
-- `gh-wait check` and `gh-wait merged`: reads are live until one succeeds, and every later read passes the wait's start time.
+- `gh-wait check`, `gh-wait merged` and `gh-wait run`: reads are live until one succeeds, and every later read passes the wait's start time.
 - `watch-checks.sh`, also through `gh-wait checks`: polls are live until one read succeeds, and every later poll passes the script's start time. A single snapshot (`<PR> 0 0`) is always live.
 - `threads.sh` and the hook's `/merge` gate: always live.
 - `required` never uses the server cache.
 
-`PR_STATE_SOURCE=github` skips the server cache and the required-context cache. The hook's `/merge` gate always sets it.
+`PR_STATE_SOURCE=github` skips the server cache, the [host-wide cache](#host-wide-cache) and the required-context cache. The hook's `/merge` gate always sets it.
 `PR_STATE_CMD` names a fake reader for the tests of `watch-checks.sh`, `gh-wait` and `threads.sh`; the hook removes it.
 
 The reader uses the server answer only when all of these are true:
@@ -54,6 +56,30 @@ The server port is the first match of:
 The access header is one line, `Authorization: Bearer <token>`, in `${BC_DATA_DIR:-$HOME/.local/share/bettercoding}/access-token.header`.
 The reader sends it only to a listener of the user on `127.0.0.1`, never through a proxy and never after a redirect. The reader never prints or logs it.
 The reader trusts the port file, the header file and their folders only when the user owns each one, none is a symbolic link, and no other user can write them. A group-writable entry passes only in the user's own private group: no other member, and no other account with it as primary group. Any other entry means no server source or no header.
+
+## Host-wide cache
+
+All readers on the host share one cache in `${XDG_STATE_HOME:-$HOME/.local/state}/ultraship/pr-state/`. It keeps one file per key:
+
+- `ci-<owner>-<repo>-pr<number>.json`: the snapshot of a PR.
+- `ci-<owner>-<repo>-run<ID>.json`: the status of a workflow run.
+- `ci-<owner>-<repo>-<SHA>.json`: every workflow run at a commit, from one REST read of `repos/<owner>/<repo>/actions/runs?head_sha=<SHA>`.
+
+One process at a time reads GitHub for a key, under an exclusive `flock` on `<file>.lock`. The other readers of that key wait for the lock, then use the new answer.
+
+- A snapshot or `run` read with `--cache-since <t>` uses an answer polled at or after `<t>` and at most 60 seconds ago. Every other read calls GitHub and writes the file, so the first read of a wait sees a rerun.
+- A `run` read that calls GitHub sends `If-None-Match: <ETag>` when the file holds an answer. A 304 answer keeps the cached answer, costs no rate-limit quota and adds one to the file's `free` count.
+- `run --commit` needs the full 40-character SHA, because the REST filter matches only a full SHA.
+
+The reader writes each file to a temporary file, then renames it. The files have mode 600. Each write sets the folder to mode 700, also when the folder already existed.
+Each write also deletes the `ci-*.json` files that are more than one day old. Lock files stay.
+
+## Rate limits
+
+Every `gh api` call runs with `--include`. An answer with `x-ratelimit-remaining: 0` writes its `x-ratelimit-reset` to `rate-limit-core` for REST, or `rate-limit-graphql`, in the cache folder.
+Until that reset, every read of that budget exits 75 with `API rate limit: the <budget> budget is spent until <epoch seconds>` and calls nothing. The other budget still reads.
+The reader ignores a recorded reset more than 3700 seconds ahead, because a budget resets within one hour and such a reset comes from a skewed clock.
+`gh-wait limit` reads `rate_limit`, which costs no quota, and takes the later of that reset and the recorded reset. It uses the recorded reset alone when that read fails. Then it adds the random part of the [one rate-limit rule](ci-and-locks.md#github-quota).
 
 ## Required contexts
 

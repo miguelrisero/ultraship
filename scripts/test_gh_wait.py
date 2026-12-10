@@ -78,6 +78,7 @@ DEPLOYMENT = '0|deployment 3 %s'
 FAILED = '1|'
 TEMPORARY_READ = '75|'
 NOW = 1_800_000_000  # the fake `date` epoch
+SHA = 'abc123' + '0' * 34  # GitHub filters runs by the full SHA
 LIMITED_READ = '75||pr_state.py: GraphQL: API rate limit exceeded (RATE_LIMITED)'
 
 
@@ -112,7 +113,7 @@ class GhWaitTests(unittest.TestCase):
             (self.fake / name).write_text('')
         env = {**os.environ, 'PATH': f'{self.fake}{os.pathsep}{os.environ["PATH"]}', 'GH_FAKE': str(self.fake),
                'PR_STATE_CMD': str(self.fake / 'pr_state'), 'GH_WAIT_INTERVAL': '0', 'GH_WAIT_TIMEOUT': timeout,
-               **env}
+               'XDG_STATE_HOME': str(self.fake / 'state'), **env}
         env = {key: value for key, value in env.items() if value is not None}
         result = subprocess.run([str(script), *args], env=env, capture_output=True, text=True, timeout=30)
         return result, (self.fake / 'calls').read_text().splitlines()
@@ -154,7 +155,7 @@ class GhWaitTests(unittest.TestCase):
             (['merged', '7'], 'snapshot', MERGED),
             (['check', '7', 'better-review/review'], 'snapshot', checks('SUCCESS', 'pass')),
             (['run', '5', '-R', 'o/r'], 'run', RUN % 'completed success'),
-            (['run', '--workflow', 'ci.yml', '--commit', 'abc123', '-R', 'o/r'], 'run', LIST % 'completed success'),
+            (['run', '--workflow', 'ci.yml', '--commit', SHA, '-R', 'o/r'], 'run', LIST % 'completed success'),
             (['deploy', 'o/r', 'abc123', 'Preview'], 'deploy', DEPLOYMENT % 'success'),
         )
         # Every first-read error that is not known to be temporary ends the wait at once.
@@ -257,7 +258,9 @@ class GhWaitTests(unittest.TestCase):
         result, calls = self.wait(args, {'run': [RUN % 'queued', RUN % 'completed success']})
         self.assert_exit(result, 0, 'run 5 -R o/r')
         self.assertEqual(result.stdout.splitlines()[:-1], ['run 5: run 5 queued', 'run 5: run 5 completed success'])
+        # The first read is live, so a rerun after an earlier wait shows; a later read can use the host-wide cache.
         self.assertEqual(calls[0], 'pr_state run o/r 5')
+        self.assertRegex(calls[1], r'^pr_state run o/r 5 --cache-since [0-9]+$')
         for conclusion in ('failure', 'cancelled', 'timed_out'):
             with self.subTest(conclusion=conclusion):
                 result, _ = self.wait(args, {'run': [RUN % f'completed {conclusion}']})
@@ -273,7 +276,9 @@ class GhWaitTests(unittest.TestCase):
                                                  'run': [RUN % 'queued', RUN % 'completed success']})
         self.assert_exit(result, 0, 'run 5')
         self.assertTrue(calls[0].startswith('repo view --json nameWithOwner'))
-        self.assertEqual(calls[1:], ['pr_state run o/r 5', 'pr_state run o/r 5'])
+        self.assertEqual(calls[1], 'pr_state run o/r 5')
+        self.assertRegex(calls[2], r'^pr_state run o/r 5 --cache-since [0-9]+$')
+        self.assertEqual(len(calls), 3)
         result, calls = self.wait(['run', '5'], {'repo': ['1||not a git repository']})
         self.assert_exit(result, 4, 'run 5')
         self.assertIn('first read failed: not a git repository', result.stdout)
@@ -286,15 +291,16 @@ class GhWaitTests(unittest.TestCase):
         self.assertEqual(calls[2], 'pr_state run o/r 5')
 
     def test_run_by_workflow_waits_for_a_run_to_exist(self):
-        args = ['run', '--workflow', 'ci.yml', '--commit', 'abc123', '-R', 'o/r']
+        args = ['run', '--workflow', 'ci.yml', '--commit', SHA, '-R', 'o/r']
         final = ' '.join(args)
         result, calls = self.wait(args, {'run': ['0|no run yet', '0|no run yet', LIST % 'completed success']})
         self.assert_exit(result, 0, final)
-        label = 'workflow ci.yml at abc123'
+        label = f'workflow ci.yml at {SHA}'
         self.assertEqual(result.stdout.splitlines()[:-1],
                          [f'{label}: no run yet', f'{label}: run 9 completed success'])
         self.assertEqual(len(calls), 3)
-        self.assertEqual(calls[0], 'pr_state run o/r --workflow ci.yml --commit abc123')
+        self.assertEqual(calls[0], f'pr_state run o/r --workflow ci.yml --commit {SHA}')
+        self.assertRegex(calls[1], rf'^pr_state run o/r --workflow ci.yml --commit {SHA} --cache-since [0-9]+$')
         result, _ = self.wait(args, {'run': [LIST % 'completed failure']})
         self.assert_exit(result, 1, final)
         result, _ = self.wait(args, {'run': ['0|no run yet']}, timeout='1')
@@ -413,6 +419,23 @@ class GhWaitTests(unittest.TestCase):
             result, calls = self.wait(args)
             self.assertEqual((result.returncode, calls), (64, []), args)
 
+    def test_limit_takes_the_later_of_the_live_and_the_recorded_reset(self):
+        # pr_state.py recorded a spent REST budget; the live read can name a later reset of the other budget.
+        self.fake_date()
+        record = self.fake / 'state/ultraship/pr-state/rate-limit-core'
+        record.parent.mkdir(parents=True)
+        for recorded, answer, low in ((NOW + 600, budget(5000, NOW + 3600, 0, NOW + 1200), 1200),
+                                      (NOW + 600, budget(0, NOW + 300), 600),
+                                      (NOW + 600, FAILED, 600),  # the recorded reset alone when the read fails
+                                      (NOW + 3701, FAILED, 60)):  # a skewed clock's reset is ignored
+            with self.subTest(recorded=recorded - NOW, answer=answer):
+                record.write_text(str(recorded))
+                result, calls = self.wait(['limit'], {'api': [answer]})
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertTrue(low <= int(result.stdout) <= low + 300, result.stdout)
+                self.assertEqual(len(calls), 1)
+                self.assertTrue(calls[0].startswith('api rate_limit --jq'), calls)
+
     def test_two_waiters_released_by_one_reset_read_apart(self):
         # Both waiters see the same reset at the same second. One pair in 301 still draws the same random part,
         # so the test draws up to three pairs; all three share a second about once in 27 million runs.
@@ -447,7 +470,9 @@ class GhWaitTests(unittest.TestCase):
                      ['check', '7', 'a', '--after', '2026-12-05T12:00:00+02:00'],
                      ['merged'], ['merged', '1', '2'], ['run'], ['run', 'abc'],
                      ['run', '5', '6'], ['run', '5', '--workflow', 'x.yml'], ['run', '--workflow', 'x.yml'],
-                     ['run', '--commit', 'abc'], ['run', '5', '-R'], ['run', '5', '--bogus', 'x'],
+                     ['run', '--commit', 'abc'], ['run', '--workflow', 'x.yml', '--commit', 'abc123'],
+                     ['run', '--workflow', 'x.yml', '--commit', 'g' * 40],
+                     ['run', '5', '-R'], ['run', '5', '--bogus', 'x'],
                      ['deploy', 'o/r'], ['deploy', 'o/r', 'abc'], ['deploy', 'o/r', 'abc', ''],
                      ['deploy', 'repo', 'abc', 'env'], ['deploy', 'o/r', 'abc', 'env', 'extra']):
             with self.subTest(args=args):
