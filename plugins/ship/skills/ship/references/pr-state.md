@@ -96,7 +96,7 @@ A snapshot check with `isRequired: true` covers a required check that the cached
 | `polled_at` | UTC time of the read |
 | `url`, `number` | The PR |
 | `state` | `OPEN`, `CLOSED` or `MERGED` |
-| `isDraft`, `headRefOid`, `baseRefName` | Draft flag, head SHA and base branch |
+| `isDraft`, `headRefOid`, `baseRefName`, `baseRefOid` | Draft flag, head SHA, base branch and PR base SHA |
 | `mergeable`, `mergeStateStatus` | GitHub merge state, such as `CONFLICTING` or `DIRTY` |
 | `mergedAt`, `mergeCommitOid` | Merge time and merge commit, or `null` |
 | `readyAt` | Time of the latest ready-for-review event, or `null` when the PR was never a draft |
@@ -121,6 +121,7 @@ On a ready PR, `watch-checks.sh` reads workflow files for draft-era skips at the
 It caches one contents read per file and SHA for the duration of the wait.
 A skip passes only when the checker finds a unique literal job name and proves the condition independent of draft state.
 The condition can use literals, operators and inputs with values that stay the same when the PR becomes ready.
+For pull request events, the unique job path and its conditions must agree at the run head and PR base SHAs.
 An unreadable file or cache, an expired read budget, or an unsupported condition keeps the run pending.
 
 The snapshot keeps the newest report of each check name of each workflow and event, as `gh pr checks` does.

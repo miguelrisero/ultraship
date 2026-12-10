@@ -53,6 +53,7 @@ query PrState($owner: String!, $repo: String!, $number: Int!) {
       isDraft
       headRefOid
       baseRefName
+      baseRefOid
       mergeable
       mergeStateStatus
       mergedAt
@@ -235,6 +236,7 @@ def normalize(pr, source, polled_at, rate_limit):
     return {
         'source': source, 'polled_at': polled_at, 'url': pr['url'], 'number': pr['number'], 'state': pr['state'],
         'isDraft': pr['isDraft'], 'headRefOid': pr['headRefOid'], 'baseRefName': pr['baseRefName'],
+        'baseRefOid': pr.get('baseRefOid'),
         'mergeable': pr['mergeable'], 'mergeStateStatus': pr['mergeStateStatus'], 'mergedAt': pr['mergedAt'],
         'mergeCommitOid': (pr['mergeCommit'] or {}).get('oid'),
         'readyAt': ready[-1]['createdAt'] if ready else None,
@@ -682,59 +684,74 @@ def draft_skips(snapshot, rows, cache, deadline):
                     workflows[endpoint] = workflow_fields(body)
         return repo, workflows[endpoint]
 
-    def independent(repo, path, sha, event, name, bindings=None, seen=()):
+    def paths(repo, path, sha, name, seen=()):
         repo, workflow = read_workflow(repo, path, sha)
         identity = (repo, path, sha.lower())
         if not workflow or identity in seen:
-            return False
-        parent, slash, child = name.partition(' / ')
-        matches = []
+            raise ValueError('unreadable workflow or cyclic call')
         for key, fields in block_mapping(workflow['jobs']).items():
             job = block_mapping(fields, fold_keys=True)
             label = simple_scalar(job['name']) if 'name' in job else key
+            prefix = label + ' / '
             if 'strategy' in job and name.startswith(label + ' ('):
-                return False
-            if name == label or slash and 'uses' in job and label == parent:
-                matches.append((label, job))
-        if len(matches) != 1:
-            return False
-        label, job = matches[0]
-        if 'strategy' in job or 'needs' in job:
-            return False
-        if 'if' in job:
-            inputs = condition_inputs(job['if'])
-            if inputs and bindings is None and event not in ('workflow_dispatch', 'workflow_call'):
-                return False
-            for key in inputs if bindings is not None else ():
-                if key in bindings:
-                    simple_scalar(bindings[key])
-                elif 'on' in workflow:
-                    triggers = block_mapping(workflow['on'], fold_keys=True)
-                    call = block_mapping(triggers['workflow_call'], fold_keys=True)
-                    declared = block_mapping(call.get('inputs', ('', [])), fold_keys=True)
-                    options = block_mapping(declared.get(key, ('', [])), fold_keys=True)
-                    if 'default' in options:
-                        simple_scalar(options['default'])
-        elif label == name:
-            return False
-        if label == name:
-            return 'uses' not in job
-        uses = simple_scalar(job['uses'])
-        if uses.startswith('./'):
-            target = (repo, uses[2:], sha)
-        else:
-            remote, _, ref = uses.partition('@')
-            owner, repository, file = remote.split('/', 2)
-            target = (f'{owner}/{repository}', file, ref)
-        return independent(*target, event, child, block_mapping(job.get('with', ('', [])), fold_keys=True),
-                           (*seen, identity))
+                raise ValueError('possible matrix job')
+            step = (repo, path, key, job, workflow)
+            if name == label:
+                yield (step,)
+            elif 'uses' in job and name.startswith(prefix):
+                uses = simple_scalar(job['uses'])
+                if uses.startswith('./'):
+                    target = (repo, uses[2:], sha)
+                else:
+                    remote, _, ref = uses.partition('@')
+                    owner, repository, file = remote.split('/', 2)
+                    target = (f'{owner}/{repository}', file, ref)
+                for tail in paths(*target, name[len(prefix):], (*seen, identity)):
+                    yield (step, *tail)
+
+    def proof(repo, path, sha, event, name):
+        candidates = paths(repo, path, sha, name)
+        match = next(candidates, None)
+        if not match or next(candidates, None) is not None:
+            return None
+        bindings, evidence = None, []
+        for index, (repo, path, key, job, workflow) in enumerate(match):
+            if 'strategy' in job or 'needs' in job:
+                return None
+            uses = simple_scalar(job['uses']) if 'uses' in job else None
+            terminal = index == len(match) - 1
+            if terminal and (uses or 'if' not in job):
+                return None
+            condition, values = None, {}
+            if 'if' in job:
+                condition = simple_scalar(job['if'], expression=True)
+                inputs = condition_inputs(job['if'])
+                if inputs and bindings is None and event not in ('workflow_dispatch', 'workflow_call'):
+                    return None
+                for name in inputs if bindings is not None else ():
+                    if name in bindings:
+                        values[name] = ('with', simple_scalar(bindings[name]))
+                    elif 'on' in workflow:
+                        triggers = block_mapping(workflow['on'], fold_keys=True)
+                        call = block_mapping(triggers['workflow_call'], fold_keys=True)
+                        declared = block_mapping(call.get('inputs', ('', [])), fold_keys=True)
+                        options = block_mapping(declared.get(name, ('', [])), fold_keys=True)
+                        if 'default' in options:
+                            values[name] = ('default', simple_scalar(options['default']))
+            evidence.append((repo, path, key, condition, uses, values))
+            bindings = block_mapping(job.get('with', ('', [])), fold_keys=True)
+        return evidence
 
     bad = set()
     for row in rows:
         run = str(row['runId'])
         if run not in bad:
             try:
-                if not independent(*runs[run], row['name']):
+                repo, path, sha, event = runs[run]
+                head = proof(repo, path, sha, event, row['name']) if event else None
+                # Compare the resolved caller chain, not just the leaf condition.
+                if not head or (event in ('pull_request', 'pull_request_target')
+                                and head != proof(repo, path, snapshot.get('baseRefOid'), event, row['name'])):
                     bad.add(run)
             except (ReadError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
                 bad.add(run)

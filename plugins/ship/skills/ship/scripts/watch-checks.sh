@@ -234,7 +234,9 @@ while :; do # bound: the start and remaining deadlines exit the loop
     echo "$conflict; CI will not start"
     exit 5
   fi
-  if [ "$waited" -ge "$timeout" ] || { [ -s "$skips" ] && [ "$(date +%s)" -ge "$workflow_deadline" ]; }; then
+  elapsed=$(($(date +%s) - started))
+  [ "$elapsed" -le "$waited" ] || waited=$elapsed
+  if [ "$waited" -ge "$timeout" ]; then
     judged
     [ -z "$rows" ] || printf '%s\n' "$rows"
     echo "checks still pending after ${waited}s"
@@ -245,13 +247,19 @@ while :; do # bound: the start and remaining deadlines exit the loop
     exit 3
   fi
   pause=$interval
-  # A rate-limited read waits by gh-wait's one rate-limit rule, within the remaining time.
   if [ -n "$note" ] && grep -qiE 'rate limit|RATE_LIMITED|HTTP 429' "$err"; then
     pause="$(bash "$(dirname -- "${BASH_SOURCE[0]}")/gh-wait" limit "$interval")" || pause=$interval
-    left=$((timeout - waited))
-    [ "$left" -ge "$interval" ] || left=$interval
-    [ "$pause" -le "$left" ] || pause=$left
   fi
-  sleep "$pause"
-  waited=$((waited + pause))
+  elapsed=$(($(date +%s) - started))
+  [ "$elapsed" -le "$waited" ] || waited=$elapsed
+  bound=$timeout
+  if [ -n "$known" ] && [ -z "$note$rows$conflict" ] && [ "$start_timeout" -lt "$bound" ]; then
+    bound=$start_timeout
+  fi
+  left=$((bound - waited))
+  [ "$pause" -le "$left" ] || pause=$left
+  if [ "$pause" -gt 0 ]; then
+    sleep "$pause"
+    waited=$((waited + pause))
+  fi
 done
