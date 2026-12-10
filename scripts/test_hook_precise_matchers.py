@@ -105,40 +105,22 @@ class PreciseMatcherTests(unittest.TestCase):
             with self.subTest(command=command):
                 self.assertNotEqual(self.decide(command, 'ship:driver').get('permissionDecision'), 'deny')
 
-    def test_11_graphql_thread_mutation_denies(self):
-        for agent_type in ('', 'ship:driver'):
-            with self.subTest(agent_type=agent_type):
-                self.assert_denied("gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:\"x\"})"
-                                   "{thread{isResolved}}}'", agent_type, 'Ship replies to and resolves review threads')
-
     def test_mutation_name_as_search_data(self):
         self.assert_allowed(r"rg -n 'resolveReviewThread\|gh.*api' thread_reply.py")
 
     def test_unparsed_shape_with_api_write_denies(self):
-        self.assert_denied('gh pr view 1 | sed -n 1p; gh api -X POST repos/o/r/issues/1/comments -f body=$B',
-                           start='Ship replies to and resolves review threads')
-
-    def test_fail_closed_1_unreadable_text_that_can_build_gh(self):
-        self.assert_denied("bash -c 'gh pr view 7'", start='Ship replies to and resolves review threads')
+        self.assert_denied('gh pr view 1 | sed -n 1p; gh api -X PUT "$ENDPOINT" --input ruleset.json',
+                           start='Ship guards repository ruleset writes.')
 
     def test_fail_closed_2_graphql_extra_query_or_mutation_field(self):
         for command in ("gh api graphql -f query='query{viewer{login}}' -f query='mutation{x}'",
                         "gh api graphql -f query='query($m:String){viewer{login}}' -f m='mutation{x}'"):
             with self.subTest(command=command):
-                self.assert_denied(command, 'ship:driver', 'Ship replies to and resolves review threads')
-
-    def test_fail_closed_5_program_running_reader_options(self):
-        for command in ("sed 's/x/resolveReviewThread/e' notes.txt", 'rg --pre=sh resolveReviewThread notes.txt',
-                        'sort --compress-program=sh resolveReviewThread', 'sort --compress-prog=sh resolveReviewThread',
-                        'git grep --open-f resolveReviewThread', 'git grep -nO resolveReviewThread',
-                        'rg -e -- --pre=sh resolveReviewThread notes.txt', 'git grep -e -- --open-f resolveReviewThread',
-                        'rg --hostname-bin=sh resolveReviewThread notes.txt'):
-            with self.subTest(command=command):
-                self.assert_denied(command, start='Ship replies to and resolves review threads')
+                self.assert_denied(command, 'ship:driver', 'Ship guards repository ruleset writes.')
 
     def test_fail_closed_review_round_two(self):
         self.assert_denied("gh api graphql -f query='query($id:ID!){node(id:$id){id}}' -F id=@notes.txt",
-                           'ship:driver', 'Ship replies to and resolves review threads')
+                           'ship:driver', 'Ship guards repository ruleset writes.')
 
     def test_listings_and_name_searches_of_the_home_folder_pass(self):
         self.assert_allowed('ls -la ~/.local/state')
@@ -165,17 +147,6 @@ class PreciseMatcherTests(unittest.TestCase):
                         'cd "$(git rev-parse --show-toplevel)" && cd backend && uv run pytest -q'):
             with self.subTest(command=command):
                 self.assert_allowed(command)
-
-    def test_git_config_from_the_environment_or_an_unknown_folder_denies(self):
-        self.assert_allowed('git -C / ls-remote --symref https://example.invalid/o/r.git HEAD')
-        for command in ('git -C ~ --config-env=core.pager=X log', 'GIT_CONFIG_GLOBAL=cfg git -C ~ status'):
-            with self.subTest(command=command):
-                self.assert_denied(command)
-        for command in ('git -C repo status', 'git -C ~ status -uall', 'git -C ~ log -1', 'git -C "$W" status',
-                        'git -C ~ -c credential.helper= status'):
-            with self.subTest(command=command):
-                self.assert_allowed(command)
-        self.assert_not_denied('git -C "$(cat name.txt)" grep --no-index x')
 
     def test_harmless_commands_main_allows_still_pass(self):
         for command in ('gh pr view "$(git branch --show-current)" --json state',

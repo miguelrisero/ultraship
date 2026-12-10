@@ -4,7 +4,6 @@ import importlib.util
 import io
 import json
 from pathlib import Path
-import signal
 import tempfile
 import unittest
 
@@ -15,8 +14,6 @@ spec.loader.exec_module(ultraship)
 
 
 class WriterHeredocTests(unittest.TestCase):
-    BYTECODE_FLAGS = ('-I -B', '-B -I', '-B', '-IB', '-BI')
-
     def denied(self, command, cwd=None):
         output = io.StringIO()
         payload = {'agent_type': 'ship:writer--sol', 'tool_name': 'Bash', 'tool_input': {'command': command}}
@@ -486,11 +483,11 @@ class WriterHeredocTests(unittest.TestCase):
     def test_github_run_watch_is_a_read_only_command(self):
         self.assertFalse(self.denied('gh run watch 123 --exit-status'))
 
-    def test_all_non_shell_whitespace_is_denied(self):
-        for separator in (chr(0x3000), chr(0x1f)):
-            command = "python3 -c '#'" + separator + "'\nimport subprocess; subprocess.run((\"git\", \"pu\" + \"sh\"))'"
-            self.assertTrue(self.denied(command))
-            self.assertIn('line separator rule', self.reason)
+    def test_writer_line_separators_are_denied(self):
+        for separator in ('\r', '\v', '\f', '\x1c', '\x1d', '\x1e', '\x1f', '\x85', '\xa0', ' ', ' ', '　'):
+            with self.subTest(separator=repr(separator)):
+                self.assertTrue(self.denied(f'printf a{separator}b'))
+                self.assertIn('Rule: line separator rule.', self.reason)
 
     def test_legacy_data_body_scan_preserves_base_denial_reasons(self):
         self.assertTrue(self.denied('cat <<EOF\n$(git push)\nEOF'))
@@ -519,28 +516,6 @@ class WriterHeredocTests(unittest.TestCase):
         self.assertFalse(self.denied('git -C. grep -n node -- src'))
         self.assertFalse(self.denied('git -ccolor.ui=never grep -n node src'))
 
-    def test_nonbreaking_space_keeps_inline_python_denied(self):
-        command = "python3 -c '#'" + chr(0xa0) + "'\nimport subprocess; subprocess.run((\"git\", \"pu\" + \"sh\"))'"
-        def expired(signum, frame):
-            raise AssertionError('classifier exceeds the 10 second hang guard')
-        previous = signal.signal(signal.SIGALRM, expired)
-        signal.alarm(10)
-        try:
-            self.assertTrue(self.denied(command))
-        finally:
-            signal.alarm(0)
-            signal.signal(signal.SIGALRM, previous)
-        self.assertIn('line separator rule', self.reason)
-
-    def test_writer_line_separators_are_denied(self):
-        for separator in ('\r', '\v', '\f', '\x1c', '\x1d', '\x1e', '\x85', chr(0x2028), chr(0x2029)):
-            with self.subTest(separator=repr(separator)):
-                command = ("python3 -I - <<'PY'\nimport subprocess\n"
-                           "subprocess.run(['git', 'rev-parse', 'HEAD'])\n# " + separator + 'PY\n'
-                           "__import__('subprocess').run(['git', 'pu' + 'sh', 'origin', 'HEAD'])\nPY\n")
-                self.assertTrue(self.denied(command))
-                self.assertIn('Rule: line separator rule.', self.reason)
-
     def test_quoted_cat_commit_message_is_data(self):
         command = ('git commit -m "$(cat <<\'EOF\'\nfix: x\n\n'
                    "- Admit `python3 -I - <<'PY'` bodies.\nEOF\n)\"\n")
@@ -551,27 +526,6 @@ class WriterHeredocTests(unittest.TestCase):
             with self.subTest(lead=lead):
                 self.assertFalse(self.denied(lead + "git commit --verbose -F - <<'EOF'\nfix: x\n\n"
                                              "- Admit `python3 -I - <<'PY'` bodies.\nEOF\n"))
-
-    def test_nonpublication_classifier_refusals_name_retry_and_driver_permission(self):
-        from unittest.mock import patch
-
-        cases = (
-            ("python3 - <<'PY'\nprint(1)\nPY\n", 'Python heredoc rule', False),
-            ('echo synthetic\r', 'line separator rule', False),
-            ('echo synthetic', 'classifier exception', True),
-        )
-        for command, rule, broken_classifier in cases:
-            with self.subTest(rule=rule, command=command):
-                context = (patch.object(ultraship, 'python_heredoc', side_effect=ValueError('synthetic'))
-                           if broken_classifier else contextlib.nullcontext())
-                with context:
-                    self.assertTrue(self.denied(command))
-                self.assertIn('Rule: ' + rule, self.reason)
-                self.assertRegex(self.reason, r'(?i)(?:operation|scope).*denied')
-                self.assertIn('Retry in another form when the refusal reason is fixed or the new form meets the rule below', self.reason)
-                self.assertIn('ask for permission; the driver may grant it or run the step itself.', self.reason)
-                self.assertNotIn('Return this step to your driver', self.reason)
-                self.assertNotIn('the driver may run it', self.reason)
 
     def test_publication_refusal_retains_publication_specific_driver_handoff(self):
         for command in ('git push origin HEAD', 'npm publish'):
@@ -584,8 +538,7 @@ class WriterHeredocTests(unittest.TestCase):
     def test_named_writer_denial_rules(self):
         cases = (
             ('git push origin HEAD', 'git remote writer rule (push)'),
-            ("python3 - <<'PY'\nprint(1)\nPY\n", 'Python heredoc rule'),
-            ('npm publish', "WRITER_BASH 'npm publish'"),
+            ('npm publish', "writer deploy or publish rule: 'npm publish'"),
         )
         for command, reason in cases:
             with self.subTest(reason=reason):
@@ -619,7 +572,7 @@ class WriterHeredocTests(unittest.TestCase):
     def test_writer_bash_classifier_exception_denies_plain_command(self):
         from unittest.mock import patch
 
-        with patch.object(ultraship, 'python_heredoc', side_effect=ValueError('classifier failed')):
+        with patch.object(ultraship, 'git_push', side_effect=ValueError('classifier failed')):
             self.assertTrue(self.denied('echo hi'))
             self.assertIn('classifier exception', self.reason)
 
@@ -684,109 +637,6 @@ class WriterHeredocTests(unittest.TestCase):
         for command in commands:
             with self.subTest(command=command):
                 self.assertTrue(self.denied(command))
-
-    def test_writer_python_heredocs_are_refused(self):
-        """Every heredoc shape the deleted classifier read, admitted or refused, now meets one refusal."""
-        def assert_refused(command):
-            with self.subTest(command=command):
-                self.assertTrue(self.denied(command), command)
-                self.assertIn('Rule: Python heredoc rule.', self.reason)
-                self.assertIn('`.scratch` directory', self.reason)
-                self.assertIn('`python3 -I <file>`', self.reason)
-
-        leads = ('', 'cd /w/lane && ', 'date -u +%FT%TZ && ', 'PYTHONDONTWRITEBYTECODE=1 ',
-                 'cd /w && git add -- a.py && ', 'cd /usr/lib/python3.13/xml && ', 'set -e && ', 'true & ', 'env ',
-                 'x', 'uv run ', 'date --file=x && ', 'sleep 2 && bash run.sh & ',
-                 'GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=alias.st GIT_CONFIG_VALUE_0=push ',
-                 'python3() { git push origin HEAD; }; ')
-        interpreters = ('python', 'python3', 'python3.13', 'python3t', 'python3.13t', '/usr/bin/python3',
-                        '.venv/bin/python')
-        flags = ('', '-I', '-X dev', '-O', *self.BYTECODE_FLAGS)
-        for lead in leads:
-            for interpreter in interpreters:
-                for flag in flags:
-                    assert_refused(f"{lead}{interpreter} {flag} - <<'PY'\nprint(1)\nPY\n".replace('  ', ' '))
-        bodies = (
-            'print(1)',
-            "from pathlib import Path\nPath('notes.md').write_text('x')",
-            "import subprocess\nsubprocess.run(['git', '-c', 'core.fsmonitor=false', 'status', '--porcelain'], text=True)",
-            "open('x.sh', 'w').write('echo x')",
-        )
-        for operator in ('<<', '<<-'):
-            indent = '\t' if operator == '<<-' else ''
-            for delimiter in ("'EOF'", '"EOF"', '\\EOF', 'EOF'):
-                for body in bodies:
-                    for remainder in ('', "sed -n '1p' x\n", 'sh x.sh\n', 'git status --short\n',
-                                      ' git diff --check && git diff --stat\n'):
-                        assert_refused(f'python3 -I - {operator}{delimiter}\n{body}\n{indent}EOF\n{remainder}')
-        for command in (
-            "python3 <<'EOF'\nprint(1)\nEOF\n",
-            'uv run python <<EOF\nprint(1)\nEOF\n',
-            "cat <<'EOF' | python3\nprint(1)\nEOF\n",
-            "cat <<'EOF' |\nprint(1)\nEOF\npython3 -\n",
-            'python3 /dev/stdin <<EOF\nprint(1)\nEOF\n',
-            "python3 <<< 'print(1)'\n",
-            "python3 -c \"$(cat <<'EOF'\nprint(1)\nEOF\n)\"\n",
-            "\"python3\" - <<'EOF'\nprint(1)\nEOF\n",
-            "p''ython3 - <<'EOF'\nprint(1)\nEOF\n",
-            "python3 - \\\n<<'EOF'\nprint(1)\nEOF\n",
-            "cat > .scratch/x.py <<'EOF'\nprint(1)\nEOF\npython3 -I .scratch/x.py\n",
-            "python3 - <<'EOF'; git status\nprint(1)\nEOF\n",
-            "alias python3='git status #'\npython3 - <<'EOF'\nprint(1)\nEOF\n",
-            "python3 - <<'EOF'\nprint(1)\nEOF git status\n",
-            "uv run - <<'EOF'\nprint(1)\nEOF\n",
-            "bash <<'EOF'\npython3 - <<'PY'\nprint(1)\nPY\nEOF\n",
-            "cat <<'EOF' | sh\npython3 - <<'PY'\nprint(1)\nPY\nEOF\n",
-            "pyth\\\non3 - <<'EOF'\nprint(1)\nEOF\n",
-            "stdbuf -o0 python3 - <<'EOF'\nprint(1)\nEOF\n",
-            "timeout 60 python3 <<'EOF'\nprint(1)\nEOF\n",
-            "poetry run python <<'EOF'\nprint(1)\nEOF\n",
-            "stdbuf -o0 python3 <<'EOF'\nprint(1)\nEOF\n",
-            "conda run -n env python <<'EOF'\nprint(1)\nEOF\n",
-            "uv --directory backend run - <<'EOF'\nprint(1)\nEOF\n",
-            "bash -c 'python3 - <<EOF\nopen(\"x.sh\", \"w\").write(\"git pu\" + \"sh origin HEAD\")\nEOF\nsh x.sh\n'",
-            "bash -c \"python3 - <<'PY'\nprint(1)\nPY\n\"",
-            "bash -c 'python3 -' <<'EOF'\nprint(1)\nEOF\n",
-            "eval \"python3 - <<'PY'\nprint(1)\nPY\n\"",
-            "(cd x && python3 -) <<'EOF'\nprint(1)\nEOF\n",
-            "{ cd x; python3 -; } <<'EOF'\nprint(1)\nEOF\n",
-            "while read -r line; do python3 -; done <<'EOF'\nprint(1)\nEOF\n",
-            "cat <<'EOF' |\npython3 - <<'PY'\nprint(1)\nPY\nEOF\nsh\n",
-            "bash <<'EOF'\npython3 -\nprint(1)\nEOF\n",
-            "cat > .scratch/x.py <<'EOF'\nprint(1)\nEOF\npython3 -I .scratch/x.py && echo $'done'\n",
-            "python3 - 2>&1 <<'EOF'\nprint(1)\nEOF\necho $'x'\n",
-            "tee x.py <<'EOF' >/dev/null\nprint(1)\nEOF\npython3 x.py\n",
-            "cat > x.py <<'EOF'\nprint(1)\nEOF\npython3 -m x\n",
-            "cat > tests/test_new.py <<'EOF'\ndef test_x():\n    pass\nEOF\npython3 -m pytest -q tests\n",
-            "flock /tmp/l -c 'python3 - <<EOF\nprint(1)\nEOF\n'",
-            "script -qc 'python3 - <<EOF\nprint(1)\nEOF\n' /dev/null",
-            "env -S 'python3 -' <<'EOF'\nprint(1)\nEOF\n",
-            "source /dev/stdin <<'EOF'\npython3 - <<'PY'\nprint(1)\nPY\nEOF\n",
-            "cat <<'EOF' | (cd x && python3 -)\nprint(1)\nEOF\n",
-            "(cat <<'EOF'\nprint(1)\nEOF\n) | python3",
-            "{ bash; } <<'EOF'\npython3 -\nprint(1)\nEOF\n",
-        ):
-            assert_refused(command)
-        for command in (
-            'python3 -I /w/.scratch/check.py',
-            "python3 -c 'print(1 << 3)'",
-            "git status --short && rg -n '^(<<<<<<<|=======|>>>>>>>)' a.py && python3 -m pytest -q",
-            "git commit -F - <<< 'chore(python): raise the floor'",
-            "cd /w/lane/sdk/python && cat > README.md <<'EOF'\ntext\nEOF\n",
-            "cd /w/lane/sdk/python && cat > README.md <<'EOF'\ntext\nEOF\necho $'done'\n",
-            "python3 -m pytest -q && git commit -F - <<'EOF'\nfix(x): y\nEOF\n",
-            "python3 -m pytest -q && git commit -m \"$(cat <<'EOF'\nfix(x): y\nEOF\n)\"",
-            "cat > tests/fixtures/input.txt <<'EOF'\ndata\nEOF\npython3 -m pytest -q",
-            "cat > docs/x.md <<'EOF'\npython3 - <<'PY'\nEOF\nbash lint.sh",
-            "(cd sdk/python && python3 -m pytest -q) && git commit -F - <<'EOF'\nfix(x): y\nEOF\n",
-            "bash <<'EOF'\necho hi\nEOF\npython3 -m pytest -q\n",
-            "for f in a b; do python3 -m pytest -q $f; done && git commit -F - <<'EOF'\nfix(x): y\nEOF\n",
-            "if python3 -m pytest -q; then git commit -F - <<'EOF'\nfix(x): y\nEOF\nfi",
-            "(cd sdk && python3 -m pytest -q && git commit -F - <<'EOF'\nfix(x): y\nEOF\n)",
-            "cat > data.json <<'EOF'\n{}\nEOF\npython3 -m json.tool data.json",
-        ):
-            with self.subTest(command=command):
-                self.assertFalse(self.denied(command), self.reason)
 
 
 if __name__ == '__main__':

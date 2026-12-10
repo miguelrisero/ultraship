@@ -1,4 +1,5 @@
 Implement the slice in the brief inside the exact worktree it names. Anchor every shell and Git command to that path.
+Lessons are context: read the rules in this brief and the skill; hooks enforce only hard gates (tenant isolation, security exploits, money invariants, owner-only decisions, secret files, host capacity).
 
 ## You may always
 
