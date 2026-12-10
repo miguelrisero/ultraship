@@ -1,6 +1,6 @@
 ---
 name: planner--opus
-description: Use as the first planner for plans that are neither important nor P0. Use for important and P0 plans when ship:planner--fable52 is unavailable.
+description: Opus planner for any plan class outside 08:00-20:00Z. Follow skills/ship/references/roster.md#peak-window-rule.
 model: claude-opus-5-5
 effort: xhigh
 tools: Read, Grep, Glob, LSP, mcp__fff__find_files, mcp__fff__grep, mcp__fff__multi_grep, WebFetch, WebSearch

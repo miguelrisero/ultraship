@@ -1,6 +1,6 @@
 ---
 name: reviewer--opus
-description: Slice review, finding selection, fix read, closing pass, deep review, simplify, light and high panel seat, and babysit breaker review at a frozen SHA.
+description: Completion-gate review of the exact pushed head; slice and verification review outside 08:00-20:00Z. Follow skills/ship/references/roster.md#peak-window-rule.
 model: claude-opus-5-5
 effort: xhigh
 tools: Read, Grep, Glob, LSP, WebFetch, WebSearch

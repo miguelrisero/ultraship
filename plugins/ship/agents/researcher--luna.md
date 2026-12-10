@@ -1,6 +1,6 @@
 ---
 name: researcher--luna
-description: Research scoped questions.
+description: Luna researcher for scoped questions inside 08:00-20:00Z. Follow skills/ship/references/roster.md#peak-window-rule.
 model: gpt-6-luna
 effort: medium
 tools: Read, Grep, Glob, LSP, mcp__fff__find_files, mcp__fff__grep, mcp__fff__multi_grep, WebFetch, WebSearch

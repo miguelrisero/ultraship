@@ -1,6 +1,6 @@
 ---
 name: reviewer--sol
-description: Fallback reviewer on GPT-6.2 Sol. Use only when ship:reviewer--opus or ship:reviewer--astra is unavailable.
+description: Slice and verification review inside 08:00-20:00Z; completion-gate review only when reviewer--opus is unavailable. Follow skills/ship/references/roster.md#peak-window-rule.
 model: gpt-6.2-sol
 effort: xhigh
 tools: Read, Grep, Glob, LSP, WebFetch, WebSearch

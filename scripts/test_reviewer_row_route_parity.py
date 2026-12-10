@@ -20,7 +20,7 @@ class AgentBodyTests(unittest.TestCase):
             ('writer', ('writer--sol', 'writer--opus', 'writer--fable52')),
             ('triage', ('triage--sol', 'triage--opus')),
             ('reviewer', ('reviewer--sol', 'reviewer--opus', 'reviewer--astra')),
-            ('panel-reviewer', ('reviewer--luna', 'reviewer--sonnet', 'reviewer--fable52', 'reviewer--opus-panel')),
+            ('panel-reviewer', ('reviewer--luna', 'reviewer--fable52', 'reviewer--opus-panel')),
         ):
             with self.subTest(reference=reference):
                 path = f'references/{reference}.md'
@@ -29,6 +29,9 @@ class AgentBodyTests(unittest.TestCase):
                     ([(agent, body(agent + '.md').removeprefix('\n').removesuffix('\n')) for agent in agents], (AGENTS.parent / path).is_file()),
                     ([(agent, line) for agent in agents], True),
                 )
+        self.assertEqual(body('reviewer--sonnet.md').strip(),
+                         'For a triage brief, read ${CLAUDE_PLUGIN_ROOT}/references/triage.md in full and follow it.\n'
+                         'For a review brief, read ${CLAUDE_PLUGIN_ROOT}/references/panel-reviewer.md in full and follow it.')
 
     def test_astra_keeps_read_only_tools_and_effort(self):
         fields = checks.frontmatter((AGENTS / 'reviewer--astra.md').read_text())

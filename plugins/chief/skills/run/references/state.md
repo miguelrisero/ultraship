@@ -26,6 +26,8 @@ Report the lane as blocked again only when the blocker changes.
 
 ## Continuation and waits
 
+Apply the [chief session model check](../SKILL.md#chief) before chief work on every timer or recovery wake.
+Put that check first in any brief that resumes chief work.
 Use the [native peer routing contract](dispatch.md#native-peer-routing-contract) and the shared owner-decision contract in the installed ship plugin at `skills/ship/references/owner-decisions.md`.
 Copy the routing contract into every timer, recovery, and replacement child brief before resuming work.
 Use native `SendMessage` or the native agent channel; a child without the tool returns reports to its parent for relay.

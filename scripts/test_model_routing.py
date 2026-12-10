@@ -1,4 +1,4 @@
-"""Required review and verifier seats use Opus with their explicit effort."""
+"""Ship routes use the roster and keep the required seats' model and effort pins."""
 from contextlib import contextmanager
 import importlib.util
 import os
@@ -46,49 +46,22 @@ class ImportantPlanningContractTests(unittest.TestCase):
 
     def test_planner_chains_start_and_end_by_plan_class(self):
         roster = (self.ship / 'skills/ship/references/roster.md').read_text()
-        rows = {}
-        for line in roster.splitlines():
-            if line.startswith('| `ship:planner--'):
-                seat, model, effort, _, fallback = (cell.strip() for cell in line.split('|')[1:-1])
-                rows[seat.removeprefix('`ship:').removesuffix('`')] = (model, effort, fallback)
-        for plan_class, expected in (
-            ('normal', ('planner--opus', 'planner--sol')),
-            ('important and P0', ('planner--fable52', 'planner--opus', 'planner--sol')),
-        ):
-            with self.subTest(plan_class=plan_class):
-                self.assertIn(f'Start {plan_class} plans with `ship:{expected[0]}`', self.plan)
-                chain = (expected[0], *re.findall(r'`(planner--[\w-]+)`', rows[expected[0]][2]))
-                self.assertEqual(len(chain), len(set(chain)), 'planner chain repeats a seat')
-                self.assertEqual(chain, expected)
-                for seat in chain:
-                    self.assertTrue((self.ship / 'agents' / (seat + '.md')).is_file(), seat)
-        self.assertEqual(rows['planner--fable52'][:2], ('`claude-fable-5-2`', 'xhigh'))
-        self.assertEqual(rows['planner--opus'], ('`claude-opus-5-5`', 'xhigh', '`planner--sol`'))
-        self.assertEqual(rows['planner--sol'][2], 'none')
-        self.assertIn('Select the plan class before each planning attempt. '
-                      'Within one attempt, stop at the first available seat or at the end of the chain, '
-                      'and never revisit a seat. A rework attempt starts again at the first seat of its class.', roster)
+        row, = (line for line in roster.splitlines() if line.startswith('| Planner '))
+        self.assertIn('Planner (normal, important, and P0)', row)
+        self.assertIn('[Neon planner](neon-seat.md#roles)', row)
+        self.assertIn('Try each seat once per attempt.', roster)
+        self.assertIn('Start a rework attempt with the chain for its dispatch time.', roster)
 
     def test_ship_selects_the_first_planner_by_plan_class(self):
-        self.assertIn('Start important and P0 plans with `ship:planner--fable52`, '
-                      'then follow the important planner chain in the [roster](roster.md).', self.plan)
-        self.assertIn('Dispatch `ship:planner--fable52` first for important planning.', self.gate)
-        self.assertIn('If Fable is unavailable, use `ship:planner--opus` next.', self.gate)
-        self.assertIn('Follow the important planner chain in the [roster](roster.md).', self.gate)
-        self.assertIn('Start normal plans with `ship:planner--opus`.', self.plan)
-        self.assertIn('Follow the normal planner chain in the [roster](roster.md).', self.plan)
+        self.assertIn('Select the planner with the [roster rule](roster.md#peak-window-rule).', self.plan)
+        self.assertNotIn('ship:planner--', self.plan)
         goal = (self.ship / 'skills/ship/references/goal.md').read_text()
-        self.assertIn('Start normal plans with ship:planner--opus.', goal)
-        self.assertIn('Use ship:writer--opus for code', goal)
-        self.assertIn('Start important and P0 plans with ship:planner--fable52.', goal)
-        fable = checks.frontmatter((self.ship / 'agents/planner--fable52.md').read_text())
-        self.assertTrue(fable['description'].startswith('First planner for important and P0 plans,'))
-        self.assertNotIn(': ', fable['description'])
+        self.assertIn('skills/ship/references/roster.md#peak-window-rule for seat selection and fallbacks.', goal)
+        self.assertNotIn('ship:planner--', goal)
 
     def test_planning_gate_applies_only_to_important_plans(self):
         self.assertIn('Apply the [important planning gate](#important-planning) only to important plans.', self.plan)
-        self.assertIn('P0 alone selects the Fable 5.2 planner chain. '
-                      'The gate applies only if the plan also qualifies as important.', self.gate)
+        self.assertIn('Use this route only for important planning', self.gate)
         goal = (self.ship / 'skills/ship/references/goal.md').read_text()
         self.assertIn('Apply the Ship important planning gate to important plans.', goal)
         skill = (self.ship / 'skills/ship/SKILL.md').read_text()
@@ -97,8 +70,8 @@ class ImportantPlanningContractTests(unittest.TestCase):
                       'results only for important plans, including in light mode.', completion)
 
     def test_driver_runs_refutation_before_fresh_confirmation_on_the_important_route(self):
-        self.assertRegex(self.gate, r'(?s)Dispatch one independent `ship:reviewer--astra`.*'
-                                    r'Start a fresh `ship:reviewer--opus` Agent')
+        self.assertRegex(self.gate, r'(?s)Dispatch one independent \[plan refuter\].*'
+                                    r'Start a fresh verification reviewer from the \[roster rule\]')
         self.assertIn('Use this route only for important planning', self.gate)
         self.assertIn('Light mode runs steps 1, 3, 5, 7, 9, 10, and 12.', self.pipeline)
         self.assertIn('Apply the [important planning gate](#important-planning) in either mode', self.pipeline)
@@ -162,7 +135,7 @@ class ImportantPlanningContractTests(unittest.TestCase):
     def test_both_rounds_preserve_dispatch_and_action_gates(self):
         for requirement in (
             'helper standing request', 'permitted paths and exclusions', 'security review triage',
-            'Leave `model` unset', 'existing roster fallback chains', 'execution admission',
+            'Leave `model` unset', '[roster](roster.md) for unavailable or ineligible seats', 'execution admission',
             'owner decisions', 'zero authority for implementation or publication',
         ):
             with self.subTest(requirement=requirement):
@@ -170,6 +143,85 @@ class ImportantPlanningContractTests(unittest.TestCase):
 
 
 class ModelRoutingTests(unittest.TestCase):
+    def test_peak_window_dispatch_chains(self):
+        ship = ROOT / 'plugins/ship'
+        roster = (ship / 'skills/ship/references/roster.md').read_text()
+        rule = roster.split('## Peak-window rule\n', 1)[1].split('\n## ', 1)[0]
+        header, separator, *rows = [line for line in rule.splitlines() if line.startswith('|')]
+        self.assertEqual(header, '| Role | In window | Outside window | Last fallback |')
+        self.assertEqual(separator, '|---|---|---|---|')
+        chains = {}
+        for row in rows:
+            role, inside, outside, last = (cell.strip() for cell in row.strip('|').split('|'))
+            self.assertNotIn(role, chains)
+            chains[role] = (inside, outside, last)
+            if role != 'Chief':
+                for seat in set(re.findall(r'`(?:ship:)?([\w-]+)`', inside + outside + last)):
+                    self.assertTrue((ship / 'agents' / f'{seat}.md').is_file(), seat)
+        self.assertEqual(chains, {
+            'Writer': ('`writer--sol`, `writer--opus`', '`writer--opus`, `writer--sol`',
+                       '[Neon writer](neon-seat.md#writer)'),
+            'Slice and verification reviewer': ('`reviewer--sol`, `reviewer--opus`',
+                                                '`reviewer--opus`, `reviewer--sol`', '`reviewer--sonnet`'),
+            'Deep review and simplify': ('`reviewer--sol`, `reviewer--opus`, `reviewer--sonnet`',
+                                         '`reviewer--opus`, `reviewer--sonnet`', '—'),
+            'Triage': ('`triage--sol`, `triage--opus`', '`triage--opus`, `triage--sol`', '`reviewer--sonnet`'),
+            'Planner (normal, important, and P0)': ('`planner--sol`, `planner--opus`',
+                                                  '`planner--opus`, `planner--sol`', '[Neon planner](neon-seat.md#roles)'),
+            'Researcher': ('`researcher--luna`, `researcher--opus`', '`researcher--opus`, `researcher--luna`',
+                           '`researcher--sonnet`'),
+            'Driver': ('`ship:driver`, `driver--sol`', '`ship:driver`, `driver--sol`', '—'),
+            'Chief': ('Launch with `claude-opus-5-5`', 'Launch with `claude-opus-5-5`', '—'),
+            'Completion-gate review (exact pushed head before merge)': (
+                '`reviewer--opus`, `reviewer--sol`', '`reviewer--opus`, `reviewer--sol`', '`reviewer--sonnet`'),
+        })
+        self.assertIn('Use the UTC time at dispatch. The peak window starts at 08:00Z and ends before 20:00Z.', rule)
+        self.assertIn('Use `driver--sol` only when `ship:driver` is unavailable.', rule)
+        self.assertIn('Use `planner--fable52`, `writer--fable52`, or `reviewer--fable52` only when the owner names Fable for that lane or brief.', rule)
+        self.assertIn('Start batch work (benchmarks, mutation batteries, eval cells) only from 20:00Z to before 07:00Z, '
+                      'unless it blocks an owner topic due today.', rule)
+        self.assertIn('Use `reviewer--sol` for the completion-gate review only when `reviewer--opus` is unavailable.', rule)
+        self.assertIn('Give every triage seat, including `reviewer--sonnet`, the '
+                      '[Babysit triage contract](../../babysit/SKILL.md#one-round) with per-item dispositions.', rule)
+        sonnet = (ship / 'agents/reviewer--sonnet.md').read_text()
+        self.assertIn('For a triage brief, read ${CLAUDE_PLUGIN_ROOT}/references/triage.md', sonnet)
+        chief_dir = ROOT / 'plugins/chief/skills/run'
+        chief = (chief_dir / 'SKILL.md').read_text().split('# Chief\n\n', 1)[1]
+        self.assertTrue(chief.startswith('Chiefs run on Opus. Check your session model first; if it is not claude-opus-5-5, '
+                                         'do no chief work: tell your superior and ask for a relaunch on claude-opus-5-5.'))
+        self.assertIn('Apply the [chief session model check](#chief) before every entry point.', chief)
+        state = (chief_dir / 'references/state.md').read_text()
+        self.assertIn('Apply the [chief session model check](../SKILL.md#chief) before chief work on every timer or recovery wake.', state)
+        admission = (ship / 'references/writer.md').read_text().split('### Execution admission and cleanup\n', 1)[1]
+        self.assertIn('Apply the batch start window in the [roster rule](../skills/ship/references/roster.md#peak-window-rule), '
+                      'including to runs with a GO.', admission.split('\n### ', 1)[0])
+        review = (ship / 'skills/review/SKILL.md').read_text()
+        self.assertIn('Use the deep review and simplify chain in the [roster rule](../ship/references/roster.md#peak-window-rule) '
+                      'for both modes.', review)
+
+    def test_completion_gate_requires_its_own_exact_head_review(self):
+        ship = ROOT / 'plugins/ship'
+        skill = (ship / 'skills/ship/SKILL.md').read_text()
+        gate = skill.split('### Completion-gate review\n', 1)[1].split('\n## ', 1)[0]
+        for requirement in (
+            'a `completion-gate` review of the exact current pushed head',
+            'If that head lacks an `approve` verdict, dispatch an independent reviewer from the '
+            '[completion-gate chain](references/roster.md#peak-window-rule) when a seat is available.',
+            "Set the brief's review role to `completion-gate` and include the exact pushed head SHA.",
+            'Record the `completion-gate` role, agent type and ID, exact head SHA, and verdict on the run board.',
+            'Record `approve` or `block` as a verdict only when the reviewer covers the full scope and gives a decision on the head.',
+            'After a `block`, record evidence on the run board that fixes or refutes each finding, then dispatch the review again on the same head with that evidence in the brief.',
+            'Record a missing verdict, provider error, or timeout as an incomplete attempt without a verdict.',
+            'Dispatch again on the same head when a seat is available after an incomplete attempt.',
+            'A slice review never satisfies this gate, even at the same SHA.',
+            'Require an `approve` verdict before merge.',
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertIn(requirement, gate)
+        pipeline = (ship / 'skills/ship/references/pipeline.md').read_text()
+        closing = pipeline.split('## 11. Closing pass\n', 1)[1].split('\n## ', 1)[0]
+        self.assertIn('[completion-gate review](../SKILL.md#completion-gate-review) on the exact pushed head', closing)
+
     def test_writer_and_planner_use_only_admitted_fallbacks(self):
         ship = ROOT / 'plugins/ship'
         for seat in ('writer--sonnet', 'planner--sonnet'):
@@ -177,14 +229,15 @@ class ModelRoutingTests(unittest.TestCase):
                 self.assertFalse((ship / 'agents' / (seat + '.md')).exists())
         skill_dir = ship / 'skills/ship'
         roster = (skill_dir / 'references/roster.md').read_text()
-        neon = 'the [Neon writer](neon-seat.md#writer)'
-        for seat, fallback in (('writer--opus', '`writer--sol`, then ' + neon), ('writer--sol', neon),
-                               ('writer--fable52', '`writer--opus`, then `writer--sol`, then ' + neon)):
-            with self.subTest(seat=seat):
-                row, = (line for line in roster.splitlines() if line.startswith(f'| `ship:{seat}` |'))
-                self.assertEqual(row.split('|')[-2].strip(), fallback)
-                if seat == 'writer--fable52':
-                    self.assertIn('only when the brief or the owner names Fable 5.2', row)
+        self.assertIn('If an owner-selected Fable seat is unavailable, use the applicable chain.', roster)
+        for role in ('writer', 'planner'):
+            for variant in ('opus', 'sol', 'fable52'):
+                with self.subTest(role=role, variant=variant):
+                    seat = f'{role}--{variant}'
+                    row, = (line for line in roster.splitlines() if line.startswith(f'| `ship:{seat}` |'))
+                    self.assertEqual(row.split('|')[-2].strip(), '—')
+                    desc = checks.frontmatter((ship / 'agents' / (seat + '.md')).read_text())['description']
+                    self.assertIn('skills/ship/references/roster.md#peak-window-rule', desc)
         # A 1-hour write costs 2x against 1.25x: it pays only where resume rewrites pass about 40% of a seat's writes.
         for name in ('driver', 'writer--fable52'):
             self.assertRegex((ship / 'agents' / (name + '.md')).read_text(), r'(?m)^experimental:\n  cacheTtl: 1h$')
@@ -198,20 +251,19 @@ class ModelRoutingTests(unittest.TestCase):
         writer, base = ((ship / 'agents' / (name + '.md')).read_text() for name in ('writer--sol', 'writer--opus'))
         fields, base_fields = checks.frontmatter(writer), checks.frontmatter(base)
         self.assertEqual(fields['name'], 'writer--sol')
-        self.assertIn('ship:writer--opus', fields['description'])
         self.assertEqual(checks.inspect_text(writer, ship / 'agents/writer--sol.md'), [])
         own = {'name', 'description', 'model', 'effort'}
         self.assertEqual({k: v for k, v in fields.items() if k not in own},
                          {k: v for k, v in base_fields.items() if k not in own})
         hold = 'If all admitted writer or planner seats are unavailable, retain the task as pending and report the missing seat.'
         self.assertIn(hold, roster)
-        self.assertIn(hold, (skill_dir / 'SKILL.md').read_text())
+        self.assertIn('[roster rule](references/roster.md#peak-window-rule)', (skill_dir / 'SKILL.md').read_text())
         route = (skill_dir / 'references/neon-seat.md').read_text().split('## Writer\n', 1)[1].split('\n## ', 1)[0]
         self.assertEqual(route.split('```bash\n', 1)[1].split('\n', 1)[0].strip(),
                          'AGY_SEAT_WRITE=1 AGY_SEAT_TIMEOUT=1800 bash <wrapper> <workspace-root> <worktree-root> '
                          'gemini-4-neon-xhigh "$(cat <brief-file>)" <slice-path>...')
         self.assertIn('Never add `--dangerously-skip-permissions`, `--add-dir`, a `--settings` permission rule or a saved allow rule.', route)
-        self.assertIn('Apply the [roster](../ship/references/roster.md) when the writer is unavailable.',
+        self.assertIn('to a writer from the [roster rule](../ship/references/roster.md#peak-window-rule).',
                       (ship / 'skills/babysit/SKILL.md').read_text())
 
     def test_astra_and_luna_reviewer_names_pin_their_declared_models(self):
@@ -246,11 +298,33 @@ class ModelRoutingTests(unittest.TestCase):
             ('verifier--opus', 'Billing and authorization', 'verifier--astra'),
         ):
             self.assertIn(f'| `ship:{seat}` | `claude-opus-5-5` | xhigh | {use} | `{fallback}` |', roster)
-        self.assertIn('| `ship:reviewer--opus` | `claude-opus-5-5` | xhigh | Slice review, fix read, closing pass, '
-                      'selection, light and high panels, babysit breaker; deep review, simplify | '
-                      '`reviewer--sol`, then `reviewer--sonnet`; deep review and simplify: `reviewer--sonnet` |', roster)
-        self.assertIn('| `ship:triage--opus` | `claude-opus-5-5` | xhigh | Babysit triage | '
-                      '`triage--sol`, then `reviewer--sonnet` |', roster)
+        self.assertIn('| `ship:reviewer--opus` | `claude-opus-5-5` | xhigh | Review, including the completion gate; '
+                      'light and high panels | `reviewer--sol`, then `reviewer--sonnet` |', roster)
+        self.assertIn('| `ship:triage--opus` | `claude-opus-5-5` | xhigh | Babysit triage | — |', roster)
+        self.assertIn('Use `reviewer--astra` for plan refutation.', roster)
+        for seat, trigger in (
+            ('reviewer--opus', 'Completion-gate review of the exact pushed head; slice and verification review outside 08:00-20:00Z.'),
+            ('reviewer--sol', 'Slice and verification review inside 08:00-20:00Z; completion-gate review only when reviewer--opus is unavailable.'),
+        ):
+            with self.subTest(seat=seat):
+                path = agents / f'{seat}.md'
+                text = path.read_text()
+                self.assertTrue(checks.frontmatter(text)['description'].startswith(trigger))
+                self.assertEqual(checks.inspect_text(text, path), [])
+        for role, peak in (('writer', 'sol'), ('planner', 'sol'), ('triage', 'sol'), ('researcher', 'luna')):
+            for variant, window in ((peak, 'inside'), ('opus', 'outside')):
+                with self.subTest(role=role, variant=variant):
+                    path = agents / f'{role}--{variant}.md'
+                    self.assertIn(f'{window} 08:00-20:00Z', checks.frontmatter(path.read_text())['description'])
+        for role, variants in (('reviewer', ('sol', 'opus', 'sonnet', 'fable52')),
+                               ('triage', ('sol', 'opus')),
+                               ('researcher', ('luna', 'opus', 'sonnet')),
+                               ('driver', ('sol',))):
+            for variant in variants:
+                with self.subTest(role=role, variant=variant):
+                    path = agents / f'{role}--{variant}.md'
+                    self.assertIn('skills/ship/references/roster.md#peak-window-rule',
+                                  checks.frontmatter(path.read_text())['description'])
         for fallback, primary in (('reviewer--astra', 'reviewer--opus-panel'),
                                   ('verifier--astra', 'verifier--opus')):
             fields = checks.frontmatter((agents / (fallback + '.md')).read_text())
@@ -267,9 +341,6 @@ class ModelRoutingTests(unittest.TestCase):
                 self.assertEqual(checks.inspect_text(path.read_text(), path), [])
         driver = checks.frontmatter((ROOT / 'plugins/ship/agents/driver.md').read_text())
         self.assertEqual((driver['model'], driver['effort']), ('claude-opus-5-5', 'xhigh'))
-        low = checks.frontmatter((ROOT / 'plugins/ship/agents/driver--sol.md').read_text())
-        self.assertEqual((low['model'], low['effort']), ('gpt-6.2-sol', 'xhigh'))
-        self.assertIn('low', low['description'])
         for path in (ROOT / 'plugins/ship/agents').glob('*.md'):
             self.assertNotEqual(checks.frontmatter(path.read_text()).get('model', 'inherit'), 'inherit', path.name)
         with packaging_git_context():
@@ -278,6 +349,8 @@ class ModelRoutingTests(unittest.TestCase):
     def test_panel_routes_keep_three_seats_and_count_astra_once_on_fallback(self):
         panel_dir = ROOT / 'plugins/ship/skills/panel'
         panels = (panel_dir / 'references/panels.md').read_text()
+        roster = (ROOT / 'plugins/ship/skills/ship/references/roster.md').read_text()
+        panel_seats = roster.split('## Panel seats\n', 1)[1].split('\n## ', 1)[0]
         for tier, seats in (
             ('light', ('reviewer--luna', 'reviewer--astra', 'reviewer--opus')),
             ('design', ('reviewer--astra', 'reviewer--opus-panel', 'reviewer--luna')),
@@ -286,8 +359,10 @@ class ModelRoutingTests(unittest.TestCase):
         ):
             label = f'`{tier}`' + (' (default)' if tier == 'high' else '')
             routes = ', '.join(f'`{seat}`' for seat in seats)
-            self.assertIn(f'| {label} | {routes} |', panels)
-        self.assertIn('`reviewer--astra` takes the seat', panels)
+            self.assertIn(f'| {label} | {routes} |', panel_seats)
+        self.assertIn('[panel seats](../../ship/references/roster.md#panel-seats)', panels)
+        self.assertIn('`reviewer--astra` |', next(line for line in roster.splitlines()
+                                                 if line.startswith('| `ship:reviewer--opus-panel` |')))
         self.assertIn('the panel counts one Astra seat and is incomplete', panels)
         self.assertIn('Anthropic (`opus`, `opus-panel`, `sonnet`, `fable52`)', panels)
         skill = (panel_dir / 'SKILL.md').read_text()

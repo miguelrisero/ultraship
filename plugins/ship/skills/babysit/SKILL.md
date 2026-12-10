@@ -66,8 +66,8 @@ Require green CI and all merge gates on the pushed head before `/merge`.
    Save each thread read to `<run-scratch>/threads/<thread-id>.json`, and list that path under Readable files too.
    Save a [Better Review fallback](#better-review) comment to `<run-scratch>/fallback/<comment-id>.md`, and list that path under Readable files too. Each of its findings is one item for triage and the fix round.
    Collect [Prelint decisions](#prelint-decisions) separately as advisory evidence.
-4. **Triage.** Give the failures, threads and fallback findings to `ship:triage--opus`. It returns `real`, `false-positive`, `duplicate`, `already-fixed`, or blocked scope for each item, with evidence. Label the Prelint evidence and outcomes as separate advisory items in the brief.
-5. **Fix.** Collect every failing check, every unresolved thread and every fallback finding before the fix. Send all `real` items from those sources to `ship:writer--opus` as one batch. Apply the [roster](../ship/references/roster.md) when the writer is unavailable. Rerun the affected tests, unless the brief bans local test execution or the test runs only in CI; then CI reruns them. Get one independent review of the fix head. Push once for the round. Never push a partial batch.
+4. **Triage.** Give the failures, threads and fallback findings to a triage agent from the [roster rule](../ship/references/roster.md#peak-window-rule). It returns `real`, `false-positive`, `duplicate`, `already-fixed`, or blocked scope for each item, with evidence. Label the Prelint evidence and outcomes as separate advisory items in the brief.
+5. **Fix.** Collect every failing check, every unresolved thread and every fallback finding before the fix. Send all `real` items as one batch to a writer from the [roster rule](../ship/references/roster.md#peak-window-rule). Rerun the affected tests, unless the brief bans local test execution or the test runs only in CI; then CI reruns them. Get one independent fix-head review from the [roster rule](../ship/references/roster.md#peak-window-rule). Push once for the round. Never push a partial batch.
 6. **Answer every thread.** Reply with the fix commit or the refuting evidence, then resolve the thread.
    Take each thread ID only from `threads.sh` output for this PR; never build or guess one.
    Save the reply as a UTF-8 file under `.scratch/` in the physical current directory or under `../.scratch/`.
@@ -88,16 +88,18 @@ Require green CI and all merge gates on the pushed head before `/merge`.
   One exception to the rule above: the Better Review reconciler covers only `patricia-monorepo`. In another repository, when the final head after the last push has no `better-review/review` check and admission skipped it with `commit-storm-active`, post one trigger for that head. The `Admit review before application build` job of the `automatic-review.yml` run in `bettergroupinc/better-review` shows that reason as a notice.
   Read the UTC trigger time before each trigger or rerun using the [Better Review wait procedure](../ship/references/ci-and-locks.md#github-quota). Pass `--after <trigger time>` on every wait after that trigger or rerun.
 - Run budget. A PR gets at most 2 Better Review runs. Better Review cannot count earlier runs, so the lane counts them. Record each `better-review/review` check on the run board with its URL, head and trigger. Post no trigger on a PR that already has 2 runs. Where a push starts a run automatically, the budget counts only the runs that the lane requests; record the automatic runs on the board without counting them.
-- First request. Close everything in one run. Request run 1 only when the PR is complete: every planned change is pushed, required CI is green on the exact head, an independent `ship:reviewer--opus` review covers that head, and every human thread is resolved.
+- First request. Close everything in one run. Request run 1 only when every planned change is pushed and required CI is green on the exact head.
+  Apply the [completion-gate review](../ship/SKILL.md#completion-gate-review) procedure to that head.
+  Require a passing review for that role. Resolve every human thread before you request run 1.
 - Run 2. Triage every run 1 finding, fix all real items in one batch, and push once. Request run 2 only when run 1 found a real P0 or P1, or when the fix touches money, auth, tenant isolation or a migration.
 - Coverage is a `better-review/review` check with conclusion `success` on the current head. A `neutral` conclusion is not coverage; within the run budget, trigger a new run when the head did not move, and wait for it with `--after <trigger time>`.
-- Budget coverage. After run 1, when the lane spends no further run, a `success` check on an ancestor `R` covers the current head. `R` must be a head of this PR that the run board records. Coverage also needs one of these: an equal tree, an equal PR patch, or a `ship:reviewer--opus` read of `R..HEAD` posted as the infrastructure fallback below defines.
+- Budget coverage. After run 1, when the lane spends no further run, a `success` check on an ancestor `R` covers the current head. `R` must be a head of this PR that the run board records. Coverage also needs one of these: an equal tree, an equal PR patch, or a verification read of `R..HEAD` posted as the infrastructure fallback below defines.
 - Infrastructure fallback. The CoC decided this rule on 2026-12-05 under the CoC CI/CD and tooling grant.
   - When it applies: the latest `better-review/review` check on the current head has completed with conclusion `failure`, `timed_out`, `cancelled` or `action_required`. Its summary or log names a credential, quota, runner or timeout failure and lists no findings.
   - An attempt with one of those conclusions that reports it ended incomplete, with no findings and no named cause, also counts. It counts only after the driver reruns the Better Review dispatch job once on the same head, waits with `--after <trigger time>`, and the rerun again ends incomplete with no findings and no named cause. When the rerun starts a second review, record the `better-review/review` check URL of both attempts with the fallback.
   - Better Review deduplicates dispatches by repository, PR and head, so the rerun can succeed without starting a second review. That deduplicated rerun counts as the second incomplete attempt. It counts only when the dispatch log reports the deduplication, or when no new `better-review/review` check appears on the head within the 25-minute custody window after the rerun. In both cases the next snapshot still shows the incomplete check as the latest `better-review/review` check on the head. For a deduplicated rerun, record the dispatch job URL of both attempts and the incomplete check URL with the fallback.
   - It never applies to a `neutral`, `skipped`, queued or in-progress check, or to a check still in progress when the 25-minute custody window expires. It never applies to a PR whose diff changes the Better Review workflow or its configuration. Any Better Review run on that head that produced findings rules it out; require a `success` run.
-  - Coverage: the driver dispatches one `ship:reviewer--opus` seat, or `ship:reviewer--sol` when Opus is unavailable, that differs from the PR author and every writer. The seat reviews the full PR diff from the merge base to that head.
+  - Coverage: use the [roster rule](../ship/references/roster.md#peak-window-rule) to select one reviewer independent of the PR author and every writer. When the same review covers the completion gate, dispatch and record it under [Completion-gate review](../ship/SKILL.md#completion-gate-review). The seat reviews the full PR diff from the merge base to that head.
   - The seat covers correctness, security, tenancy, tests, and contract or migration drift. For each area it names its findings or states `none`.
   - The driver posts the seat's result verbatim as one PR comment. The comment names the full head SHA, the seat, its agent ID and the failed check.
   - The driver records the seat, the head and the comment URL on the run board, or in the run's scratch log in a direct invocation.
@@ -140,10 +142,13 @@ Never use a path grep to find migration conflicts.
 ## Breaker
 
 - Target 6 pushes or fewer per PR.
-- When the same failure signature repeats twice, dispatch `ship:reviewer--opus` on the failures, the threads, and the fix history. Follow its root-cause plan in the next round.
+- When the same failure signature repeats twice, dispatch a verification reviewer from the [roster rule](../ship/references/roster.md#peak-window-rule). Give it the failures, the threads, and the fix history. Follow its root-cause plan in the next round.
 - At round 5, stop for a chief review. Send the chief, or the user when no chief runs, the open failures and threads, each with its link, the fix history, and the next action. Resume only with the chief's plan.
 
 ## Done
+
+Apply the [completion-gate review](../ship/SKILL.md#completion-gate-review) procedure to the current pushed head.
+Require a passing review for that role before merge.
 
 Post `/merge` only on a ready PR whose required checks are green at the exact current head; GitHub branch protection and the merge queue refuse a red merge.
 

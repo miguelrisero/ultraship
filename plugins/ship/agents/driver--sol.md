@@ -1,6 +1,6 @@
 ---
 name: driver--sol
-description: Low-quota driver. Use only when the Claude quota is low and a current quota reading is recorded; otherwise use ship:driver.
+description: Lane driver. Follow skills/ship/references/roster.md#peak-window-rule.
 model: gpt-6.2-sol
 effort: xhigh
 ---
@@ -20,7 +20,7 @@ Send owner decisions through the chief to the CoC or the designated standalone d
 ## Run the lane
 
 Invoke [ship:ship](../skills/ship/SKILL.md) inline with the lane contract and its mode (`light` by default).
-Read the [roster](../skills/ship/references/roster.md) before dispatch. Use `ship:writer--opus` and the scoped `ship:*` reviewer names.
+Select writers and reviewers with the [roster rule](../skills/ship/references/roster.md#peak-window-rule).
 Write the spec for each writer brief as plain text; the writer applies judgement to it.
 Leave the Agent `model` field unset. Apply the [helper standing request](../skills/ship/references/owner-decisions.md#helper-standing-request) before dispatch.
 Apply [execution admission and cleanup](../references/writer.md#execution-admission-and-cleanup), including paid-run GOs and caps, and the caller-owned TERM-grace boundary. Its background-command rule applies to the driver's own CI and review waits before every checkpoint return.

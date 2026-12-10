@@ -1,6 +1,6 @@
 ---
 name: review
-description: Review a diff, PR, branch, or path for verified, actionable bugs, or run the simplify pass with four Opus lenses. Use for an explicit review request or the ship pipeline review steps.
+description: Review a diff, PR, branch, or path for verified, actionable bugs, or run the simplify pass with four lenses. Use for an explicit review request or the ship pipeline review steps.
 argument-hint: "[simplify] [--fix] [<PR|branch|path>]"
 allowed-tools: Read, Grep, Glob, LSP, Agent, SendMessage, Bash(git:*), Bash(gh:*), ReportFindings
 ---
@@ -12,7 +12,7 @@ Return verified, actionable findings for the exact target at a frozen SHA. Defau
 ## Modes
 
 - Default: correctness review over every lens in [scope and coverage](references/review.md).
-- `simplify`: behavior-preserving cleanup only. Run four `ship:reviewer--opus` seats, one per lens: reuse, simplification, efficiency, altitude.
+- `simplify`: behavior-preserving cleanup only. Run four reviewers from the dispatch chain below, one per lens: reuse, simplification, efficiency, altitude.
 - `--fix`: after the report, apply validated findings locally. It grants no commit, push, merge, or production permission.
 
 ## Boundaries
@@ -43,10 +43,11 @@ Copy the `Readable files` field and safety sentences of the [brief safety block]
 A reviewer reports a refused call as blocked scope and continues other permitted scope.
 [Loaded instructions and refusals](../ship/references/owner-decisions.md#loaded-instructions-and-refusals) sets the retry rule and the ask-your-superior rule.
 
-- For broad discovery, use `ship:researcher--opus`.
-- Split the diff into bounded slices. Give each slice to a `ship:reviewer--opus` seat with the scope, SHA, evidence, reference path, and read-only boundary. Cover every applicable lens; combine related lenses.
-- Leave the Agent `model` field unset. On an unavailable seat, use the fallback chain in `${CLAUDE_PLUGIN_ROOT}/skills/ship/references/roster.md`.
-- Send all candidates, with their evidence, to one `ship:reviewer--opus` verification pass. It returns `CONFIRMED`, `PLAUSIBLE`, or `REFUTED` for each, per the verification rules in the reference.
+- Use the deep review and simplify chain in the [roster rule](../ship/references/roster.md#peak-window-rule) for both modes.
+- Use the roster rule to select researchers.
+- Use a researcher for broad discovery.
+- Split the diff into bounded slices. Give each slice reviewer the scope, SHA, evidence, reference path, and read-only boundary. Cover every applicable lens; combine related lenses.
+- Send all candidates, with their evidence, to one verification reviewer. It returns `CONFIRMED`, `PLAUSIBLE`, or `REFUTED` for each, per the verification rules in the reference.
 - Record requested agents, substitutions, and unavailable seats.
 - Copy [security review triage](../ship/references/pipeline.md#security-review-triage) into each seat and verification brief.
 
