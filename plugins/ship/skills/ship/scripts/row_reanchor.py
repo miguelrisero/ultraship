@@ -436,9 +436,9 @@ def adapt_packet(path, digest, row_file, row_id):
 def adapt_need(row, fields, base, head):
     """Admit the adapt route for any packet that writes more than the plain re-anchor route would.
 
-    The same-mutant derivation refuses because the site is gone, moved or rewritten; or the packet changes the derived
-    pair, for example a new `new` at an unchanged site; or it repeats the pair and changes the designated test, failure
-    text or claim. Return whether the mutant is unchanged. Compare with the base row, so a rerun after the committed
+    The same-mutant derivation refuses because the site is gone, moved or rewritten; or the packet writes another
+    mutant, for example a new `new` at an unchanged site; or it writes the same mutant and changes the designated test,
+    failure text or claim. Return whether the mutant is unchanged. Compare with the base row, so a rerun after the committed
     write admits.
     """
     try:
@@ -449,7 +449,8 @@ def adapt_need(row, fields, base, head):
         if str(error) in ADAPT_NEEDS:
             return False
         raise
-    if (fields['old'], fields['new']) != pair:
+    # Compare the mutated head texts: a smaller pair can write the same mutant as the derived pair.
+    if head.replace(fields['old'], fields['new'], 1) != head.replace(*pair, 1):
         return False
     require(any(key in fields and fields[key] != row.get(key) for key in ('test', 'failure_contains', 'claim'))
             and ('expect' not in fields or fields['expect'] == row.get('expect')),

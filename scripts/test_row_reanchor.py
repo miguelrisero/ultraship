@@ -1448,7 +1448,8 @@ class ToolTests(unittest.TestCase):
     def test_adapt_refuses_a_re_anchoring_mutant_unless_the_packet_repeats_the_pair_and_changes_the_test(self):
         self.setup_adapt('start()\nguard(x)\nend()\nadded()\n')
         pair = {'id': 'target', 'old': self.old, 'new': self.new}
-        for entry in (pair, {**pair, 'test': 'test_subject'}, {**pair, 'test': 'test_renamed', 'expect': 2}):
+        for entry in (pair, {**pair, 'test': 'test_subject'}, {**pair, 'test': 'test_renamed', 'expect': 2},
+                      {'id': 'target', 'old': 'guard(x)\n', 'new': ''}):  # a smaller pair for the same mutant
             with self.subTest(entry=entry):
                 self.invoke(2, 'the same mutant re-anchors at head; use the plain re-anchor route',
                             **self.freeze_adapt([entry]))
@@ -1456,13 +1457,15 @@ class ToolTests(unittest.TestCase):
     def test_adapt_writes_a_new_mutant_at_an_unchanged_site(self):
         # A change elsewhere can make the base mutant crash where its site still re-anchors unchanged.
         self.setup_adapt('start()\nguard(x)\nend()\nadded()\n')
-        for entry in ({'id': 'target', 'old': self.old, 'new': 'start()\nguard(y)\nend()\n'},
-                      {'id': 'target', 'old': 'guard(x)\n', 'new': 'guard(y)\n', 'test': 'test_renamed'}):
+        for entry, unchanged in (({'id': 'target', 'old': self.old, 'new': 'start()\nguard(y)\nend()\n'}, 'false'),
+                                 ({'id': 'target', 'old': 'guard(x)\n', 'new': 'guard(y)\n', 'test': 'test_renamed'},
+                                  'false'),
+                                 ({'id': 'target', 'old': 'guard(x)\n', 'new': '', 'test': 'test_renamed'}, 'true')):
             with self.subTest(entry=entry):
                 before, output = self.invoke(**self.freeze_adapt([entry]))
                 self.assert_only_target_changed(before, self.row.read_bytes())
                 self.assertEqual((self.target_row()['old'], self.target_row()['new']), (entry['old'], entry['new']))
-                self.assertIn('mutant_unchanged=false', output.splitlines())
+                self.assertIn('mutant_unchanged=' + unchanged, output.splitlines())
                 self.row.write_bytes(before)
 
     def test_adapt_carries_a_deletion_mutant_when_only_the_test_changes(self):
