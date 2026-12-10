@@ -116,7 +116,7 @@ For each slice, in order:
 1. Dispatch `writer--opus` with the driver's spec (Opus-written; `driver--sol` writes it at low Claude quota), the worktree, base SHA, tests, and commit authority.
 2. Confirm the tests pass on the writer's head. When the brief bans local test execution, the writer runs no tests and CI or the coordinator's gated run proves them instead.
 3. Dispatch `reviewer--opus` on the slice diff at that SHA, with `reviewer--sol` as fallback.
-4. Send real P0 and P1 findings back to the same writer. Commit the fixed slice.
+4. Send real P0 and P1 findings to the slice's writer under the [writer continuation rule](../SKILL.md#roles). Commit the fixed slice.
 
 ## 4. High panel
 
