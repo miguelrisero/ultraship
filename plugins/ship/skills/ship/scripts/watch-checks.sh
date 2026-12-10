@@ -20,11 +20,13 @@ interval=300
 waited=0
 started="$(date +%s)"
 reader=(python3 "$(dirname -- "${BASH_SOURCE[0]}")/pr_state.py")
+state_py="${reader[1]}"
 [ -z "${PR_STATE_CMD:-}" ] || reader=("$PR_STATE_CMD")
 
 err="$(mktemp)"
 skips="$(mktemp)"
-trap 'rm -f "$err" "$skips"' EXIT
+workflow_cache="$(mktemp)"
+trap 'rm -f "$err" "$skips" "$workflow_cache"' EXIT
 reason() {
   local line
   line="$(head -n 1 "$err")"
@@ -39,21 +41,30 @@ unignored() {
   done
 }
 # Print the snapshot on stdin as one PR line (fields joined by \x1f, so an empty field keeps its place),
-# then one tab-separated line per check: bucket, name, link, isRequired, runId, runCreatedAt, conclusion.
+# then one tab-separated line per check: bucket, name, link, isRequired, runId, runCreatedAt, draft-dependent skip.
 # The PR line ends with two space-separated lists of run IDs: the check suites that failed at startup
 # ("?" for no run), and the unfinished check suites of a workflow run.
 table() {
   python3 -I -c '
-import json, sys
+import json, runpy, sys
+from pathlib import Path
 s = json.load(sys.stdin)
+cache_path = Path(sys.argv[2])
+bad = set()
+if not s["isDraft"] and s["readyAt"] and any(c["conclusion"] == "SKIPPED" for c in s["checks"]):
+    cached = cache_path.read_text()
+    cache = json.loads(cached) if cached else {}
+    bad = runpy.run_path(sys.argv[1])["draft_skips"](s, cache)
+    cache_path.write_text(json.dumps(cache))
 startup = " ".join(str(u["runId"] or "?") for u in s["suites"] if u["conclusion"] == "STARTUP_FAILURE")
 unfinished = " ".join(str(u["runId"]) for u in s["suites"] if u["runId"] and u["status"] != "COMPLETED")
 print("\x1f".join(["/".join(s["url"].split("/")[3:5]), s["baseRefName"], s["headRefOid"], str(s["isDraft"]).lower(),
                    s["mergeable"] or "", s["mergeStateStatus"] or "", s["readyAt"] or "", startup, unfinished]))
 for c in s["checks"]:
-    print("\t".join("" if c[k] is None else str(c[k])
-                    for k in ("bucket", "name", "link", "isRequired", "runId", "runCreatedAt", "conclusion")))
-'
+    fields = ["" if c[k] is None else str(c[k])
+              for k in ("bucket", "name", "link", "isRequired", "runId", "runCreatedAt")]
+    print("\t".join(fields + ["True" if str(c["runId"]) in bad else ""]))
+' "$state_py" "$workflow_cache"
 }
 
 good=
@@ -119,8 +130,8 @@ while :; do # bound: the start and remaining deadlines exit the loop
     fi
     # A PR can have been a draft, and some workflows start no run on ready_for_review. So on a ready PR, a green
     # row from an Actions run counts when the run was created at or after the latest ready_for_review event,
-    # or skipped no job. A re-run keeps created_at and replays the draft payload. No event means the PR was never
-    # a draft. On a base that requires no check, an unfinished workflow run can still add checks, so it holds the
+    # or every skipped job has a draft-independent condition. A re-run keeps created_at and replays the draft payload.
+    # On a base that requires no check, an unfinished workflow run can still add checks, so it holds the
     # wait unless all its visible checks are ignored, and a run that failed at startup reports no check, so its
     # check suite fails the wait.
     rows="$(REQUIRED="$required" DRAFT="$draft" READY="$ready" SKIPS="$skips" EVERY="$every" REPO="$repo" \
@@ -129,7 +140,7 @@ while :; do # bound: the start and remaining deadlines exit the loop
       $2 == "" { next }
       {
         row[++count] = $0
-        if ($7 == "SKIPPED" && $5 != "") skipped[$5] = 1
+        if ($7 == "True") skipped[$5] = 1
         if ($5 != "") { visible[$5] = 1; if ($2 in required) held[$5] = 1 }
       }
       END {

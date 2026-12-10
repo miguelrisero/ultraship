@@ -115,6 +115,11 @@ Each `checks` entry has these fields:
 - `startedAt`: start time of a check run, or creation time of a commit status.
 - `link`: the details URL.
 - `runId`, `runCreatedAt`, `runEvent` and `workflow`: the Actions workflow run of a check run and its workflow name, or `null`.
+- `runPath`, `runRepo` and `runHead`: the workflow file location and the run's head SHA, when available.
+
+On a ready PR, `watch-checks.sh` reads workflow files for draft-era skips at their run SHAs.
+It caches one contents read per file and SHA for the duration of the wait.
+A skip holds the run when the condition depends on draft state or the checker cannot resolve the condition.
 
 The snapshot keeps the newest report of each check name of each workflow and event, as `gh pr checks` does.
 A report with no `startedAt` is queued, so it counts as the newest.

@@ -77,7 +77,10 @@ query PrState($owner: String!, $repo: String!, $number: Int!) {
                     startedAt
                     detailsUrl
                     isRequired(pullRequestNumber: $number)
-                    checkSuite { workflowRun { databaseId createdAt event workflow { name } } }
+                    checkSuite {
+                      commit { oid }
+                      workflowRun { file { path repositoryName } databaseId createdAt event workflow { name } }
+                    }
                   }
                   ... on StatusContext {
                     context
@@ -189,10 +192,17 @@ def check_rows(nodes):
     for node in nodes:
         if node['__typename'] == 'CheckRun':
             state = node['conclusion'] if node['status'] == 'COMPLETED' else node['status']
-            rows.append({'name': node['name'], 'kind': 'check', 'status': node['status'],
-                         'conclusion': node['conclusion'], 'bucket': BUCKETS.get(state, 'pending'),
-                         'isRequired': node['isRequired'], 'startedAt': node['startedAt'], 'link': node['detailsUrl'],
-                         **run_fields((node['checkSuite'] or {}).get('workflowRun'))})
+            suite = node['checkSuite'] or {}
+            run = suite.get('workflowRun')
+            row = {'name': node['name'], 'kind': 'check', 'status': node['status'],
+                   'conclusion': node['conclusion'], 'bucket': BUCKETS.get(state, 'pending'),
+                   'isRequired': node['isRequired'], 'startedAt': node['startedAt'], 'link': node['detailsUrl'],
+                   **run_fields(run)}
+            file = (run or {}).get('file')
+            if file:
+                row.update(runPath=file.get('path'), runRepo=file.get('repositoryName'),
+                           runHead=(suite.get('commit') or {}).get('oid'))
+            rows.append(row)
         elif node['__typename'] == 'StatusContext':
             rows.append({'name': node['context'], 'kind': 'status', 'status': node['state'], 'conclusion': None,
                          'bucket': BUCKETS.get(node['state'], 'pending'), 'isRequired': node['isRequired'],
@@ -529,6 +539,168 @@ def rest(path, etag, keep, missing):
         return headers.get('etag'), keep(json.loads(body))
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise ReadError(HARD, f'the GitHub answer lacks an expected field: {type(error).__name__} {error}') from None
+
+
+def yaml_fields(lines):
+    fields = {}
+    indent = lines[0][0] if lines else 0
+    for depth, line in lines:
+        if depth == indent:
+            key, sep, value = line.partition(':')
+            key = key.strip().strip('\'"')
+            if not sep or not re.fullmatch(r'[\w-]+', key) or key in fields:
+                raise ValueError('unsupported workflow mapping')
+            nested = []
+            fields[key] = (value.strip(), nested)
+        elif depth > indent:
+            nested.append((depth, line))
+        else:
+            raise ValueError('invalid workflow indentation')
+    return fields
+
+
+def yaml_value(value):
+    # Only a space outside quotes can start an inline comment.
+    quote_char = None
+    for i, char in enumerate(value):
+        if quote_char:
+            if char == quote_char and not (char == '"' and value[i - 1] == '\\'):
+                quote_char = None
+        elif char == '#' and (i == 0 or value[i - 1].isspace()):
+            return value[:i].rstrip()
+        elif char in '\'"' and (i == 0 or value[i - 1] in ' ([=,!'):
+            quote_char = char
+    if quote_char:
+        raise ValueError('unclosed workflow quote')
+    return value
+
+
+def workflow_jobs(body):
+    # shortcut: read block mappings and common job scalars, defer unfamiliar YAML to the fail-closed verdict.
+    lines = [(len(line) - len(line.lstrip(' ')), line.strip()) for line in body.splitlines()
+             if line.strip() and not line.lstrip().startswith('#')]
+    value, jobs = yaml_fields(lines)['jobs']
+    if yaml_value(value) or not jobs or (lines and lines[0][0] != 0):
+        raise ValueError('unsupported jobs mapping')
+    result = {}
+    for key, (header, block) in yaml_fields(jobs).items():
+        if yaml_value(header) or not block:
+            raise ValueError('unsupported job mapping')
+        job = {}
+        for field, (raw, nested) in yaml_fields(block).items():
+            if field not in ('name', 'if', 'needs', 'uses'):
+                continue
+            raw = yaml_value(raw)
+            if field == 'if' and raw in ('>', '>-', '>+', '|', '|-', '|+'):
+                raw = yaml_value(' '.join(line for _, line in nested))
+                nested = []
+            if field == 'needs':
+                if not raw and nested and all(line.startswith('- ') for _, line in nested):
+                    raw, nested = '[' + ','.join(yaml_value(line[2:]) for _, line in nested) + ']', []
+                if raw.startswith('[') and raw.endswith(']'):
+                    raw = raw[1:-1]
+                deps = [dep.strip().strip('\'"') for dep in raw.split(',')] if raw else []
+                if nested or any(not re.fullmatch(r'[\w-]+', dep) for dep in deps):
+                    raise ValueError('unsupported needs list')
+                job[field] = deps
+                continue
+            if nested or not raw or raw[0] in '[{&*!>|' or ': ' in raw and raw[0] not in '\'"':
+                raise ValueError('unsupported job scalar')
+            if raw[0] in '\'"':
+                if raw[-1] != raw[0]:
+                    raise ValueError('incomplete quoted job scalar')
+                raw = raw[1:-1]
+            if field == 'if' and (not raw.strip() or raw.count('${{') != raw.count('}}')):
+                raise ValueError('incomplete job expression')
+            job[field] = raw
+        result[key] = job
+    return result
+
+
+def draft_skips(snapshot, cache):
+    """Return the draft-era runs with a draft-dependent or unknown job skip."""
+    bad = set()
+    ready = snapshot['readyAt']
+    if not ready or snapshot['isDraft']:
+        return bad
+    runs = cache.setdefault('runs', {})
+    workflows = cache.setdefault('workflows', {})
+    checks = {}
+    for row in snapshot['checks']:
+        if row['runId'] is not None:
+            run = str(row['runId'])
+            checks.setdefault(run, {})[row['name']] = row['conclusion']
+            if row.get('runPath') and row.get('runRepo') and row.get('runHead'):
+                runs[run] = [row['runRepo'], row['runPath'], row['runHead']]
+
+    def read_workflow(repo, path, sha):
+        repo = repo.removeprefix('https://github.com/').strip('/')
+        if not (re.fullmatch(rf'{NAME}/{NAME}', repo) and re.fullmatch(r'[0-9a-fA-F]{40}', sha)
+                and re.fullmatch(r'\.github/workflows/[\w.-]+\.ya?ml', path)):
+            raise ValueError('workflow location missing or invalid')
+        endpoint = f'repos/{repo}/contents/{quote(path)}?ref={sha}'
+        if endpoint not in workflows:
+            workflows[endpoint] = None
+            _, _, body, done = gh_api(endpoint, '-H', 'Accept: application/vnd.github.raw+json')
+            if not done.returncode:
+                workflows[endpoint] = workflow_jobs(body)
+        return repo, workflows[endpoint]
+
+    def depends(jobs, key, report, seen):
+        if key in seen:
+            raise ValueError('cyclic workflow needs')
+        job = jobs[key]
+        condition = job.get('if', '').lower()
+        words = ''.join(c if c.isalnum() or c in '_-' else ' ' for c in condition).split()
+        if 'draft' in words or 'ready_for_review' in words:
+            return True
+        for need in job.get('needs', []):
+            if report.get(report_name(jobs[need], need)) in (None, 'SKIPPED'):
+                if depends(jobs, need, report, seen | {key}):
+                    return True
+        return False
+
+    def report_name(job, key):
+        return job.get('name', key)
+
+    def skipped_job(repo, path, sha, name, report, seen=()):
+        if (repo, path, sha) in seen:
+            raise ValueError('cyclic reusable workflow')
+        repo, jobs = read_workflow(repo, path, sha)
+        if not jobs:
+            return True
+        parent, slash, child = name.partition(' / ')
+        matches = [(key, job) for key, job in jobs.items()
+                   if name == report_name(job, key) or name.startswith(report_name(job, key) + ' (')
+                   or (slash and 'uses' in job and parent == report_name(job, key))]
+        if len(matches) != 1:
+            return True
+        key, job = matches[0]
+        if depends(jobs, key, report, set()):
+            return True
+        if slash and 'uses' in job and parent == report_name(job, key):
+            uses = job['uses']
+            if uses.startswith('./'):
+                target = (repo, uses[2:], sha)
+            else:
+                remote, at, ref = uses.partition('@')
+                owner, repository, file = remote.split('/', 2)
+                target = (f'{owner}/{repository}', file, ref)
+            child_reports = {n[len(parent) + 3:]: c for n, c in report.items() if n.startswith(parent + ' / ')}
+            return skipped_job(*target, child, child_reports, (*seen, (repo, path, sha)))
+        return False
+
+    for row in snapshot['checks']:
+        run = str(row['runId'])
+        created = row['runCreatedAt']
+        if run in bad or row['runId'] is None or row['conclusion'] != 'SKIPPED' or not created or created >= ready:
+            continue
+        try:
+            if skipped_job(*runs[run], row['name'], checks[run]):
+                bad.add(run)
+        except (ReadError, ValueError, KeyError, TypeError, RecursionError):
+            bad.add(run)
+    return bad
 
 
 def graphql_data(query, **fields):
