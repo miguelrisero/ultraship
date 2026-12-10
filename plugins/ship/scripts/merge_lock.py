@@ -5,8 +5,10 @@ Usage: python3 merge_lock.py <PR number> --repo <owner/repo> [-- <extra gh pr me
        python3 merge_lock.py <PR number> --repo <owner/repo> --check-version [--head <SHA>]
 
 When main requires green checks on an up-to-date branch, each merge makes the running final CI run of the next PR
-stale. Every merge on this host therefore waits for the lock, brings its PR up to date, waits for green CI at the
-head and merges with `--match-head-commit`. The host config names the repositories and their required checks:
+stale. Every merge on this host therefore waits for green CI at its head outside the lock, then takes a ticket and
+waits for its turn: runs take the lock in arrival order. On its turn a run reads the PR again and merges an up-to-date
+green head with `--match-head-commit` at once; a PR behind its base is updated and keeps the turn through CI at the
+new head. The host config names the repositories and their required checks:
 `${SHIP_MERGE_LOCK_CONFIG:-${XDG_STATE_HOME:-$HOME/.local/state}/ship/merge-lock}`, one line per repository,
 `<owner>/<repo> [required-check-name ...]`, with blank lines and `#` comments allowed.
 
@@ -23,8 +25,10 @@ import os
 from pathlib import Path
 import re
 import shlex
+import signal
 import subprocess
 import sys
+import threading
 import time
 
 PR_STATE = Path(__file__).resolve().parents[1] / 'skills/ship/scripts/pr_state.py'
@@ -137,19 +141,74 @@ def lock_path(repo):
     return folder / (repo.casefold().replace('/', '_') + '.lock')
 
 
+def utc_now():
+    return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def proc_start(pid):
+    """The start time of the process in clock ticks after boot, from /proc; None where /proc has no such file."""
+    try:
+        return Path(f'/proc/{pid}/stat').read_text().rsplit(')', 1)[1].split()[19]
+    except (OSError, IndexError):
+        return None
+
+
+def alive(who):
+    """True while the process of a ticket runs; a reused pid has another start time."""
+    try:
+        os.kill(who['pid'], 0)
+    except PermissionError:
+        pass  # the process runs as another user
+    except (OSError, LookupError, TypeError, ValueError, OverflowError):
+        return False
+    return who.get('proc_start') == proc_start(who['pid'])
+
+
+def queue(lock):
+    """The tickets of the live waiters for the lock, oldest first; remove each ticket whose process is gone."""
+    live = []
+    for ticket in sorted(lock.parent.glob(f'{lock.name}.*.ticket')):
+        try:
+            who = json.loads(ticket.read_text())
+        except (OSError, ValueError):
+            continue  # its run removed it after the listing, or it is not a ticket
+        if alive(who):
+            live.append(ticket)
+        else:
+            ticket.unlink(missing_ok=True)
+    return live
+
+
+def stop_on_signal(signum, frame):
+    raise SystemExit(128 + signum)  # the finally blocks remove the ticket; the OS drops the lock
+
+
 @contextlib.contextmanager
 def host_lock(repo, number):
-    """Hold the exclusive lock of the repository; the OS drops it when this process ends, also after a crash."""
+    """Hold the exclusive lock of the repository in arrival order; the OS drops it when this process ends, also after
+    a crash. Each waiter keeps a ticket whose name sorts by arrival, and takes the lock only when no older ticket of a
+    live process remains."""
     path = lock_path(repo)
     path.parent.mkdir(parents=True, exist_ok=True)
     holder = Path(f'{path}.holder')
-    with open(path, 'a') as handle:
-        started, report = time.monotonic(), 0
-        while True:  # bound: waits for the holder, which ends after its CI and rate-limit waits, or dies
-            try:
-                fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                break
-            except BlockingIOError:
+    ticket = Path(f'{path}.{time.time_ns():020d}-{os.getpid()}.ticket')
+    # Python runs signal handlers in the main thread only; a signal that the caller ignores (nohup) stays ignored.
+    main = threading.current_thread() is threading.main_thread()
+    previous = {signum: signal.signal(signum, stop_on_signal) for signum in (signal.SIGTERM, signal.SIGHUP)
+                if main and signal.getsignal(signum) != signal.SIG_IGN}
+    try:
+        draft = Path(f'{ticket}.tmp')
+        draft.write_text(json.dumps({'pr': number, 'repo': repo, 'pid': os.getpid(),
+                                     'proc_start': proc_start(os.getpid()), 'started': utc_now()}))
+        draft.rename(ticket)  # a reader never sees a half-written ticket
+        with open(path, 'a') as handle:
+            started, report = time.monotonic(), 0
+            while True:  # bound: each older ticket leaves when its run ends, or when another run sees its process gone
+                ahead = [other for other in queue(path) if other.name < ticket.name]
+                if not ahead:
+                    with contextlib.suppress(BlockingIOError):
+                        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        break
                 waited = time.monotonic() - started
                 if waited >= report:
                     try:
@@ -157,12 +216,16 @@ def host_lock(repo, number):
                         who = f"PR {who['pr']} (pid {who['pid']}, since {who['started']})"
                     except (OSError, ValueError, KeyError, TypeError):
                         who = 'an unknown run'
-                    print(f'waiting {int(waited // 60)} min for the merge lock {path}; held by {who}', flush=True)
+                    print(f'waiting {int(waited // 60)} min for the merge lock {path}; held by {who}; '
+                          f'queue position {len(ahead) + 1}', flush=True)
                     report += POLL
                 time.sleep(1)
-        now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
-        holder.write_text(json.dumps({'pr': number, 'repo': repo, 'pid': os.getpid(), 'started': now}))
-        yield
+            holder.write_text(json.dumps({'pr': number, 'repo': repo, 'pid': os.getpid(), 'started': utc_now()}))
+            yield
+    finally:
+        ticket.unlink(missing_ok=True)
+        for signum, handler in previous.items():
+            signal.signal(signum, handler)
 
 
 # Every read and write here uses GraphQL: its budget is apart from REST, which other host tools spend.
@@ -283,22 +346,19 @@ def version_denial(repo, number, head=None, retry=True):
     return None
 
 
-def prepare(repo, number):
-    """Make the PR open, ready and up to date with its base; return the base name and head SHA."""
+def ready(repo, number):
+    """Read the PR and return the read; refuse a closed PR, a draft, or a plugin version not above the base's."""
     pr = read(repo, number)
     if pr['state'] != 'OPEN':
         raise Stop(f'{repo}#{number} is {pr["state"].lower()}, not open')
     if pr['isDraft']:
         raise Stop(f'{repo}#{number} is a draft; a draft stays unmerged. Mark it ready when it may merge, '
                    'then run merge_lock.py again')
-    head = pr['headRefOid']
-    # Each round reads the base again, so a version that main took during CI stops the merge here.
-    reason = version_denial(repo, number, head)
+    # Each read checks the base again, so a version that main took during a wait stops the merge here.
+    reason = version_denial(repo, number, pr['headRefOid'])
     if reason:
         raise Stop(reason)
-    if behind(repo, pr['baseRefName'], head):
-        head = update_branch(repo, number, head)
-    return pr['baseRefName'], head
+    return pr
 
 
 def pr_state_after_limit(repo, number):
@@ -310,6 +370,19 @@ def pr_state_after_limit(repo, number):
         if attempt < 4:
             time.sleep(POLL)
     return None
+
+
+def ci_state(pr, head, required):
+    """Return (green, missing required check names) for the checks of a read at the head; raise on a failed check.
+    Green means every check passed and every required check exists."""
+    checks = pr['checks']
+    failed = [f"{check['name']} ({(check['conclusion'] or check['status']).lower()})"
+              for check in checks if check['bucket'] in ('fail', 'cancel')]
+    if failed:
+        raise Stop(f'CI failed at {head}: {", ".join(failed)}')
+    # A required check that has not started yet is absent, so a late workflow keeps the wait open.
+    missing = [name for name in required if name not in {check['name'] for check in checks}]
+    return bool(checks) and not missing and all(check['bucket'] in ('pass', 'skipping') for check in checks), missing
 
 
 def wait_ci(repo, number, head, required):
@@ -330,14 +403,8 @@ def wait_ci(repo, number, head, required):
         else:
             if pr['headRefOid'] != head:
                 raise Stop(f'the head of {repo}#{number} moved from {head} to {pr["headRefOid"]} during CI')
-            checks = pr['checks']
-            failed = [f"{check['name']} ({(check['conclusion'] or check['status']).lower()})"
-                      for check in checks if check['bucket'] in ('fail', 'cancel')]
-            if failed:
-                raise Stop(f'CI failed at {head}: {", ".join(failed)}')
-            # A required check that has not started yet is absent, so a late workflow keeps the wait open.
-            missing = [name for name in required if name not in {check['name'] for check in checks}]
-            if checks and not missing and all(check['bucket'] in ('pass', 'skipping') for check in checks):
+            green, missing = ci_state(pr, head, required)
+            if green:
                 return
         if time.monotonic() > deadline:
             raise Stop(f'CI at {head} did not finish within 75 minutes'
@@ -346,14 +413,20 @@ def wait_ci(repo, number, head, required):
 
 
 def merge(repo, number, extra, required):
-    """Run the merge steps under the lock and return the merge commit SHA."""
+    """Run the merge steps on the run's turn and return the merge commit SHA."""
     for _ in range(RETRIES + 1):
-        base, head = prepare(repo, number)
-        print(f'waiting for CI at {head}', flush=True)
-        wait_ci(repo, number, head, required)
+        pr = ready(repo, number)
+        base, head = pr['baseRefName'], pr['headRefOid']
+        if behind(repo, base, head):
+            # The run keeps its turn through this CI wait: a merge before it would make the PR behind again.
+            head = update_branch(repo, number, head)
+            print(f'waiting for CI at {head}', flush=True)
+            wait_ci(repo, number, head, required)
+        elif not ci_state(pr, head, required)[0]:
+            raise Stop(f'CI at {head} is not green on the turn of {repo}#{number}; run merge_lock.py again')
         merged = False
         while not behind(repo, base, head):  # bound: RATE_LIMIT_WAITS + 1 merge calls below
-            # The base can take this version after prepare read it; read it again right before the merge.
+            # The base can take this version after the turn read; read it again right before the merge.
             reason = version_denial(repo, number, head)
             if reason:
                 raise Stop(reason)
@@ -416,6 +489,10 @@ def main(argv=None):
             # Without a named check, the first fast check to pass at a new head would end the CI wait.
             raise Stop(f'the merge lock config names no required check for {args.repo}; add the line '
                        f'`{args.repo} <check name> ...`')
+        # A PR joins the queue only when green, so a red or pending PR never holds the lock or a turn.
+        head = ready(args.repo, str(args.pr))['headRefOid']
+        print(f'waiting for CI at {head}', flush=True)
+        wait_ci(args.repo, str(args.pr), head, required)
         with host_lock(args.repo, args.pr):
             commit = merge(args.repo, str(args.pr), argv[split + 1:], required)
     except Exception as error:  # every failure ends with one plain line
