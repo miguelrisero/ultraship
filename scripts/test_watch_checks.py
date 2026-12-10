@@ -447,16 +447,29 @@ fi
                                  name == 'draft run skipped integration')
 
     def draft_skip(self, workflow, timeout='0', reusable=None, name=None, event='pull_request',
-                   base_sha='bad1230000000000000000000000000000000000', **fixture):
+                   base_sha='bad1230000000000000000000000000000000000', legacy_snapshot=False, **fixture):
         fixture.setdefault('base_workflow', workflow)
         fixture.setdefault('base_reusable', reusable)
         skipped = check('skipping', name or ('security / Secrets (gitleaks)' if reusable else 'Gitleaks'),
                         run=111, required=False)
         skipped.update(runPath='.github/workflows/security.yml', runRepo='example/repo', runEvent=event,
                        runHead='def4560000000000000000000000000000000000')
-        return self.watch([snapshot([check('pass', 'build', run=111), skipped], draft=False, ready=READY,
-                                    base_sha=base_sha)], workflow=workflow, timeout=timeout, reusable=reusable,
+        state = snapshot([check('pass', 'build', run=111), skipped], draft=False, ready=READY, base_sha=base_sha)
+        if not legacy_snapshot:
+            body = json.loads(state['out'])
+            body['runSkips'] = [skipped]
+            state['out'] = json.dumps(body)
+        return self.watch([state], workflow=workflow, timeout=timeout, reusable=reusable,
                           run_event=event, **fixture)
+
+    def test_a_snapshot_without_run_skips_proves_no_opt_in(self):
+        # An older reader writes no `runSkips`; the opt-in proof is skipped and the draft skip holds the check.
+        caller = ('jobs:\n  security:\n    uses: ./.github/workflows/scan.yml\n'
+                  '    with:\n      gitleaks_enabled: false\n')
+        reusable = 'jobs:\n  scan:\n    name: Secrets (gitleaks)\n    if: inputs.gitleaks_enabled\n'
+        result = self.draft_skip(caller, reusable=reusable, legacy_snapshot=True)
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn('started while the PR was a draft and skipped a job', result.stdout)
 
     def test_a_hidden_draft_skip_still_blocks(self):
         # A newer passing report hides the draft run's skip in `checks`; `runSkips` still holds it.

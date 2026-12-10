@@ -56,7 +56,10 @@ if not s["isDraft"] and s["readyAt"] and any(c["conclusion"] == "SKIPPED"
                                              for c in s.get("runSkips", s["checks"])):
     state = runpy.run_path(sys.argv[1])
     candidates = state["draft_skip_rows"](s)
-    if candidates:
+    if candidates and "runSkips" not in s:
+        # A snapshot from an older reader can hide a skip behind a newer report, so prove nothing from it.
+        bad = {str(c["runId"]) for c in candidates}
+    elif candidates:
         cache_path = Path(sys.argv[2])
         try:
             if not sys.argv[2]:
