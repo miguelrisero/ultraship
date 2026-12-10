@@ -434,10 +434,12 @@ def adapt_packet(path, digest, row_file, row_id):
 
 
 def adapt_need(row, fields, base, head):
-    """Admit the adapt route when the same-mutant derivation refuses because the site is gone, moved or rewritten,
-    or when the packet repeats the derived pair and changes the base row's designated test, failure text or claim.
+    """Admit the adapt route for any packet that writes more than the plain re-anchor route would.
 
-    Return whether the mutant is unchanged. Compare with the base row, so a rerun after the committed write admits.
+    The same-mutant derivation refuses because the site is gone, moved or rewritten; or the packet changes the derived
+    pair, for example a new `new` at an unchanged site; or it repeats the pair and changes the designated test, failure
+    text or claim. Return whether the mutant is unchanged. Compare with the base row, so a rerun after the committed
+    write admits.
     """
     try:
         pair = derive(row['old'], row['new'], base, head)[:2]
@@ -447,8 +449,9 @@ def adapt_need(row, fields, base, head):
         if str(error) in ADAPT_NEEDS:
             return False
         raise
-    require((fields['old'], fields['new']) == pair
-            and any(key in fields and fields[key] != row.get(key) for key in ('test', 'failure_contains', 'claim'))
+    if (fields['old'], fields['new']) != pair:
+        return False
+    require(any(key in fields and fields[key] != row.get(key) for key in ('test', 'failure_contains', 'claim'))
             and ('expect' not in fields or fields['expect'] == row.get('expect')),
             'the same mutant re-anchors at head; use the plain re-anchor route')
     return True
