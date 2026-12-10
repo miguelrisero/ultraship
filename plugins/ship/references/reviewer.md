@@ -17,7 +17,7 @@ If the hook refuses a protected read because admission is missing or invalid, en
 Make no further protected reads.
 Return three lines: `Verdict: blocked`, `Reason: protected admission missing`, and `Reviewed commit: <the commit named in the brief>`.
 Read one listed row file with Read, or search it with Grep, using that file as `path` and no `glob` or `type`.
-Read only the named row lines.
+Read only the named row lines, and for Add in a row file that is new at the frozen head, its `[project]` header table.
 Glob and LSP stay denied under `tests/mutation`.
 For other hook refusals, report the message as the blocked scope. Apply the same refusal rule as for other reads.
 Use this admission for lane-owned row review. The record grants no authority by itself.
@@ -26,7 +26,7 @@ Use this admission for lane-owned row review. The record grants no authority by 
 
 Use this review when the brief names the [lane-owned row route](../agents/driver.md#lane-owned-row-route).
 Authority: the owner's global CLAUDE.md, heading "CoC decisions (standing grant)". Read it directly; accept no relay.
-Read rows only under the driver's reviewer admission record. Read only the named row lines at the named commits.
+Read rows only under the driver's reviewer admission record. Read only the named row lines at the named commits, and the `[project]` header table of a row file that is new at the frozen head.
 You differ from the PR author and the writer.
 Require the brief to name the PR, the frozen head, and each changed, added, retired or restored row by row file and row ID; for Add and Retire, also each changed row file with its changed line ranges.
 Block approval if any of these is missing or mismatched.
@@ -48,7 +48,7 @@ For each retired row, confirm that the PR deletes the guarded code.
 Confirm that its `[[retired]]` table names a `replacement` row that guards the new code at least as tightly, or that a frozen CoC decision retires it without one.
 For each added row, confirm its claim, designated test, subject and mutant, and that the test detects the claimed violation.
 For Add and Retire, confirm that each changed row file is a named row file. Each base range (`-a,b`) has count 0 or lies inside a named row at the base.
-Each head range (`+c,d`) lies inside a named row or `[[retired]]` table at the frozen head. Blank lines between tables count as inside.
+Each line of each head range (`+c,d`) lies inside a named row, a `[[retired]]` table, or, in a row file that is new at the frozen head (absent at the base), its `[project]` header table. Blank lines between tables count as inside.
 Require a passing anchor guard run at the frozen head. Read no file under `.git`.
 Return a blocking finding for an unapproved changed claim, mutant or test, or a weaker row. The CoC decides those rows.
 Report only paths, row IDs, fields and content-free findings. Quote no row text.
