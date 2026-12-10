@@ -94,7 +94,7 @@ def gh(*args, retry=True):
     """Run one gh command with an argv list and return its stdout; the tests replace this function.
 
     A rate-limit refusal waits for the reset and runs the command again: every session on the host shares the
-    owner's API budget, and the run keeps its lock or its ticket while it waits. `retry=False` raises RateLimited at
+    owner's API budget, and the run keeps any lock or ticket it holds while it waits. `retry=False` raises RateLimited at
     once.
     """
     for waited in range(RATE_LIMIT_WAITS + 1):
