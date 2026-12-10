@@ -442,7 +442,7 @@ fi
 
     def test_draft_run_waits_when_a_literal_job_collides_with_a_reusable_job(self):
         caller = ('jobs:\n  call:\n    name: Build / Security\n'
-                  '    uses: example/shared/.github/workflows/scan.yml@abc1230000000000000000000000000000000\n')
+                  '    uses: example/shared/.github/workflows/scan.yml@abc1230000000000000000000000000000000000\n')
         reusable = 'jobs:\n  scan:\n    name: Scan\n    if: false\n'
         name = 'Build / Security / Scan'
         result = self.draft_skip(caller, name=name, reusable=reusable)
