@@ -276,6 +276,10 @@ class LoadedVersionRecordTests(unittest.TestCase):
         self.assertEqual((loaded.returncode, loaded.stdout), (0, ''))
         self.assertEqual(json.loads((self.sessions / 'abc-123_X.json').read_text()),
                          {'session_id': 'abc-123_X', 'ship_version': self.version})
+        home = Path(self.env['HOME'])
+        run([sys.executable, str(HOOK), 'load'], {'session_id': 'empty-xdg'}, cwd=home,
+            env={**self.env, 'XDG_STATE_HOME': ''})
+        self.assertTrue((home / '.local/state/ultraship/sessions/empty-xdg.json').is_file())
 
     def test_reload_rewrites_a_stale_record(self):
         self.sessions.mkdir(parents=True)

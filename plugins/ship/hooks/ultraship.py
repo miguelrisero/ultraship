@@ -19,7 +19,7 @@ import unicodedata
 import urllib.parse
 from pathlib import Path
 
-STATE = Path(os.environ.get('XDG_STATE_HOME', Path.home() / '.local/state')) / 'ultraship'
+STATE = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'ultraship'  # empty means unset
 ROW_REVIEW_PR = re.compile(r'https://github\.com/[\w.-]+/[\w.-]+/pull/\d+', re.ASCII)
 ROW_REVIEW_MAX_AHEAD = 4 * 3600
 PROTECTED_ROW = r'(?<![\w.-])tests/mutation(/|$)'
