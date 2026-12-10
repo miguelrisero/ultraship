@@ -222,6 +222,12 @@ class PrStateTests(unittest.TestCase):
         self.assertEqual((status['kind'], status['status'], status['conclusion'], status['startedAt']),
                          ('status', 'SUCCESS', None, '2026-12-07T02:48:07Z'))
 
+    def test_run_skips_keep_a_skip_that_a_newer_report_hides(self):
+        nodes = [check_run('scan', conclusion='SKIPPED', started='2026-12-07T02:47:00Z', run=1),
+                 check_run('scan', conclusion='SUCCESS', started='2026-12-07T03:47:00Z', run=2)]
+        self.assertEqual([row['runId'] for row in pr_state.check_rows(nodes)], [2])
+        self.assertEqual([row['runId'] for row in pr_state.run_skip_rows(nodes)], [1])
+
     def test_buckets_follow_gh_and_keep_the_newest_report(self):
         cases = {'SUCCESS': 'pass', 'SKIPPED': 'skipping', 'NEUTRAL': 'skipping', 'FAILURE': 'fail',
                  'TIMED_OUT': 'fail', 'ACTION_REQUIRED': 'fail', 'CANCELLED': 'cancel', 'STARTUP_FAILURE': 'pending'}

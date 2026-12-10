@@ -189,7 +189,7 @@ def run_fields(run):
             'workflow': run['workflow']['name']}
 
 
-def check_rows(nodes):
+def raw_check_rows(nodes):
     rows = []
     for node in nodes:
         if node['__typename'] == 'CheckRun':
@@ -209,6 +209,16 @@ def check_rows(nodes):
             rows.append({'name': node['context'], 'kind': 'status', 'status': node['state'], 'conclusion': None,
                          'bucket': BUCKETS.get(node['state'], 'pending'), 'isRequired': node['isRequired'],
                          'startedAt': node['createdAt'], 'link': node['targetUrl'], **run_fields(None)})
+    return rows
+
+
+def run_skip_rows(nodes):
+    # Every skipped job of every run, before the newest-report filter, so a newer report cannot hide a draft-era skip.
+    return [row for row in raw_check_rows(nodes) if row['runId'] is not None and row['conclusion'] == 'SKIPPED']
+
+
+def check_rows(nodes):
+    rows = raw_check_rows(nodes)
     # Keep the newest report of each check of each workflow and event, as `gh pr checks` does. A report with no
     # start time is queued, so it counts as the newest and an older pass cannot hide it.
     seen, unique = set(), []
@@ -243,6 +253,7 @@ def normalize(pr, source, polled_at, rate_limit):
         'readyAt': ready[-1]['createdAt'] if ready else None,
         'rollupState': rollup['state'] if rollup else None,
         'checks': check_rows(contexts['nodes']),
+        'runSkips': run_skip_rows(contexts['nodes']),
         # A workflow run that fails at startup has a check suite and no check run.
         'suites': [{'status': suite['status'], 'conclusion': suite['conclusion'], **run_fields(suite['workflowRun'])}
                    for suite in suites['nodes']],
@@ -670,7 +681,8 @@ def workflow_fields(body):
 
 def draft_skip_rows(snapshot):
     ready = snapshot['readyAt']
-    return [row for row in snapshot['checks'] if row['runId'] is not None and row['conclusion'] == 'SKIPPED'
+    return [row for row in snapshot.get('runSkips', snapshot['checks'])
+            if row['runId'] is not None and row['conclusion'] == 'SKIPPED'
             and row['runCreatedAt'] and ready and row['runCreatedAt'] < ready and not snapshot['isDraft']]
 
 
@@ -679,7 +691,7 @@ def draft_skips(snapshot, rows, cache, deadline):
     runs = cache.setdefault('runs', {})
     workflows = cache.setdefault('workflows', {})
     run_bases = cache.setdefault('run_bases', {})
-    for row in snapshot['checks']:
+    for row in snapshot['checks'] + snapshot.get('runSkips', []):
         if row['runId'] is not None and row.get('runPath') and row.get('runRepo') and row.get('runHead'):
             runs[str(row['runId'])] = [row['runRepo'], row['runPath'], row['runHead'], row.get('runEvent')]
 
