@@ -554,7 +554,7 @@ class ModelRoutingTests(unittest.TestCase):
         roster = (ROOT / 'plugins/ship/skills/ship/references/roster.md').read_text()
         self.assertIn('When you take a slice, verification, or completion-gate reviewer, or a billing and authorization '
                       'verifier, from its chain, skip a seat that resolves to the model of a writer seat with a commit '
-                      'in the reviewed range. The run board records the writer seats. '
+                      'in the reviewed range. Read those writer seats from the lane board. '
                       'Keep the chain order for the eligible seats.', roster)
         chains = {row[0]: row for row in roster_rows('Peak-window rule')}
         writers, reviewers = chains['Writer'], chains['Slice and verification reviewer']
