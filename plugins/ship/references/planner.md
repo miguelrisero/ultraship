@@ -5,7 +5,8 @@ Return:
 1. The decision and the reason, with file or URL evidence.
 2. Slices in build order. Each slice names its files, its test, and its acceptance check.
 3. Premises the plan depends on. Give each premise a falsifier: the observation that proves it wrong.
-4. Open questions that only the user can answer.
+4. CI cost, for each CI check, gate or pinned file the plan adds: the PRs per day it runs on, measured from the repository's merged PRs of the last 7 days, and the failure that only it catches. Drop an item when another check already catches that failure.
+5. Open questions that only the user can answer.
 
 If the coordinator's brief names the [important planning](../skills/ship/references/pipeline.md#important-planning) route, return a draft for that route.
 Keep material uncertainty and contradictions visible. Leave refutation, confirmation, and any owner decision to their assigned roles.
