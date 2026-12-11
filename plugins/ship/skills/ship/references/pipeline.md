@@ -48,6 +48,7 @@ Give the planner the objective, constraints, and evidence paths. Freeze its outp
 - Slices in build order, each with files, a test, and an acceptance check.
 - Premises, each with a falsifier. Check each falsifier before step 3. Return to planning on a falsified premise. Apply the important planning rework limit when applicable.
 - A conformance snapshot: the acceptance checks the finished branch must meet.
+- The CI cost from the [planner's return list](../../../references/planner.md). Before step 3, remove each new check, gate or pinned file that has no failure only it catches.
 
 Require prior confirmation only when the important planning gate applies.
 Run `ship:panel design` on the frozen plan before step 3 for design-heavy work.
