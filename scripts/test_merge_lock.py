@@ -1,5 +1,5 @@
 """merge_lock.py merges to a busy main through one host lock; fake gh and pr_state functions stand in for GitHub."""
-from contextlib import chdir, redirect_stderr, redirect_stdout
+from contextlib import chdir, redirect_stderr, redirect_stdout, suppress
 import fcntl
 import importlib.util
 import io
@@ -74,7 +74,8 @@ class FakeGitHub:
                                 'deletions': lines.get(path, (1, 1))[1]} for path in self.files],
                      'pageInfo': {'hasNextPage': False, 'endCursor': None}}
             return json.dumps({'data': {'repository': {'pullRequest': {
-                'baseRefName': 'main', 'baseRefOid': 'd' * 40, 'headRefOid': self.head, 'files': files}}}})
+                'baseRefName': 'main', 'baseRef': {'target': {'oid': 'd' * 40}}, 'headRefOid': self.head,
+                'files': files}}}})
         if 'Blob { oid }' in joined:
             answer = {}
             for arg in args:
@@ -634,9 +635,9 @@ class MergeLockTests(unittest.TestCase):
                  f'pr diff unchanged: no ({graphql})\nmain touched a PR file: no\n', 'app.py lib.py'),
                 ('overlap', {}, {'lib.py'}, None,
                  f'pr diff unchanged: yes ({graphql})\nmain touched a PR file: yes (lib.py)\n', 'lib.py'),
-                ('changed diff by git', {}, set(), (False, set()),
+                ('changed diff by git', {}, set(), (False, {'app.py', 'lib.py'}, set()),
                  'pr diff unchanged: no (git patch-id)\nmain touched a PR file: no\n', 'app.py lib.py'),
-                ('overlap by git', {}, set(), (True, {'lib.py', 'README.md'}),
+                ('overlap by git', {}, set(), (True, {'app.py', 'lib.py'}, {'lib.py', 'README.md'}),
                  'pr diff unchanged: yes (git patch-id)\nmain touched a PR file: yes (lib.py)\n', 'lib.py')):
             with self.subTest(case=case):
                 fake = FakeGitHub(behind=[1])
@@ -719,28 +720,58 @@ class MergeLockTests(unittest.TestCase):
         def commit(branch, path, text):
             if git('branch', '--show-current') != branch:  # a checkout of the unborn main fails
                 git('checkout', '-q', branch)
+            Path(path).parent.mkdir(exist_ok=True)
             Path(path).write_text(text)
             git('add', path)
             git('commit', '-qm', path)
             return git('rev-parse', 'HEAD')
+
+        def update(path, text):
+            """Change a file on main, then merge main into the PR branch as the update does."""
+            tip = commit('main', path, text)
+            git('checkout', '-q', 'pr')
+            git('merge', '-q', '--no-edit', 'main')
+            return tip, git('rev-parse', 'HEAD')
+
+        def check(old, new, old_tip, new_tip, files=(('a.txt', 'MODIFIED'),)):
+            """Run the update check on GraphQL reads whose baseRefOid stays at the base the PR opened on."""
+            reads = [{'baseRefName': 'main', 'baseRefOid': stale, 'baseRef': {'target': {'oid': tip}},
+                      'headRefOid': head, 'files': [{'path': path, 'changeType': change, 'additions': 1,
+                                                     'deletions': 1} for path, change in files]}
+                     for head, tip in ((old, old_tip), (new, new_tip))]
+            with patch.object(merge_lock, 'pr_files', side_effect=reads), redirect_stdout(io.StringIO()) as out:
+                before = merge_lock.pr_diff(REPO, '66', old)
+                with suppress(merge_lock.Final):
+                    merge_lock.check_update(REPO, '66', old, new, before, Path('pending'))
+            return out.getvalue()
         git('init', '-q', '-b', 'main')
         git('remote', 'add', 'origin', 'https://github.com/acme/app.git')
         commit('main', 'b.txt', 'x\n')
-        base = commit('main', 'a.txt', '1\n2\n3\n4\n5\n')
+        tip = stale = commit('main', 'a.txt', '1\n2\n3\n4\n5\n')
         git('branch', 'pr')
         head = commit('pr', 'a.txt', '1\n2\n3pr\n4\n5\n')
-        for path, text, expected in (
-                ('b.txt', 'y\n', (True, {'b.txt'})),  # main touches no PR file
-                ('a.txt', '0\n1\n2\n3\n4\n5\n', (True, {'a.txt'})),  # main touches the PR file; the PR lines only move
-                ('a.txt', '0\n1\n2\n3pr\n4\n5\n', (False, {'a.txt'}))):  # main takes the PR line: the PR diff changes
-            new_base = commit('main', path, text)
-            git('checkout', '-q', 'pr')
-            git('merge', '-q', '--no-edit', 'main')  # the update merges the base into the PR branch
-            new = git('rev-parse', 'HEAD')
-            self.assertEqual(merge_lock.local_check(REPO, base, head, new_base, new), expected)
-            base, head = new_base, new
+        for path, text, printed in (
+                ('b.txt', 'y\n', 'yes (git patch-id)\nmain touched a PR file: no'),  # main touches no PR file
+                ('c.txt', 'z\n', 'yes (git patch-id)\nmain touched a PR file: no'),  # baseRefOid is stale from here
+                ('a.txt', '0\n1\n2\n3\n4\n5\n',  # main touches the PR file; the PR lines only move
+                 'yes (git patch-id)\nmain touched a PR file: yes (a.txt)'),
+                ('a.txt', '0\n1\n2\n3pr\n4\n5\n',  # main takes the PR line: the PR diff changes
+                 'no (git patch-id)\nmain touched a PR file: yes (a.txt)')):
+            new_tip, new = update(path, text)
+            self.assertEqual(check(head, new, tip, new_tip), f'pr diff unchanged: {printed}\n', path)
+            tip, head = new_tip, new
+        # The PR renames lib/a.py and edits it; main edits lib/a.py, and the update merges that edit into lib/b.py.
+        lines = ''.join(f'{line}\n' for line in range(10))
+        tip, _ = update('lib/a.py', lines)
+        git('mv', 'lib/a.py', 'lib/b.py')
+        Path('lib/b.py').write_text(lines.replace('2\n', '2pr\n'))
+        git('commit', '-qam', 'rename')
+        head = git('rev-parse', 'HEAD')
+        new_tip, new = update('lib/a.py', lines.replace('8\n', '8main\n'))
+        self.assertEqual(check(head, new, tip, new_tip, files=(('lib/b.py', 'RENAMED'),)),
+                         'pr diff unchanged: yes (git patch-id)\nmain touched a PR file: yes (lib/a.py)\n')
         git('remote', 'set-url', 'origin', 'https://github.com/acme/application.git')
-        self.assertIsNone(merge_lock.local_check(REPO, base, head, base, head))  # the cwd is no checkout of acme/app
+        self.assertIsNone(merge_lock.local_check(REPO, tip, head, tip, head))  # the cwd is no checkout of acme/app
 
     def test_a_required_check_that_has_not_started_keeps_the_wait_open(self):
         build = [('build', 'pass')]

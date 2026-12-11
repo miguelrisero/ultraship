@@ -346,9 +346,9 @@ UPDATE_BRANCH = ('mutation($id: ID!) { updatePullRequestBranch(input: {pullReque
 
 
 PR_FILES = ('query($owner: String!, $name: String!, $number: Int!, $after: String) '
-            '{ repository(owner: $owner, name: $name) { pullRequest(number: $number) { baseRefName baseRefOid '
-            'headRefOid files(first: 100, after: $after) { nodes { path changeType additions deletions } '
-            'pageInfo { hasNextPage endCursor } } } } }')
+            '{ repository(owner: $owner, name: $name) { pullRequest(number: $number) { baseRefName '
+            'baseRef { target { oid } } headRefOid files(first: 100, after: $after) '
+            '{ nodes { path changeType additions deletions } pageInfo { hasNextPage endCursor } } } } }')
 
 
 def graphql(query, retry=True, **fields):
@@ -413,11 +413,12 @@ def update_branch(repo, number, head):
 
 
 def pr_diff(repo, number, head):
-    """Read the PR at head from GraphQL: its base tip, its files with their change type, and their line counts."""
+    """Read the PR at head from GraphQL: the live tip of its base branch, its files with their change type, and their
+    line counts. baseRefOid can stay at an old base after a push, so the tip comes from the base branch itself."""
     pr = pr_files(repo, number)
     if pr['headRefOid'] != head:
         raise Stop(f'GitHub reads {repo}#{number} at {pr["headRefOid"]}, not at {head}; run merge_lock.py again')
-    return {'base': pr['baseRefOid'], 'files': {node['path']: node['changeType'] for node in pr['files']},
+    return {'base': pr['baseRef']['target']['oid'], 'files': {node['path']: node['changeType'] for node in pr['files']},
             'lines': {node['path']: [node['additions'], node['deletions']] for node in pr['files']}}  # JSON keeps lists
 
 
@@ -428,9 +429,14 @@ def git(*args, stdin=None):
 
 
 def local_check(repo, old_base, old, new_base, new):
-    """Compare an update in a checkout of the repository in the cwd, which fetches the commits it lacks. Return (the
-    git patch-ids of the PR's own changed lines match, the paths main changed between the old and the new merge base);
-    None when the cwd is no checkout of the repository or git fails."""
+    """Compare an update in a checkout of the repository in the cwd, which fetches the commits it lacks. Each base is a
+    base branch tip, and each diff starts at the merge base of that tip and its head. Return (the git patch-ids of the
+    PR's own changed lines match, the PR's paths before and after the update, the paths main changed between the old
+    and the new merge base); None when the cwd is no checkout of the repository or git fails. Both path lists name
+    each side of a rename, so a PR file that main changed under its old name still counts."""
+
+    def names(*revisions):
+        return set(git('diff', '-z', '--no-renames', '--name-only', *revisions).split('\0')) - {''}
     try:
         remote = next(line.split()[0] for line in git('remote', '-v').splitlines()
                       if re.search(rf'github\.com[:/]{re.escape(repo)}(?:\.git)?\s', line, re.I))
@@ -438,12 +444,15 @@ def local_check(repo, old_base, old, new_base, new):
             ['git', 'cat-file', '-e', f'{oid}^{{commit}}'], capture_output=True, timeout=60).returncode]
         if missing:
             git('fetch', '--quiet', '--no-tags', remote, *missing)
-        forks, ids = [], []
+        forks, ids, paths = [], [], set()
         for base, head in ((old_base, old), (new_base, new)):
             forks.append(git('merge-base', base, head).strip())
-            diff = git('diff', '--no-color', '--no-ext-diff', '-U0', f'{base}...{head}')
+            diff = git('diff', '--no-color', '--no-ext-diff', '-U0', f'{base}...{head}').splitlines(True)
+            # A rename's similarity changes when main edits the old file, though no PR line changes.
+            diff = ''.join(line for line in diff if not line.startswith(('similarity index ', 'dissimilarity index ')))
             ids.append(git('patch-id', '--stable', stdin=diff).partition(' ')[0])
-        return ids[0] == ids[1], set(git('diff', '-z', '--no-renames', '--name-only', *forks).split('\0')) - {''}
+            paths |= names(f'{base}...{head}')
+        return ids[0] == ids[1], paths, names(*forks)
     except (OSError, subprocess.SubprocessError, StopIteration):
         return None
 
@@ -506,7 +515,8 @@ def check_update(repo, number, old, new, before, pending):
         paths = sorted(before['files'].keys() | after['files'].keys())
         local = local_check(repo, before['base'], old, after['base'], new)
         if local:
-            source, same, main = 'git patch-id', before['files'] == after['files'] and local[0], local[1]
+            source, same = 'git patch-id', before['files'] == after['files'] and local[0]
+            paths, main = sorted(local[1]), local[2]
         else:
             source = 'GraphQL additions and deletions'
             same = (before['files'], before['lines']) == (after['files'], after['lines'])
