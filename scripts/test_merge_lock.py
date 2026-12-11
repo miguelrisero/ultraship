@@ -1,5 +1,5 @@
 """merge_lock.py merges to a busy main through one host lock; fake gh and pr_state functions stand in for GitHub."""
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import chdir, redirect_stderr, redirect_stdout
 import fcntl
 import importlib.util
 import io
@@ -46,6 +46,7 @@ class FakeGitHub:
         self.checks, self.reads = list(checks), 0  # each read takes the next check list; the last one repeats
         self.files, self.blobs = [], {}  # the PR's changed paths; ('head' or 'base', path) -> file text
         self.later_blobs, self.retries, self.reads_of_blobs = [], [], 0  # blob maps for later reads, in order; each gh call's retry flag
+        self.lines_after, self.touched = {}, set()  # (additions, deletions) by path at NEW; paths NEW changes
 
     def snapshot(self, repo, number):
         self.reads += 1
@@ -68,10 +69,20 @@ class FakeGitHub:
             behind = self.behind.pop(0) if self.behind else 0
             return json.dumps({'data': {'repository': {'ref': {'compare': {'behindBy': behind}}}}})
         if 'files(first' in joined:
-            files = {'nodes': [{'path': path} for path in self.files],
+            lines = self.lines_after if self.head == NEW else {}
+            files = {'nodes': [{'path': path, 'changeType': 'MODIFIED', 'additions': lines.get(path, (1, 1))[0],
+                                'deletions': lines.get(path, (1, 1))[1]} for path in self.files],
                      'pageInfo': {'hasNextPage': False, 'endCursor': None}}
             return json.dumps({'data': {'repository': {'pullRequest': {
-                'baseRefName': 'main', 'headRefOid': self.head, 'files': files}}}})
+                'baseRefName': 'main', 'baseRefOid': 'd' * 40, 'headRefOid': self.head, 'files': files}}}})
+        if 'Blob { oid }' in joined:
+            answer = {}
+            for arg in args:
+                key, _, expression = arg.partition('=')
+                if key[:1] in ('o', 'n') and key[1:].isdigit():
+                    revision, path = expression.split(':', 1)
+                    answer[key] = {'oid': f'{revision if path in self.touched else OLD}:{path}'}
+            return json.dumps({'data': {'repository': answer}})
         if 'object(expression' in joined:
             if self.reads_of_blobs:
                 self.blobs = self.later_blobs.pop(0) if self.later_blobs else self.blobs
@@ -603,6 +614,90 @@ class MergeLockTests(unittest.TestCase):
                        '-f', 'base=refs/heads/main', '-f', f'head={OLD}'), fake.calls)
         self.assertIn(('pr', 'merge', '66', '-R', REPO, '--merge', '--match-head-commit', NEW, '--admin'), fake.calls)
         self.assertTrue(out.endswith(f'merged 66 {MERGED}\n'), out)
+
+    def test_a_clean_update_prints_both_checks_and_proceeds_to_the_ci_wait_and_the_merge(self):
+        fake = FakeGitHub(behind=[1], checks=[GREEN, GREEN, GREEN, PENDING, GREEN])
+        fake.files = ['app.py', 'lib.py']
+        with patch.object(merge_lock, 'local_check', return_value=None):
+            code, out, err = self.run_main(fake, '66', '--repo', REPO)
+        self.assertEqual((code, err), (0, ''))
+        self.assertIn(f'updated {REPO}#66 to {NEW}\npr diff unchanged: yes (GraphQL additions and deletions)\n'
+                      f'main touched a PR file: no\nwaiting for CI at {NEW}\n', out)
+        [blobs] = [call for call in fake.calls if 'Blob { oid }' in ' '.join(call)]
+        self.assertTrue({f'o1={OLD}:lib.py', f'n1={NEW}:lib.py'} <= set(blobs), blobs)
+        self.assertIn(('pr', 'merge', '66', '-R', REPO, '--merge', '--match-head-commit', NEW), fake.calls)
+
+    def test_an_update_that_changes_the_pr_diff_or_touches_a_pr_file_ends_the_turn_unmerged(self):
+        graphql = 'GraphQL additions and deletions'
+        for case, lines_after, touched, local, printed, paths in (
+                ('changed diff', {'app.py': (2, 1)}, set(), None,
+                 f'pr diff unchanged: no ({graphql})\nmain touched a PR file: no\n', 'app.py lib.py'),
+                ('overlap', {}, {'lib.py'}, None,
+                 f'pr diff unchanged: yes ({graphql})\nmain touched a PR file: yes (lib.py)\n', 'lib.py'),
+                ('changed diff by git', {}, set(), (False, set()),
+                 'pr diff unchanged: no (git patch-id)\nmain touched a PR file: no\n', 'app.py lib.py'),
+                ('overlap by git', {}, set(), (True, {'lib.py', 'README.md'}),
+                 'pr diff unchanged: yes (git patch-id)\nmain touched a PR file: yes (lib.py)\n', 'lib.py')):
+            with self.subTest(case=case):
+                fake = FakeGitHub(behind=[1])
+                fake.files, fake.lines_after, fake.touched = ['app.py', 'lib.py'], lines_after, touched
+                with patch.object(merge_lock, 'local_check', return_value=local):
+                    code, out, err = self.run_main(fake, '66', '--repo', REPO)
+                self.assertEqual(code, 1)
+                self.assertTrue(out.endswith(f'updated {REPO}#66 to {NEW}\n{printed}'), out)
+                self.assertIn('; the turn ends unmerged. Review the overlap: the main commits that touched those '
+                              f'files (git log -p {OLD}..{NEW} -- {paths}) plus the PR diff, then run merge_lock.py '
+                              'again', err)
+                self.assertFalse(any(call[:2] == ('pr', 'merge') for call in fake.calls))
+                self.assertEqual(self.tickets(), [])  # no rejoin ticket: the lane re-reviews first
+        # An update that cannot be compared fails closed: a rerun would find the PR up to date and skip the check.
+        fake = FakeGitHub(behind=[1])
+        answer = fake.gh
+
+        def gh(*args, retry=True):
+            if 'files(first' in ' '.join(args) and fake.head == NEW:
+                raise merge_lock.Stop('gh api graphql failed: boom')
+            return answer(*args, retry=retry)
+        fake.gh = gh
+        code, out, err = self.run_main(fake, '66', '--repo', REPO)
+        self.assertEqual(code, 1)
+        self.assertIn(f'the update to {NEW} could not be compared (gh api graphql failed: boom); the turn ends', err)
+        self.assertNotIn('pr diff unchanged', out)
+        self.assertEqual(self.tickets(), [])
+
+    def test_a_checkout_of_the_repository_compares_an_update_by_git_patch_id(self):
+        self.enterContext(chdir(self.enterContext(tempfile.TemporaryDirectory())))
+
+        def git(*args):
+            return subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'commit.gpgsign=false',
+                                   '-c', 'core.hooksPath=/dev/null', *args], check=True, capture_output=True,
+                                  text=True).stdout.strip()
+
+        def commit(branch, path, text):
+            if git('branch', '--show-current') != branch:  # a checkout of the unborn main fails
+                git('checkout', '-q', branch)
+            Path(path).write_text(text)
+            git('add', path)
+            git('commit', '-qm', path)
+            return git('rev-parse', 'HEAD')
+        git('init', '-q', '-b', 'main')
+        git('remote', 'add', 'origin', 'https://github.com/acme/app.git')
+        commit('main', 'b.txt', 'x\n')
+        base = commit('main', 'a.txt', '1\n2\n3\n4\n5\n')
+        git('branch', 'pr')
+        head = commit('pr', 'a.txt', '1\n2\n3pr\n4\n5\n')
+        for path, text, expected in (
+                ('b.txt', 'y\n', (True, {'b.txt'})),  # main touches no PR file
+                ('a.txt', '0\n1\n2\n3\n4\n5\n', (True, {'a.txt'})),  # main touches the PR file; the PR lines only move
+                ('a.txt', '0\n1\n2\n3pr\n4\n5\n', (False, {'a.txt'}))):  # main takes the PR line: the PR diff changes
+            new_base = commit('main', path, text)
+            git('checkout', '-q', 'pr')
+            git('merge', '-q', '--no-edit', 'main')  # the update merges the base into the PR branch
+            new = git('rev-parse', 'HEAD')
+            self.assertEqual(merge_lock.local_check(REPO, base, head, new_base, new), expected)
+            base, head = new_base, new
+        git('remote', 'set-url', 'origin', 'https://github.com/acme/application.git')
+        self.assertIsNone(merge_lock.local_check(REPO, base, head, base, head))  # the cwd is no checkout of acme/app
 
     def test_a_required_check_that_has_not_started_keeps_the_wait_open(self):
         build = [('build', 'pass')]

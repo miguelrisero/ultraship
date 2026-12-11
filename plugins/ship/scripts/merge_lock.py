@@ -8,10 +8,13 @@ When main requires green checks on an up-to-date branch, each merge makes the ru
 stale. Every merge on this host therefore waits for green CI at its head outside the lock, then takes a ticket and
 waits for its turn: runs take the lock in arrival order. On its turn a run reads the PR again and merges an up-to-date
 green head with `--match-head-commit` at once; a PR behind its base is updated and keeps the turn through CI at the
-new head. A run that reached the front and ends by a signal, or by a Stop that leaves its PR able to merge soon, leaves
-its ticket as a rejoin ticket up to REJOIN after the PR's first such stop, and a new run of the same PR adopts
-it, so a re-review keeps the PR's place. `<lock>.holder` names the run that holds the lock: that run removes it on
-release, and a waiter reads a holder whose pid is gone as stale. The host config names the repositories and their
+new head. After each update the run prints `pr diff unchanged: yes|no (<source>)` and `main touched a PR file: yes|no
+(<paths>)`, from git patch-id in a checkout of the repository in the cwd, else from GraphQL. A changed PR diff or a
+touched PR file ends the turn unmerged and without a rejoin ticket, so the lane reviews the overlap and runs
+merge_lock.py again. A run that reached the front and ends by a signal, or by a Stop that leaves its PR able to merge
+soon, leaves its ticket as a rejoin ticket up to REJOIN after the PR's first such stop, and a new run of the same PR
+adopts it, so a re-review keeps the PR's place. `<lock>.holder` names the run that holds the lock: that run removes it
+on release, and a waiter reads a holder whose pid is gone as stale. The host config names the repositories and their
 required checks:
 `${SHIP_MERGE_LOCK_CONFIG:-${XDG_STATE_HOME:-$HOME/.local/state}/ship/merge-lock}`, one line per repository,
 `<owner>/<repo> [required-check-name ...]`, with blank lines and `#` comments allowed.
@@ -53,7 +56,8 @@ class Stop(Exception):
 
 class Final(Stop):
     """Ends the run and the PR's turn, because the PR cannot merge soon: red CI, a conflict or a failed branch update,
-    a closed or merged PR, a version refusal, a merge refusal, or CI past CI_LIMIT."""
+    an update that needs a review of its overlap, a closed or merged PR, a version refusal, a merge refusal, or CI past
+    CI_LIMIT."""
 
 
 class RateLimited(Stop):
@@ -341,9 +345,10 @@ UPDATE_BRANCH = ('mutation($id: ID!) { updatePullRequestBranch(input: {pullReque
                  '{ pullRequest { headRefOid } } }')
 
 
-VERSION_FILES = ('query($owner: String!, $name: String!, $number: Int!, $after: String) '
-                 '{ repository(owner: $owner, name: $name) { pullRequest(number: $number) { baseRefName headRefOid '
-                 'files(first: 100, after: $after) { nodes { path } pageInfo { hasNextPage endCursor } } } } }')
+PR_FILES = ('query($owner: String!, $name: String!, $number: Int!, $after: String) '
+            '{ repository(owner: $owner, name: $name) { pullRequest(number: $number) { baseRefName baseRefOid '
+            'headRefOid files(first: 100, after: $after) { nodes { path changeType additions deletions } '
+            'pageInfo { hasNextPage endCursor } } } } }')
 
 
 def graphql(query, retry=True, **fields):
@@ -352,6 +357,29 @@ def graphql(query, retry=True, **fields):
     for key, value in fields.items():
         args += ['-F' if isinstance(value, int) else '-f', f'{key}={value}']
     return json.loads(gh(*args, retry=retry))['data']
+
+
+def pr_files(repo, number, retry=True):
+    """Read the PR's base, its head and its changed files, one page per 100 files."""
+    owner, name = repo.split('/')
+    nodes, after = [], None
+    while True:  # bound: one page per 100 changed files
+        pr = graphql(PR_FILES, retry, owner=owner, name=name, number=int(number),
+                     **({} if after is None else {'after': after}))['repository']['pullRequest']
+        nodes += pr['files']['nodes']
+        if not pr['files']['pageInfo']['hasNextPage']:
+            return {**pr, 'files': nodes}
+        after = pr['files']['pageInfo']['endCursor']
+
+
+def blob_fields(repo, expressions, field, retry=True):
+    """Read one field of the blob that each `<revision>:<path>` expression names, in one GraphQL call."""
+    owner, name = repo.split('/')
+    query = ('query($owner: String!, $name: String!, ' + ', '.join(f'${key}: String!' for key in expressions)
+             + ') { repository(owner: $owner, name: $name) { '
+             + ' '.join(f'{key}: object(expression: ${key}) {{ ... on Blob {{ {field} }} }}' for key in expressions)
+             + ' } }')
+    return graphql(query, retry, owner=owner, name=name, **expressions)['repository']
 
 
 def behind(repo, base, head):
@@ -384,6 +412,85 @@ def update_branch(repo, number, head):
     raise Final(f'GitHub accepted the update of {repo}#{number}, but its head stayed {head} for 5 minutes')
 
 
+def pr_diff(repo, number, head):
+    """Read the PR at head from GraphQL: its base tip, its files with their change type, and their line counts."""
+    pr = pr_files(repo, number)
+    if pr['headRefOid'] != head:
+        raise Stop(f'GitHub reads {repo}#{number} at {pr["headRefOid"]}, not at {head}; run merge_lock.py again')
+    return {'base': pr['baseRefOid'], 'files': {node['path']: node['changeType'] for node in pr['files']},
+            'lines': {node['path']: (node['additions'], node['deletions']) for node in pr['files']}}
+
+
+def git(*args, stdin=None):
+    """Run one git command in the cwd and return its stdout; raise on a failure."""
+    return subprocess.run(['git', *args], input=stdin, capture_output=True, text=True, timeout=300,
+                          check=True).stdout
+
+
+def local_check(repo, old_base, old, new_base, new):
+    """Compare an update in a checkout of the repository in the cwd, which fetches the commits it lacks. Return (the
+    git patch-ids of the PR's own changed lines match, the paths main changed between the old and the new merge base);
+    None when the cwd is no checkout of the repository or git fails."""
+    try:
+        remote = next(line.split()[0] for line in git('remote', '-v').splitlines()
+                      if re.search(rf'github\.com[:/]{re.escape(repo)}(?:\.git)?\s', line, re.I))
+        missing = [oid for oid in (old_base, old, new_base, new) if subprocess.run(
+            ['git', 'cat-file', '-e', f'{oid}^{{commit}}'], capture_output=True, timeout=60).returncode]
+        if missing:
+            git('fetch', '--quiet', '--no-tags', remote, *missing)
+        forks, ids = [], []
+        for base, head in ((old_base, old), (new_base, new)):
+            forks.append(git('merge-base', base, head).strip())
+            diff = git('diff', '--no-color', '--no-ext-diff', '-U0', f'{base}...{head}')
+            ids.append(git('patch-id', '--stable', stdin=diff).partition(' ')[0])
+        return ids[0] == ids[1], set(git('diff', '-z', '--no-renames', '--name-only', *forks).split('\0')) - {''}
+    except (OSError, subprocess.SubprocessError, StopIteration):
+        return None
+
+
+def changed_blobs(repo, old, new, paths):
+    """The paths whose blob differs between two commits, read through GraphQL; a missing file reads as none."""
+    changed = []
+    for start in range(0, len(paths), 100):  # bound: one call per 100 paths
+        chunk = paths[start:start + 100]
+        expressions = {f'{side}{index}': f'{oid}:{path}' for index, path in enumerate(chunk)
+                       for side, oid in (('o', old), ('n', new))}
+        found = blob_fields(repo, expressions, 'oid')
+        changed += [path for index, path in enumerate(chunk) if found.get(f'o{index}') != found.get(f'n{index}')]
+    return changed
+
+
+def check_update(repo, number, old, new, before):
+    """Print whether the update from old to new kept the PR diff and whether main touched a PR file. End the turn
+    when either fails, because the PR's completion review saw neither change."""
+    paths = sorted(before['files'])
+    try:
+        after = pr_diff(repo, number, new)
+        paths = sorted(before['files'].keys() | after['files'].keys())
+        local = local_check(repo, before['base'], old, after['base'], new)
+        if local:
+            source, same, main = 'git patch-id', before['files'] == after['files'] and local[0], local[1]
+        else:
+            source = 'GraphQL additions and deletions'
+            same = (before['files'], before['lines']) == (after['files'], after['lines'])
+            # shortcut: a GraphQL compare lists no files, so this reads the PR files whose blob the update changed;
+            # a main change that the PR already had changes no blob but changes the PR diff, which the line above reads.
+            main = changed_blobs(repo, old, new, paths)
+    except Exception as error:  # a rerun finds the PR up to date and skips this check, so an unread update fails closed
+        cause, touched = f'could not be compared ({error})', []
+    else:
+        touched = [path for path in paths if path in main]
+        print(f'pr diff unchanged: {"yes" if same else "no"} ({source})', flush=True)
+        print(f'main touched a PR file: {"yes (" + ", ".join(touched) + ")" if touched else "no"}', flush=True)
+        if same and not touched:
+            return
+        cause = ' and '.join(([] if same else ['changed the PR diff'])
+                             + ([f'brought main changes to {", ".join(touched)}'] if touched else []))
+    raise Final(f'{repo}#{number}: the update to {new} {cause}; the turn ends unmerged. Review the overlap: the main '
+                f'commits that touched those files (git log -p {old}..{new} -- {shlex.join(touched or paths)}) plus '
+                'the PR diff, then run merge_lock.py again')
+
+
 def version_key(version):
     return tuple(map(int, version.split('.'))) if isinstance(version, str) and re.fullmatch(r'\d+(?:\.\d+)*',
                                                                                             version) else None
@@ -391,18 +498,11 @@ def version_key(version):
 
 def version_denial(repo, number, head=None, retry=True):
     """Name a plugin the PR changes whose plugin.json or marketplace.json version is not above its base branch's."""
-    owner, name = repo.split('/')
-    plugins, after = set(), None
-    while True:  # bound: one page per 100 changed files
-        pr = graphql(VERSION_FILES, retry, owner=owner, name=name, number=int(number),
-                     **({} if after is None else {'after': after}))['repository']['pullRequest']
-        # shortcut: GraphQL gives a renamed file's new path only, so a move out of plugins/<name>/ goes unseen;
-        # read the REST file list for its previous_filename if such a move ships a stale version.
-        plugins.update(path.split('/')[1] for path in (node['path'] for node in pr['files']['nodes'])
-                       if path.startswith('plugins/') and path.count('/') >= 2)
-        if not pr['files']['pageInfo']['hasNextPage']:
-            break
-        after = pr['files']['pageInfo']['endCursor']
+    pr = pr_files(repo, number, retry)
+    # shortcut: GraphQL gives a renamed file's new path only, so a move out of plugins/<name>/ goes unseen;
+    # read the REST file list for its previous_filename if such a move ships a stale version.
+    plugins = {path.split('/')[1] for path in (node['path'] for node in pr['files'])
+               if path.startswith('plugins/') and path.count('/') >= 2}
     if not plugins:
         return None
     head, base = head or pr['headRefOid'], pr['baseRefName']
@@ -411,11 +511,7 @@ def version_denial(repo, number, head=None, retry=True):
     expressions = {}
     for index, path in enumerate(paths):
         expressions[f'h{index}'], expressions[f'b{index}'] = f'{head}:{path}', f'refs/heads/{base}:{path}'
-    query = ('query($owner: String!, $name: String!, ' + ', '.join(f'${key}: String!' for key in expressions)
-             + ') { repository(owner: $owner, name: $name) { '
-             + ' '.join(f'{key}: object(expression: ${key}) {{ ... on Blob {{ text }} }}' for key in expressions)
-             + ' } }')
-    blobs = graphql(query, retry, owner=owner, name=name, **expressions)['repository']
+    blobs = blob_fields(repo, expressions, 'text', retry)
     versions = []
     for index, (path, plugin) in enumerate(paths.items()):
         texts = [(blobs.get(f'{side}{index}') or {}).get('text') for side in 'hb']
@@ -522,7 +618,10 @@ def merge(repo, number, extra, required):
         base, head = pr['baseRefName'], pr['headRefOid']
         if behind(repo, base, head):
             # The run keeps its turn through this CI wait: a merge before it would make the PR behind again.
-            head = update_branch(repo, number, head)
+            before = pr_diff(repo, number, head)
+            new = update_branch(repo, number, head)
+            check_update(repo, number, head, new, before)
+            head = new
             print(f'waiting for CI at {head}', flush=True)
             wait_ci(repo, number, head, required)
         elif not ci_state(pr, head, required)[0]:
