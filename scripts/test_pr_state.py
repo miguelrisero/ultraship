@@ -166,13 +166,25 @@ class PrStateTests(unittest.TestCase):
         return path
 
     def test_pages_add_only_cursors_to_the_query(self):
-        self.assertEqual(pr_state.QUERY.count('workflowRun { databaseId createdAt event workflow { name } }'), 2)
+        self.assertEqual(pr_state.QUERY.count('databaseId createdAt event workflow { name } }'), 2)
         paged = pr_state.PAGED_QUERY
         for added in (', $contextsAfter: String, $suitesAfter: String, $threadsAfter: String',
                       ', after: $contextsAfter', ', after: $suitesAfter', ', after: $threadsAfter'):
             self.assertEqual(paged.count(added), 1, added)
             paged = paged.replace(added, '')
         self.assertEqual(paged, pr_state.QUERY)
+
+    def test_snapshot_carries_the_workflow_file_and_run_head(self):
+        answer = copy.deepcopy(RECORDED)
+        pr = answer['data']['repository']['pullRequest']
+        row = next(node for node in contexts(pr)['nodes'] if node.get('conclusion') == 'SKIPPED')
+        suite = row['checkSuite']
+        suite['commit'] = {'oid': 'def4560000000000000000000000000000000000'}
+        suite['workflowRun']['file'] = {'path': '.github/workflows/security.yml', 'repositoryName': 'owner/repo'}
+        self.queue('graphql', answer)
+        check = next(check for check in self.snapshot()['checks'] if check['name'] == row['name'])
+        self.assertEqual((check['runPath'], check['runRepo'], check['runHead']),
+                         ('.github/workflows/security.yml', 'owner/repo', suite['commit']['oid']))
 
     def test_recorded_answer_becomes_the_snapshot(self):
         self.queue('graphql', RECORDED)
@@ -209,6 +221,12 @@ class PrStateTests(unittest.TestCase):
         status = checks['Vercel \u2013 patricia-app']
         self.assertEqual((status['kind'], status['status'], status['conclusion'], status['startedAt']),
                          ('status', 'SUCCESS', None, '2026-12-07T02:48:07Z'))
+
+    def test_run_skips_keep_a_skip_that_a_newer_report_hides(self):
+        nodes = [check_run('scan', conclusion='SKIPPED', started='2026-12-07T02:47:00Z', run=1),
+                 check_run('scan', conclusion='SUCCESS', started='2026-12-07T03:47:00Z', run=2)]
+        self.assertEqual([row['runId'] for row in pr_state.check_rows(nodes)], [2])
+        self.assertEqual([row['runId'] for row in pr_state.run_skip_rows(nodes)], [1])
 
     def test_buckets_follow_gh_and_keep_the_newest_report(self):
         cases = {'SUCCESS': 'pass', 'SKIPPED': 'skipping', 'NEUTRAL': 'skipping', 'FAILURE': 'fail',

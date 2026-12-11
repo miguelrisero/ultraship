@@ -20,11 +20,15 @@ interval=300
 waited=0
 started="$(date +%s)"
 reader=(python3 "$(dirname -- "${BASH_SOURCE[0]}")/pr_state.py")
+state_py="${reader[1]}"
 [ -z "${PR_STATE_CMD:-}" ] || reader=("$PR_STATE_CMD")
 
 err="$(mktemp)"
 skips="$(mktemp)"
-trap 'rm -f "$err" "$skips"' EXIT
+workflow_cache="$(mktemp)" || workflow_cache=
+cache_path="$workflow_cache"
+workflow_deadline=$((started + (timeout > 0 ? timeout : 45)))
+trap 'rm -f "$err" "$skips" ${workflow_cache:+"$workflow_cache"}' EXIT
 reason() {
   local line
   line="$(head -n 1 "$err")"
@@ -39,21 +43,44 @@ unignored() {
   done
 }
 # Print the snapshot on stdin as one PR line (fields joined by \x1f, so an empty field keeps its place),
-# then one tab-separated line per check: bucket, name, link, isRequired, runId, runCreatedAt, conclusion.
-# The PR line ends with two space-separated lists of run IDs: the check suites that failed at startup
-# ("?" for no run), and the unfinished check suites of a workflow run.
+# then one tab-separated line per check: bucket, name, link, isRequired, runId, runCreatedAt, draft-dependent skip.
+# The PR line includes the startup failure and unfinished run IDs, followed by the workflow cache status.
 table() {
   python3 -I -c '
-import json, sys
+import json, runpy, sys
+from pathlib import Path
 s = json.load(sys.stdin)
+bad = set()
+cache_failed = False
+if not s["isDraft"] and s["readyAt"] and any(c["conclusion"] == "SKIPPED"
+                                             for c in s.get("runSkips", s["checks"])):
+    state = runpy.run_path(sys.argv[1])
+    candidates = state["draft_skip_rows"](s)
+    if candidates and "runSkips" not in s:
+        # A snapshot from an older reader can hide a skip behind a newer report, so prove nothing from it.
+        bad = {str(c["runId"]) for c in candidates}
+    elif candidates:
+        cache_path = Path(sys.argv[2])
+        try:
+            if not sys.argv[2]:
+                raise OSError("workflow cache unavailable")
+            cached = cache_path.read_text()
+            cache = json.loads(cached) if cached else {}
+            bad = state["draft_skips"](s, candidates, cache, int(sys.argv[3]))
+            cache_path.write_text(json.dumps(cache))
+        except (OSError, ValueError, AttributeError, TypeError):
+            bad = {str(c["runId"]) for c in candidates}
+            cache_failed = True
 startup = " ".join(str(u["runId"] or "?") for u in s["suites"] if u["conclusion"] == "STARTUP_FAILURE")
 unfinished = " ".join(str(u["runId"]) for u in s["suites"] if u["runId"] and u["status"] != "COMPLETED")
 print("\x1f".join(["/".join(s["url"].split("/")[3:5]), s["baseRefName"], s["headRefOid"], str(s["isDraft"]).lower(),
-                   s["mergeable"] or "", s["mergeStateStatus"] or "", s["readyAt"] or "", startup, unfinished]))
+                   s["mergeable"] or "", s["mergeStateStatus"] or "", s["readyAt"] or "", startup, unfinished,
+                   "failed" if cache_failed else ""]))
 for c in s["checks"]:
-    print("\t".join("" if c[k] is None else str(c[k])
-                    for k in ("bucket", "name", "link", "isRequired", "runId", "runCreatedAt", "conclusion")))
-'
+    fields = ["" if c[k] is None else str(c[k])
+              for k in ("bucket", "name", "link", "isRequired", "runId", "runCreatedAt")]
+    print("\t".join(fields + ["True" if str(c["runId"]) in bad else ""]))
+' "$state_py" "$cache_path" "$workflow_deadline"
 }
 
 good=
@@ -82,8 +109,9 @@ while :; do # bound: the start and remaining deadlines exit the loop
     good=1
     # After a good live read, later polls can use a server answer polled after this script started.
     cache=(--cache-since "$started")
-    IFS=$'\x1f' read -r repo base head draft mergeable merge_state ready startup unfinished \
+    IFS=$'\x1f' read -r repo base head draft mergeable merge_state ready startup unfinished cache_failed \
       <<<"$(head -n 1 <<<"$parsed")"
+    [ -z "$cache_failed" ] || cache_path=
     checks="$(tail -n +2 <<<"$parsed")"
     if [ "$mergeable" = CONFLICTING ] || [ "$merge_state" = DIRTY ]; then conflict="branch conflicts with $base"; fi
     # The required list comes from classic protection and branch rules, read once per run through a one-hour cache.
@@ -119,8 +147,8 @@ while :; do # bound: the start and remaining deadlines exit the loop
     fi
     # A PR can have been a draft, and some workflows start no run on ready_for_review. So on a ready PR, a green
     # row from an Actions run counts when the run was created at or after the latest ready_for_review event,
-    # or skipped no job. A re-run keeps created_at and replays the draft payload. No event means the PR was never
-    # a draft. On a base that requires no check, an unfinished workflow run can still add checks, so it holds the
+    # or every skipped job has a draft-independent condition. A re-run keeps created_at and replays the draft payload.
+    # On a base that requires no check, an unfinished workflow run can still add checks, so it holds the
     # wait unless all its visible checks are ignored, and a run that failed at startup reports no check, so its
     # check suite fails the wait.
     rows="$(REQUIRED="$required" DRAFT="$draft" READY="$ready" SKIPS="$skips" EVERY="$every" REPO="$repo" \
@@ -129,7 +157,7 @@ while :; do # bound: the start and remaining deadlines exit the loop
       $2 == "" { next }
       {
         row[++count] = $0
-        if ($7 == "SKIPPED" && $5 != "") skipped[$5] = 1
+        if ($7 == "True") skipped[$5] = 1
         if ($5 != "") { visible[$5] = 1; if ($2 in required) held[$5] = 1 }
       }
       END {
@@ -210,6 +238,8 @@ while :; do # bound: the start and remaining deadlines exit the loop
     echo "$conflict; CI will not start"
     exit 5
   fi
+  elapsed=$(($(date +%s) - started))
+  [ "$elapsed" -le "$waited" ] || waited=$elapsed
   if [ "$waited" -ge "$timeout" ]; then
     judged
     [ -z "$rows" ] || printf '%s\n' "$rows"
@@ -221,13 +251,19 @@ while :; do # bound: the start and remaining deadlines exit the loop
     exit 3
   fi
   pause=$interval
-  # A rate-limited read waits by gh-wait's one rate-limit rule, within the remaining time.
   if [ -n "$note" ] && grep -qiE 'rate limit|RATE_LIMITED|HTTP 429' "$err"; then
     pause="$(bash "$(dirname -- "${BASH_SOURCE[0]}")/gh-wait" limit "$interval")" || pause=$interval
-    left=$((timeout - waited))
-    [ "$left" -ge "$interval" ] || left=$interval
-    [ "$pause" -le "$left" ] || pause=$left
   fi
-  sleep "$pause"
-  waited=$((waited + pause))
+  elapsed=$(($(date +%s) - started))
+  [ "$elapsed" -le "$waited" ] || waited=$elapsed
+  bound=$timeout
+  if [ -n "$known" ] && [ -z "$note$rows$conflict" ] && [ "$start_timeout" -lt "$bound" ]; then
+    bound=$start_timeout
+  fi
+  left=$((bound - waited))
+  [ "$pause" -le "$left" ] || pause=$left
+  if [ "$pause" -gt 0 ]; then
+    sleep "$pause"
+    waited=$((waited + pause))
+  fi
 done

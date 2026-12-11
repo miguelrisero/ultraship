@@ -24,6 +24,7 @@ a rate limit, a network error or a timeout); 64 on a usage error. The reason goe
 then one line for each refused server answer.
 references/pr-state.md documents the snapshot fields.
 """
+from base64 import b64decode
 from datetime import datetime, timezone
 import fcntl
 import grp
@@ -53,6 +54,7 @@ query PrState($owner: String!, $repo: String!, $number: Int!) {
       isDraft
       headRefOid
       baseRefName
+      baseRefOid
       mergeable
       mergeStateStatus
       mergedAt
@@ -77,7 +79,10 @@ query PrState($owner: String!, $repo: String!, $number: Int!) {
                     startedAt
                     detailsUrl
                     isRequired(pullRequestNumber: $number)
-                    checkSuite { workflowRun { databaseId createdAt event workflow { name } } }
+                    checkSuite {
+                      commit { oid }
+                      workflowRun { file { path repositoryName } databaseId createdAt event workflow { name } }
+                    }
                   }
                   ... on StatusContext {
                     context
@@ -184,19 +189,36 @@ def run_fields(run):
             'workflow': run['workflow']['name']}
 
 
-def check_rows(nodes):
+def raw_check_rows(nodes):
     rows = []
     for node in nodes:
         if node['__typename'] == 'CheckRun':
             state = node['conclusion'] if node['status'] == 'COMPLETED' else node['status']
-            rows.append({'name': node['name'], 'kind': 'check', 'status': node['status'],
-                         'conclusion': node['conclusion'], 'bucket': BUCKETS.get(state, 'pending'),
-                         'isRequired': node['isRequired'], 'startedAt': node['startedAt'], 'link': node['detailsUrl'],
-                         **run_fields((node['checkSuite'] or {}).get('workflowRun'))})
+            suite = node['checkSuite'] or {}
+            run = suite.get('workflowRun')
+            row = {'name': node['name'], 'kind': 'check', 'status': node['status'],
+                   'conclusion': node['conclusion'], 'bucket': BUCKETS.get(state, 'pending'),
+                   'isRequired': node['isRequired'], 'startedAt': node['startedAt'], 'link': node['detailsUrl'],
+                   **run_fields(run)}
+            file = (run or {}).get('file')
+            if file:
+                row.update(runPath=file.get('path'), runRepo=file.get('repositoryName'),
+                           runHead=(suite.get('commit') or {}).get('oid'))
+            rows.append(row)
         elif node['__typename'] == 'StatusContext':
             rows.append({'name': node['context'], 'kind': 'status', 'status': node['state'], 'conclusion': None,
                          'bucket': BUCKETS.get(node['state'], 'pending'), 'isRequired': node['isRequired'],
                          'startedAt': node['createdAt'], 'link': node['targetUrl'], **run_fields(None)})
+    return rows
+
+
+def run_skip_rows(nodes):
+    # Every skipped job of every run, before the newest-report filter, so a newer report cannot hide a draft-era skip.
+    return [row for row in raw_check_rows(nodes) if row['runId'] is not None and row['conclusion'] == 'SKIPPED']
+
+
+def check_rows(nodes):
+    rows = raw_check_rows(nodes)
     # Keep the newest report of each check of each workflow and event, as `gh pr checks` does. A report with no
     # start time is queued, so it counts as the newest and an older pass cannot hide it.
     seen, unique = set(), []
@@ -225,11 +247,13 @@ def normalize(pr, source, polled_at, rate_limit):
     return {
         'source': source, 'polled_at': polled_at, 'url': pr['url'], 'number': pr['number'], 'state': pr['state'],
         'isDraft': pr['isDraft'], 'headRefOid': pr['headRefOid'], 'baseRefName': pr['baseRefName'],
+        'baseRefOid': pr.get('baseRefOid'),
         'mergeable': pr['mergeable'], 'mergeStateStatus': pr['mergeStateStatus'], 'mergedAt': pr['mergedAt'],
         'mergeCommitOid': (pr['mergeCommit'] or {}).get('oid'),
         'readyAt': ready[-1]['createdAt'] if ready else None,
         'rollupState': rollup['state'] if rollup else None,
         'checks': check_rows(contexts['nodes']),
+        'runSkips': run_skip_rows(contexts['nodes']),
         # A workflow run that fails at startup has a check suite and no check run.
         'suites': [{'status': suite['status'], 'conclusion': suite['conclusion'], **run_fields(suite['workflowRun'])}
                    for suite in suites['nodes']],
@@ -440,7 +464,7 @@ def spent_until(resource):
     return reset if time.time() < reset <= time.time() + RESET_MAX_AHEAD else None
 
 
-def gh_api(*args, etag=None):
+def gh_api(*args, etag=None, timeout=45):
     """Run one `gh api` read. Return the HTTP status (0 when gh got no answer), the lower-case headers, the body and
     the finished process. Every reader on the host waits out a budget that a read found spent."""
     resource = 'graphql' if args[0] == 'graphql' else 'core'
@@ -449,9 +473,9 @@ def gh_api(*args, etag=None):
         raise ReadError(TEMPORARY, f'API rate limit: the {resource} budget is spent until {reset} (epoch seconds)')
     argv = ['gh', 'api', *args, '--include'] + (['-H', f'If-None-Match: {etag}'] if etag else [])
     try:
-        done = subprocess.run(argv, capture_output=True, text=True, timeout=45)
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
-        raise ReadError(TEMPORARY, 'the GitHub read timed out after 45 seconds') from None
+        raise ReadError(TEMPORARY, f'the GitHub read timed out after {timeout:g} seconds') from None
     except OSError as error:
         raise ReadError(HARD, f'gh could not run: {error.strerror}') from None
     status, headers, body = 0, {}, done.stdout
@@ -513,10 +537,10 @@ def shared(key, fetch, since):
     return kept['answer']
 
 
-def rest(path, etag, keep, missing):
+def rest(path, etag, keep, missing, *, timeout=45):
     """One REST read of path, sent with If-None-Match when an ETag is kept. Return (ETag, keep(answer)), or None
     for 304 Not Modified. HTTP 404 is a hard error with the reason `missing`."""
-    status, headers, body, done = gh_api(path, etag=etag)
+    status, headers, body, done = gh_api(path, etag=etag, timeout=timeout)
     if status == 304 and etag:
         return None
     if status == 404:
@@ -529,6 +553,264 @@ def rest(path, etag, keep, missing):
         return headers.get('etag'), keep(json.loads(body))
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise ReadError(HARD, f'the GitHub answer lacks an expected field: {type(error).__name__} {error}') from None
+
+
+def yaml_fields(lines):
+    fields = {}
+    indent = lines[0][0] if lines else 0
+    for depth, line in lines:
+        if depth == indent:
+            key, sep, value = line.partition(':')
+            key = key.strip()
+            if len(key) >= 2 and key[0] in '\'"' and key[-1] == key[0]:
+                key = key[1:-1]
+            if (not sep or value and not value.startswith((' ', '\t'))
+                    or not re.fullmatch(r'[A-Za-z0-9_-]+', key) or key in fields):
+                raise ValueError('unsupported workflow mapping')
+            nested = []
+            fields[key] = (value.strip(), nested)
+        elif depth > indent:
+            nested.append((depth, line))
+        else:
+            raise ValueError('invalid workflow indentation')
+    return fields
+
+
+def yaml_value(value):
+    # Only a space outside quotes can start an inline comment.
+    quote_char = None
+    for i, char in enumerate(value):
+        if quote_char:
+            if char == quote_char and not (char == '"' and value[i - 1] == '\\'):
+                quote_char = None
+        elif char == '#' and (i == 0 or value[i - 1].isspace()):
+            return value[:i].rstrip()
+        elif char in '\'"' and (i == 0 or value[i - 1] in ' ([=,!'):
+            quote_char = char
+    if quote_char:
+        raise ValueError('unclosed workflow quote')
+    return value
+
+
+def block_mapping(field, *, fold_keys=False):
+    raw, nested = field
+    if yaml_value(raw):
+        raise ValueError('unsupported workflow mapping')
+    fields = yaml_fields(nested)
+    if fold_keys:
+        folded = {key.lower(): value for key, value in fields.items()}
+        if len(folded) != len(fields):
+            raise ValueError('ambiguous workflow keys')
+        return folded
+    return fields
+
+
+def simple_scalar(field, *, expression=False):
+    raw, nested = field
+    value = yaml_value(raw)
+    if not value or nested or '\\' in value or value[0] in '[{&*|>%@`' or value.startswith(('! ', '!!', '!<')):
+        raise ValueError('unsupported workflow scalar')
+    if value[0] in '\'"':
+        if value[-1] != value[0] or value[0] in value[1:-1]:
+            raise ValueError('unsupported quoted workflow scalar')
+        value = value[1:-1]
+    elif ': ' in value or value.startswith('!'):
+        raise ValueError('unsupported plain workflow scalar')
+    if not expression and '${{' in value:
+        raise ValueError('workflow scalar contains an expression')
+    return value
+
+
+PLAIN_NAME = re.compile(r'[A-Za-z0-9 _.()/-]+', re.ASCII)
+
+
+def plain_name(raw, nested=()):
+    # Accept only names that need no YAML interpretation, so the checker and YAML read the same text.
+    if nested or not PLAIN_NAME.fullmatch(raw.strip()):
+        raise ValueError('unsupported workflow job name')
+    return raw.strip()
+
+
+INPUT = r'inputs\.([A-Za-z_][A-Za-z0-9_-]*)'
+OPERAND = re.compile(rf'{INPUT}|true|false|null|-?(?:0|[1-9][0-9]*)(?:\.[0-9]+)?|\'[^\']*\'', re.ASCII)
+OPERATOR = re.compile(r'&&|\|\||==|!=|<=|>=|<|>')
+
+
+def condition_inputs(field):
+    if '#' in field[0]:
+        raise ValueError('comment in workflow condition')
+    value = simple_scalar(field, expression=True)
+    if value.startswith('${{') and value.endswith('}}'):
+        value = value[3:-2].strip()
+    if not value or '${{' in value:
+        raise ValueError('unsupported workflow expression')
+    inputs, depth, operand = set(), 0, True
+    while value:
+        if operand and value[0] in '!(':
+            depth += value[0] == '('
+            value = value[1:].lstrip()
+            continue
+        if not operand and depth and value[0] == ')':
+            depth -= 1
+            value = value[1:].lstrip()
+            continue
+        match = (OPERAND if operand else OPERATOR).match(value)
+        if not match:
+            raise ValueError('condition requires a context other than inputs or uses unsupported syntax')
+        if operand and match[1]:
+            inputs.add(match[1].lower())
+        operand = not operand
+        value = value[match.end():].lstrip()
+    if operand or depth:
+        raise ValueError('incomplete workflow expression')
+    return inputs
+
+
+def workflow_fields(body):
+    # shortcut: read simple block mappings, keep unfamiliar YAML pending until a parser can prove it safe.
+    if any(c.isspace() and c not in ' \t\r\n' for c in body):
+        raise ValueError('unsupported workflow whitespace')
+    lines = [(len(line) - len(line.lstrip(' ')), line.strip()) for line in body.splitlines()
+             if line.strip() and not line.lstrip().startswith('#')]
+    if any(line.lstrip(' ').startswith('\t') for line in body.splitlines()):
+        raise ValueError('unsupported workflow indentation')
+    if not lines or lines[0][0] != 0:
+        raise ValueError('unsupported workflow indentation')
+    return block_mapping(('', lines), fold_keys=True)
+
+
+def draft_skip_rows(snapshot):
+    ready = snapshot['readyAt']
+    return [row for row in snapshot.get('runSkips', snapshot['checks'])
+            if row['runId'] is not None and row['conclusion'] == 'SKIPPED'
+            and row['runCreatedAt'] and ready and row['runCreatedAt'] < ready and not snapshot['isDraft']]
+
+
+def draft_skips(snapshot, rows, cache, deadline):
+    """Return runs for which at least one skip lacks proof of draft independence."""
+    runs = cache.setdefault('runs', {})
+    workflows = cache.setdefault('workflows', {})
+    run_bases = cache.setdefault('run_bases', {})
+    for row in snapshot['checks'] + snapshot.get('runSkips', []):
+        if row['runId'] is not None and row.get('runPath') and row.get('runRepo') and row.get('runHead'):
+            runs[str(row['runId'])] = [row['runRepo'], row['runPath'], row['runHead'], row.get('runEvent')]
+
+    def historical_base(run, sha, event):
+        if run not in run_bases:
+            run_bases[run] = None
+            owner, repo, number = pr_reference(snapshot['url'])
+            if not re.fullmatch(r'[1-9][0-9]*', run):
+                raise ValueError('invalid workflow run ID')
+            left = deadline - time.time()
+            if left <= 0:
+                raise ValueError('workflow read deadline reached')
+            _, details = rest(f'repos/{owner}/{repo}/actions/runs/{run}', None, lambda answer: answer,
+                              f'run {run} not found', timeout=min(45, left))
+            if str(details['id']) != run or details['head_sha'].lower() != sha.lower() or details['event'] != event:
+                raise ValueError('workflow run metadata does not match the check')
+            matches = [pr for pr in details['pull_requests'] if pr['number'] == number]
+            if len(matches) == 1:
+                run_bases[run] = matches[0]['base']['sha']
+        return run_bases[run]
+
+    def workflow_text(endpoint):
+        def decode(file):
+            if file['type'] != 'file' or file['encoding'] != 'base64' or 'target' in file or 'submodule_git_url' in file:
+                raise ValueError('unsupported workflow contents')
+            return b64decode(''.join(file['content'].splitlines()), validate=True).decode('utf-8')
+
+        if endpoint not in workflows:
+            workflows[endpoint] = None
+            left = deadline - time.time()
+            if left > 0:
+                _, workflows[endpoint] = rest(endpoint, None, decode, 'workflow not found', timeout=min(45, left))
+        return workflows[endpoint]
+
+    def read_workflow(repo, path, revisions):
+        repo = repo.removeprefix('https://github.com/').strip('/').lower()
+        if not (re.fullmatch(rf'{NAME}/{NAME}', repo) and re.fullmatch(r'\.github/workflows/[\w.-]+\.ya?ml', path)
+                and all(isinstance(sha, str) and re.fullmatch(r'[0-9a-fA-F]{40}', sha) for sha in revisions)):
+            raise ValueError('workflow location missing or invalid')
+        head = None
+        for sha in dict.fromkeys(sha.lower() for sha in revisions):
+            body = workflow_text(f'repos/{repo}/contents/{quote(path)}?ref={sha}')
+            if body is None or (head is not None and head != body):
+                raise ValueError('workflow contents are missing or differ across revisions')
+            head = body
+        return repo, workflow_fields(head)
+
+    def paths(repo, path, revisions, name, seen=()):
+        repo, workflow = read_workflow(repo, path, revisions)
+        identity = (repo, path, revisions[0].lower())
+        if identity in seen:
+            raise ValueError('cyclic workflow call')
+        for key, fields in block_mapping(workflow['jobs']).items():
+            job = block_mapping(fields, fold_keys=True)
+            label = plain_name(*job['name']) if 'name' in job else plain_name(key)
+            prefix = label + ' / '
+            if 'strategy' in job and name.startswith(label + ' ('):
+                raise ValueError('possible matrix job')
+            step = (job, workflow)
+            if name == label:
+                yield (step,)
+            elif 'uses' in job and name.startswith(prefix):
+                uses = simple_scalar(job['uses'])
+                if uses.startswith('./'):
+                    target = (repo, uses[2:], revisions)
+                else:
+                    remote, _, ref = uses.partition('@')
+                    owner, repository, file = remote.split('/', 2)
+                    # A full SHA in identical callers names the same reusable file at every revision.
+                    target = (f'{owner}/{repository}', file, (ref,))
+                for tail in paths(*target, name[len(prefix):], (*seen, identity)):
+                    yield (step, *tail)
+
+    def independent(repo, path, revisions, name):
+        plain_name(name)
+        candidates = paths(repo, path, revisions, name)
+        match = next(candidates, None)
+        if not match or next(candidates, None) is not None:
+            return False
+        bindings = None
+        for index, (job, workflow) in enumerate(match):
+            if 'strategy' in job or 'needs' in job:
+                return False
+            if index == len(match) - 1 and ('uses' in job or 'if' not in job):
+                return False
+            if 'if' in job:
+                inputs = condition_inputs(job['if'])
+                if not inputs or bindings is None:
+                    return False
+                for name in inputs:
+                    if name in bindings:
+                        simple_scalar(bindings[name])
+                    else:
+                        triggers = block_mapping(workflow['on'], fold_keys=True)
+                        call = block_mapping(triggers['workflow_call'], fold_keys=True)
+                        declared = block_mapping(call['inputs'], fold_keys=True)
+                        options = block_mapping(declared[name], fold_keys=True)
+                        if 'default' in options:
+                            simple_scalar(options['default'])
+                        elif simple_scalar(options['type']) not in ('boolean', 'number', 'string'):
+                            return False
+            bindings = block_mapping(job.get('with', ('', [])), fold_keys=True)
+        return True
+
+    bad = set()
+    for row in rows:
+        run = str(row['runId'])
+        if run not in bad:
+            try:
+                repo, path, sha, event = runs[run]
+                if event not in ('pull_request', 'pull_request_target'):
+                    bad.add(run)
+                    continue
+                revisions = (sha, snapshot.get('baseRefOid'), historical_base(run, sha, event))
+                if not independent(repo, path, revisions, row['name']):
+                    bad.add(run)
+            except (ReadError, ValueError, KeyError, TypeError, AttributeError, RecursionError):
+                bad.add(run)
+    return bad
 
 
 def graphql_data(query, **fields):
