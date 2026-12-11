@@ -463,6 +463,43 @@ class MergeLockTests(unittest.TestCase):
         self.assertEqual(polls, [1])
         self.assertEqual(self.tickets(), [])
 
+    def test_reruns_of_one_pr_share_one_turn(self):
+        with self.assertRaises(merge_lock.Stop), merge_lock.host_lock(REPO, 167):
+            raise merge_lock.Stop('re-review the new head')
+        [ticket] = self.tickets()
+        body = json.loads(ticket.read_text())
+        self.assertEqual(body['rejoin_until'], body['turn_until'])
+        self.assertTrue(merge_lock.utc_now() < body['turn_until'] <= merge_lock.utc_now(merge_lock.REJOIN))
+        late = merge_lock.utc_now(60)  # most of the turn is gone
+        ticket.write_text(json.dumps({**body, 'turn_until': late, 'rejoin_until': late}))
+        # A second adoption keeps turn_until, so its stop leaves the same end.
+        with self.assertRaises(merge_lock.Stop), merge_lock.host_lock(REPO, 167):
+            self.assertEqual(json.loads(ticket.read_text())['turn_until'], late)
+            raise merge_lock.Stop('re-review again')
+        self.assertEqual(self.tickets(), [ticket])
+        body = json.loads(ticket.read_text())
+        self.assertEqual((body['turn_until'], body['rejoin_until']), (late, late))
+        # A stop after turn_until leaves no ticket.
+        clock, real = [], merge_lock.utc_now
+        with patch.object(merge_lock, 'utc_now', lambda later=0: clock[0] if clock else real(later)), \
+                self.assertRaises(merge_lock.Stop), merge_lock.host_lock(REPO, 167):
+            clock.append('2999-01-01T00:00:00Z')
+            raise merge_lock.Stop('re-review after the turn')
+        self.assertEqual(self.tickets(), [])
+
+    def test_a_merge_refusal_on_the_turn_frees_the_place(self):
+        fake = FakeGitHub()
+        answer = fake.gh
+
+        def gh(*args, retry=True):
+            if args[:2] == ('pr', 'merge'):
+                raise merge_lock.Stop('gh pr merge failed: Pull request is not mergeable')
+            return answer(*args, retry=retry)
+        fake.gh = gh
+        code, _, err = self.run_main(fake, '66', '--repo', REPO)
+        self.assertEqual((code, err), (1, 'merge_lock: gh pr merge failed: Pull request is not mergeable\n'))
+        self.assertEqual(self.tickets(), [])
+
     def test_a_signal_while_the_run_waits_for_its_turn_removes_its_ticket(self):
         for signum in (signal.SIGTERM, signal.SIGHUP):
             self.addCleanup(signal.signal, signum, signal.getsignal(signum))

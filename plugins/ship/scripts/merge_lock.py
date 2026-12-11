@@ -9,10 +9,10 @@ stale. Every merge on this host therefore waits for green CI at its head outside
 waits for its turn: runs take the lock in arrival order. On its turn a run reads the PR again and merges an up-to-date
 green head with `--match-head-commit` at once; a PR behind its base is updated and keeps the turn through CI at the
 new head. A run that reached the front and ends by a signal, or by a Stop that leaves its PR able to merge soon, leaves
-its ticket as a rejoin ticket for REJOIN, and a new run of the same PR adopts it, so a re-review keeps the PR's place.
-`<lock>.holder` names the run that holds the
-lock: that run removes it on release, and a waiter reads a holder whose pid is gone as stale. The host config names the
-repositories and their required checks:
+its ticket as a rejoin ticket up to REJOIN after the PR first reached the front, and a new run of the same PR adopts
+it, so a re-review keeps the PR's place. `<lock>.holder` names the run that holds the lock: that run removes it on
+release, and a waiter reads a holder whose pid is gone as stale. The host config names the repositories and their
+required checks:
 `${SHIP_MERGE_LOCK_CONFIG:-${XDG_STATE_HOME:-$HOME/.local/state}/ship/merge-lock}`, one line per repository,
 `<owner>/<repo> [required-check-name ...]`, with blank lines and `#` comments allowed.
 
@@ -53,7 +53,7 @@ class Stop(Exception):
 
 class Final(Stop):
     """Ends the run and the PR's turn, because the PR cannot merge soon: red CI, a conflict or a failed branch update,
-    a closed or merged PR, a version refusal, or CI past CI_LIMIT."""
+    a closed or merged PR, a version refusal, a merge refusal, or CI past CI_LIMIT."""
 
 
 class RateLimited(Stop):
@@ -190,7 +190,7 @@ def queue(lock):
 
 
 def adopt(tickets, number):
-    """Return (ticket, its open file with the ticket lock held) for a free rejoin ticket of the PR, or None."""
+    """Return (ticket, its open file with the ticket lock held, its body) for a free rejoin ticket of the PR."""
     for ticket in tickets:
         try:
             mine = open(ticket, 'r+', errors='replace')
@@ -201,9 +201,10 @@ def adopt(tickets, number):
             fcntl.flock(mine, fcntl.LOCK_EX | fcntl.LOCK_NB)
             text = mine.read()
             # The same file still has the name: a queue() read removes an expired ticket before this lock.
-            if rejoin_until(text) and json.loads(text)['pr'] == number and \
+            body = rejoin_until(text) and json.loads(text)
+            if body and body['pr'] == number and body['turn_until'] == body['rejoin_until'] and \
                     os.path.samestat(os.fstat(mine.fileno()), os.stat(ticket)):
-                return ticket, mine
+                return ticket, mine, body
         except (OSError, KeyError):
             pass
         mine.close()
@@ -260,7 +261,8 @@ def host_lock(repo, number):
     """Hold the exclusive lock of the repository in arrival order; the OS drops it when this process ends, also after
     a crash. Each waiter holds a file lock on a ticket whose name sorts by arrival, and takes the lock only when no
     older ticket remains. A run that reached the front and ends by a signal, an interrupt, or a Stop other than Final
-    leaves a rejoin ticket; a waiter adopts the rejoin ticket of its own PR ahead of it, with its place."""
+    leaves a rejoin ticket; a waiter adopts the rejoin ticket of its own PR ahead of it, with its place. The PR's first
+    arrival at the front sets turn_until, which every adopter keeps: its reruns hold the front for REJOIN in total."""
     path = lock_path(repo)
     path.parent.mkdir(parents=True, exist_ok=True)
     holder = Path(f'{path}.holder')
@@ -287,12 +289,16 @@ def host_lock(repo, number):
                     if adopted:  # a run never waits behind its own PR
                         ticket.unlink(missing_ok=True)  # before the close frees the ticket lock
                         mine.close()
-                        ticket, mine = adopted
+                        ticket, mine, body = adopted
                         tickets.enter_context(mine)
+                        run['turn_until'] = body['turn_until']
                         rewrite(mine, run)  # the adopted name keeps its arrival place; the body drops rejoin_until
                         continue
                     if not ahead:
                         front = True
+                        if 'turn_until' not in run:
+                            run['turn_until'] = utc_now(REJOIN)
+                            rewrite(mine, run)
                         with contextlib.suppress(BlockingIOError):
                             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
                             break
@@ -310,15 +316,15 @@ def host_lock(repo, number):
                 yield
             except BaseException as error:
                 # A lane stops a run by a signal to re-review; a Final Stop leaves a PR that cannot merge soon.
-                rejoin = front and isinstance(error, (SystemExit, KeyboardInterrupt, Stop)) and \
-                    not isinstance(error, Final)
+                rejoin = front and utc_now() < run['turn_until'] and \
+                    isinstance(error, (SystemExit, KeyboardInterrupt, Stop)) and not isinstance(error, Final)
                 raise
             finally:
                 with contextlib.suppress(OSError):
                     if mark and holder.read_text() == mark:  # it still names this run, not one that wrote it since
                         holder.unlink()
                 if rejoin:
-                    rewrite(mine, {**run, 'rejoin_until': utc_now(REJOIN)})  # the close frees it for an adopter
+                    rewrite(mine, {**run, 'rejoin_until': run['turn_until']})  # the close frees it for an adopter
                 else:
                     ticket.unlink(missing_ok=True)  # before the close frees the ticket lock
     finally:
@@ -549,6 +555,8 @@ def merge(repo, number, extra, required):
                     # The base can move during the wait; CI at this head checked the old base only.
                     if behind(repo, base, head):
                         break
+                except Stop as error:  # GitHub refused the merge for a cause other than a rate limit
+                    raise Final(str(error)) from None
             break
         if merged:
             for _ in range(5):  # bound: GitHub sets the merge commit within seconds of the merge
