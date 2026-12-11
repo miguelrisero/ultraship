@@ -110,6 +110,7 @@ The review gives zero authority for implementation or publication.
 Start every writer brief with `You may always` and `Only the owner` from the loaded writer definition. Keep the exact brief scope and its prohibitions.
 Copy the [flaky guard lock rule](ci-and-locks.md#flaky-guard-lock) into every writer brief that can run the flaky-pattern guard.
 Apply [Loaded instructions and refusals](owner-decisions.md#loaded-instructions-and-refusals).
+Keep a [writer record](#writer-record) for every writer you dispatch.
 
 For each slice, in order:
 
@@ -117,6 +118,16 @@ For each slice, in order:
 2. Confirm the tests pass on the writer's head. When the brief bans local test execution, the writer runs no tests and CI or the coordinator's gated run proves them instead.
 3. Dispatch a slice reviewer from the [roster rule](roster.md#peak-window-rule) on the diff at that SHA.
 4. Send real P0 and P1 findings to the slice's writer under the [writer continuation rule](../SKILL.md#roles). Commit the fixed slice.
+
+### Writer record
+
+Keep one writer record on the run board for every writer dispatch, including fix-batch and merge writers. Ship and Chief read this same record.
+
+1. At dispatch, record the dispatched seat, its agent ID, and its resolved model from the seat's agent definition.
+2. When the writer returns, bind each commit SHA that it returned to its writer record. A continued writer keeps its writer record.
+3. Bind the commit SHAs before you dispatch any review or verification of those commits.
+
+The [roster rule](roster.md#peak-window-rule) and Chief verification read these records to skip a reviewer or verifier with the writer's model.
 
 ## 4. High panel
 

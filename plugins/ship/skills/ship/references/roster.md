@@ -19,8 +19,8 @@ Use the UTC time at dispatch. The peak window starts at 08:00Z and ends before 2
 | Completion-gate review (exact pushed head before merge) | `reviewer--opus`, `reviewer--astra` | `reviewer--opus`, `reviewer--astra` | `reviewer--sonnet` |
 
 Give every triage seat, including `reviewer--sonnet`, the [Babysit triage contract](../../babysit/SKILL.md#one-round) with per-item dispositions.
-Resolve each seat's model from its agent definition. When you take a slice, verification, or completion-gate reviewer, or a billing and authorization verifier, from its chain, skip a seat that resolves to the model of a writer seat with a commit in the reviewed range. Read those writer seats from the lane board. Keep the chain order for the eligible seats.
-Take the billing and authorization verifier from the chain `verifier--opus`, `verifier--astra`, `verifier--sonnet`. Hold the verification when the lane board has no writer record for the reviewed range, or when no eligible registered verifier remains. Resume it when the writer record and an eligible registered verifier are available.
+Resolve each seat's model from its agent definition. When you take a slice, verification, or completion-gate reviewer, or a billing and authorization verifier, from its chain, skip a seat whose resolved model matches a [writer record](pipeline.md#writer-record) on the run board that is bound to a commit in the reviewed range. Keep the chain order for the eligible seats.
+Take the billing and authorization verifier from the chain `verifier--opus`, `verifier--astra`, `verifier--sonnet`. Hold the verification when a commit that the lane added to the reviewed range has no writer record on the run board, or when no eligible registered verifier remains. Resume it when the writer records and an eligible registered verifier are available.
 Use `reviewer--astra` for the completion-gate review only when `reviewer--opus` is unavailable or ineligible.
 Use `reviewer--luna` as the last fallback for both [important planning](pipeline.md#important-planning) rounds, after the refutation chain and after the verification reviewer chain.
 Use `driver--astra` only when `ship:driver` is unavailable.

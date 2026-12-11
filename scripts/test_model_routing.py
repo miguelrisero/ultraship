@@ -35,6 +35,37 @@ def packaging_git_context():
             yield
 
 
+PIPELINE_WRITER_RECORD = (
+    'Keep a [writer record](#writer-record) for every writer you dispatch.',
+    'Keep one writer record on the run board for every writer dispatch, including fix-batch and merge writers. '
+    'Ship and Chief read this same record.',
+    '1. At dispatch, record the dispatched seat, its agent ID, and its resolved model from the seat\'s agent definition.',
+    '2. When the writer returns, bind each commit SHA that it returned to its writer record. '
+    'A continued writer keeps its writer record.',
+    '3. Bind the commit SHAs before you dispatch any review or verification of those commits.',
+)
+ROSTER_WRITER_SKIP = (
+    'When you take a slice, verification, or completion-gate reviewer, or a billing and authorization verifier, '
+    'from its chain, skip a seat whose resolved model matches a [writer record](pipeline.md#writer-record) on the '
+    'run board that is bound to a commit in the reviewed range. Keep the chain order for the eligible seats.'
+)
+ROSTER_VERIFIER_HOLD = (
+    'Take the billing and authorization verifier from the chain `verifier--opus`, `verifier--astra`, `verifier--sonnet`. '
+    'Hold the verification when a commit that the lane added to the reviewed range has no writer record on the run board, '
+    'or when no eligible registered verifier remains. '
+    'Resume it when the writer records and an eligible registered verifier are available.'
+)
+LANDING_WRITER_RECORD = (
+    'The rule skips a verifier whose resolved model matches a writer record bound to a commit in the verified range.',
+    "Read the writer records of the verified range from the run board. The installed ship plugin's "
+    '`skills/ship/references/pipeline.md` Writer record section defines them; keep no second copy.',
+    'If a commit that the lane added to the verified range has no writer record on the run board, '
+    'or no eligible registered verifier remains, hold verification and record its status on the run board.',
+    'Resume verification when the writer records and an eligible registered verifier are available.',
+    'Record each substitution on the run board.',
+)
+
+
 def roster_rows(section):
     roster = (ROOT / 'plugins/ship/skills/ship/references/roster.md').read_text()
     body = roster.split(f'## {section}\n', 1)[1].split('\n## ', 1)[0]
@@ -552,10 +583,7 @@ class ModelRoutingTests(unittest.TestCase):
 
     def test_reviewers_skip_the_model_that_wrote_the_reviewed_commits_in_both_windows(self):
         roster = (ROOT / 'plugins/ship/skills/ship/references/roster.md').read_text()
-        self.assertIn('When you take a slice, verification, or completion-gate reviewer, or a billing and authorization '
-                      'verifier, from its chain, skip a seat that resolves to the model of a writer seat with a commit '
-                      'in the reviewed range. Read those writer seats from the lane board. '
-                      'Keep the chain order for the eligible seats.', roster)
+        self.assertIn(ROSTER_WRITER_SKIP, roster)
         chains = {row[0]: row for row in roster_rows('Peak-window rule')}
         writers, reviewers = chains['Writer'], chains['Slice and verification reviewer']
         gate = chains['Completion-gate review (exact pushed head before merge)']
@@ -615,7 +643,7 @@ class ModelRoutingTests(unittest.TestCase):
 
     def test_chief_holds_verification_when_the_paired_native_route_is_missing(self):
         readme = (ROOT / 'plugins/chief/README.md').read_text()
-        self.assertIn('Upgrade Chief to `1.8.9` and Ship to `1.15.58` together', readme)
+        self.assertIn('Upgrade Chief and Ship together, from the same marketplace release, before using these routes.', readme)
         run = ROOT / 'plugins/chief/skills/run'
         skill = (run / 'SKILL.md').read_text()
         self.assertIn('[verifier dispatch check](references/landing.md#verifier-dispatch-check)', skill)
@@ -625,17 +653,15 @@ class ModelRoutingTests(unittest.TestCase):
         check = check[1].split('\n## ', 1)[0]
         self.assertIn('Before dispatch, confirm that the current session lists the exact native route `ship:verifier--opus`.', check)
         self.assertIn('If the route is absent or cannot be confirmed, hold verification', check)
-        self.assertIn('Report Ship `1.15.58` as the required plugin version and Chief `1.8.9` as its paired version.', check)
+        self.assertIn('Report that the session needs Ship and Chief from the same marketplace release.', check)
+        self.assertNotRegex(check, r'`\d+\.\d+\.\d+`')
         for sentence in (
             "Select the verifier with the roster rule in the installed ship plugin's `skills/ship/references/roster.md`.",
             'The chain is `ship:verifier--opus`, `ship:verifier--astra`, then `ship:verifier--sonnet`.',
-            'Read the writer seats of the verified range from the lane board.',
             'Dispatch only a registered verifier, with the Agent `model` field unset.',
             'Use a fallback only when the exact Opus route is registered and every earlier verifier in the chain '
             'is unavailable or ineligible.',
-            'If the lane board has no writer record for the verified range, or no eligible registered verifier remains, '
-            'hold verification and record its status on the board.',
-            'Resume verification when the writer record and an eligible registered verifier are available.',
+            *LANDING_WRITER_RECORD,
         ):
             with self.subTest(sentence=sentence):
                 self.assertIn(sentence, check)
@@ -647,13 +673,8 @@ class ModelRoutingTests(unittest.TestCase):
 
     def test_verifiers_skip_the_writer_model_and_hold_without_an_eligible_registered_seat(self):
         roster = (ROOT / 'plugins/ship/skills/ship/references/roster.md').read_text()
-        self.assertIn('When you take a slice, verification, or completion-gate reviewer, or a billing and authorization '
-                      'verifier, from its chain, skip a seat that resolves to the model of a writer seat with a commit '
-                      'in the reviewed range. Read those writer seats from the lane board.', roster)
-        self.assertIn('Take the billing and authorization verifier from the chain `verifier--opus`, `verifier--astra`, '
-                      '`verifier--sonnet`. Hold the verification when the lane board has no writer record for the '
-                      'reviewed range, or when no eligible registered verifier remains. Resume it when the writer record '
-                      'and an eligible registered verifier are available.', roster)
+        self.assertIn(ROSTER_WRITER_SKIP, roster)
+        self.assertIn(ROSTER_VERIFIER_HOLD, roster)
         details = roster_details()
         chain = ['verifier--opus', *details['verifier--opus'][3]]
         self.assertEqual(chain, ['verifier--opus', 'verifier--astra', 'verifier--sonnet'])
@@ -692,6 +713,50 @@ class ModelRoutingTests(unittest.TestCase):
         self.assertIsNone(verifier({'writer--fable52'}, registered=('verifier--astra', 'verifier--sonnet')))
         self.assertEqual(verifier({'writer--fable52'}), 'verifier--opus')
         self.assertEqual(seat_model('verifier--astra'), seat_model('writer--astra'))
+
+    def test_writer_records_bind_the_producer_to_review_and_verification(self):
+        pipeline = (ROOT / 'plugins/ship/skills/ship/references/pipeline.md').read_text()
+        slices = pipeline.split('## 3. Slices\n', 1)[1].split('\n## ', 1)[0]
+        self.assertIn('\n### Writer record\n', slices)
+        for sentence in PIPELINE_WRITER_RECORD:
+            with self.subTest(producer=sentence):
+                self.assertIn(sentence, slices)
+        roster = (ROOT / 'plugins/ship/skills/ship/references/roster.md').read_text()
+        landing = (ROOT / 'plugins/chief/skills/run/references/landing.md').read_text()
+        check = landing.split('## Verifier dispatch check\n', 1)[1].split('\n## ', 1)[0]
+        for sentence in (ROSTER_WRITER_SKIP, ROSTER_VERIFIER_HOLD):
+            with self.subTest(consumer=sentence):
+                self.assertIn(sentence, roster)
+        for sentence in LANDING_WRITER_RECORD:
+            with self.subTest(consumer=sentence):
+                self.assertIn(sentence, check)
+        for name, text in (('roster', roster), ('landing', check)):
+            with self.subTest(board=name):
+                self.assertIn('run board', text)
+                self.assertNotRegex(text, r'(?<!run )board')
+
+        def record(seat, agent_id, *commits):
+            return {'seat': seat, 'agent_id': agent_id, 'model': seat_model(seat), 'commits': set(commits)}
+
+        run_board = [record('writer--astra', 'agent-1', 'c1'), record('writer--opus', 'agent-2', 'c2')]
+        chain = ['verifier--opus', *roster_details()['verifier--opus'][3]]
+        reviewers = {row[0]: row for row in roster_rows('Peak-window rule')}['Slice and verification reviewer']
+
+        def pick(seats, reviewed):
+            if not reviewed <= {sha for entry in run_board for sha in entry['commits']}:
+                return None
+            models = {entry['model'] for entry in run_board if entry['commits'] & reviewed}
+            return next((seat for seat in seats if seat_model(seat) not in models), None)
+
+        self.assertEqual(run_board[0]['model'], 'gpt-6.3-astra')
+        self.assertEqual(pick(seat_names(reviewers[1]) + seat_names(reviewers[3]), {'c1'}), 'reviewer--opus')
+        self.assertEqual(pick(seat_names(reviewers[2]) + seat_names(reviewers[3]), {'c2'}), 'reviewer--astra')
+        self.assertEqual(pick(chain, {'c1'}), 'verifier--opus')
+        self.assertEqual(pick(chain, {'c2'}), 'verifier--astra')
+        self.assertEqual(pick(chain, {'c1', 'c2'}), 'verifier--sonnet')
+        self.assertIsNone(pick(chain, {'c1', 'c3'}))
+        run_board[0]['commits'].add('c3')
+        self.assertEqual(pick(chain, {'c1', 'c3'}), 'verifier--opus')
 
     def test_sol_validator_requires_explicit_xhigh_and_rejects_retired_models(self):
         cases = (
