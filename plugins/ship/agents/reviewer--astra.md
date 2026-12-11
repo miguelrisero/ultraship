@@ -1,8 +1,8 @@
 ---
 name: reviewer--astra
-description: Panel seat for every panel, and the fallback for ship:reviewer--opus-panel.
-model: gpt-6.2-astra
-effort: xhigh
+description: Slice and verification review inside 08:00-20:00Z; completion-gate review only when reviewer--opus is unavailable or ineligible; plan refutation; panel seat for every panel, and the fallback for ship:reviewer--opus-panel. Follow skills/ship/references/roster.md#peak-window-rule.
+model: gpt-6.3-astra
+effort: high
 tools: Read, Grep, Glob, LSP, WebFetch, WebSearch
 ---
 

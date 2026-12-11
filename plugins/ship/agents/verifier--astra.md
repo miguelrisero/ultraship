@@ -1,8 +1,8 @@
 ---
 name: verifier--astra
 description: Fallback verifier. Use only when ship:verifier--opus is unavailable.
-model: gpt-6.2-astra
-effort: xhigh
+model: gpt-6.3-astra
+effort: high
 tools: Read, Grep, Glob, LSP, WebFetch, WebSearch
 ---
 

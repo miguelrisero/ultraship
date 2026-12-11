@@ -1,6 +1,6 @@
 ---
 name: driver--sol
-description: Lane driver. Follow skills/ship/references/roster.md#peak-window-rule.
+description: Opt-in Sol lane driver, used only when the owner names Sol for the lane. Follow skills/ship/references/roster.md#peak-window-rule.
 model: gpt-6.2-sol
 effort: xhigh
 ---

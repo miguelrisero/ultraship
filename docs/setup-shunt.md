@@ -9,6 +9,8 @@ The other models reach Claude Code through [Better Shunt](https://github.com/mig
 | `claude-opus-5-5`, `claude-fable-5-2`, `claude-sonnet-5-5` | Anthropic | shunt passthrough |
 | `gpt-6.2-sol`, `gpt-6-luna`, `gpt-6.2-astra` | ChatGPT login (Codex) | shunt `responses` adapter |
 
+The `ship` Astra seats use `gpt-6.3-astra`. It needs the [Astra 6.3 opt-in](#astra-63-opt-in); the stock setup in this guide has no route for it.
+
 shunt selects the route from the `model` field of each request.
 It sends an unmapped `claude-*` ID to Anthropic with the credential of the caller.
 
@@ -282,6 +284,39 @@ Do not give a per-call `model` override.
 
 6. Open Claude Code and run `/model`. Every entry from `modelPicker.options` must appear.
 
+## Astra 6.3 opt-in
+
+The `ship` Astra seats (`driver--astra`, `planner--astra`, `reviewer--astra`, `triage--astra`, `verifier--astra` and `writer--astra`) pin `gpt-6.3-astra` at effort `high`.
+The stock setup in this guide has no route for `gpt-6.3-astra`. On a host without the route, shunt sends the request to Anthropic, the Astra seat is unavailable, and Ship dispatches the next seat in its [roster chain](../plugins/ship/skills/ship/references/roster.md#peak-window-rule).
+
+### Prerequisites for Astra 6.3
+
+- A Shunt build that is compatible with `gpt-6.3-astra`. The build must route the model through the Codex `responses` adapter, pass effort `high`, stream responses, and keep native ToolSearch active.
+- A ChatGPT account that is entitled to `gpt-6.3-astra`, signed in on the host with `codex login`.
+
+### Opt in on a managed host
+
+The host manager owns the Shunt build, the routes and the Claude Code settings on a managed host.
+
+1. Ask the host manager to turn on `gpt-6.3-astra` through the manager's own route.
+2. Do not edit `shunt.toml`, `settings.json` or the shunt binary by hand on a managed host.
+3. Keep the stock routes and the saved model defaults in place.
+4. Run the manager's synthetic probe procedure. Use only a synthetic prompt, with no customer data and no secrets.
+
+On a host that you manage yourself, add the route only on a compatible build, and collect the same evidence.
+
+### Evidence before dispatch
+
+Do not dispatch an Astra seat until the evidence shows each of these items:
+
+- The exact route: the gateway serves `gpt-6.3-astra` through the Codex `responses` adapter, and the evidence names the upstream model.
+- The resolved model and effort: a probe resolves to `gpt-6.3-astra` at effort `high`.
+- Bounded usage: each probe sets a small output limit, and the evidence records its usage.
+- Streaming: a streamed probe response completes.
+- Native ToolSearch: a probe session shows native ToolSearch as active through the gateway.
+
+If an item is missing or fails, do not dispatch an Astra seat. Ask the host manager to roll back through the same route.
+
 ## Troubleshooting
 
 | Symptom | Cause | Action |
@@ -293,6 +328,7 @@ Do not give a per-call `model` override.
 | Effort stays at `medium` | The model has no effort setting. | Set `modelSettings.<bare ID>.effortLevel`, or run `/effort`. |
 | A native model shows a 200K window | The ID has no `[1m]` suffix. | Select `claude-opus-5-5[1m]` or `claude-fable-5-2[1m]`. |
 | A routed model goes to Anthropic | The ID has no route. | Compare the ID with `GET /routes`. |
+| Every Ship Astra seat is unavailable | The host has no `gpt-6.3-astra` route. | Follow the [Astra 6.3 opt-in](#astra-63-opt-in). |
 
 The `x-gateway-upstream` response header names the upstream that served a request.
 The [shunt documentation](https://shunt.sh) has more troubleshooting cases.

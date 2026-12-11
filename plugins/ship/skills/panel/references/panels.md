@@ -3,7 +3,9 @@
 ## Tiers
 
 Use the [panel seats](../../ship/references/roster.md#panel-seats) and their [fallbacks](../../ship/references/roster.md#seat-details).
-When `design` or `final` uses the required seat's fallback, the panel counts one Astra seat and is incomplete.
+Resolve each seat's model from its agent definition.
+Skip a fallback whose resolved model is already reserved for or used by another seat of the same panel, and try the next eligible entry in its chain.
+A seat whose eligible chain runs out stays missing. When the required seat of `design` or `final` stays missing, the panel is incomplete.
 
 Model families for vote counting: OpenAI (`sol`, `astra`, `luna`), Anthropic (`opus`, `opus-panel`, `sonnet`, `fable52`).
 
