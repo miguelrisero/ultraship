@@ -32,7 +32,7 @@ import threading
 import time
 
 PR_STATE = Path(__file__).resolve().parents[1] / 'skills/ship/scripts/pr_state.py'
-POLL = 60  # seconds between CI reads and between lock-wait lines
+POLL = 120  # seconds between CI reads and between lock-wait lines
 JITTER = 300  # the random part of gh-wait's rate-limit pause (`% 301` in gh-wait's limit_pause)
 GH_WAIT = Path(__file__).resolve().parents[1] / 'skills/ship/scripts/gh-wait'
 CI_LIMIT = 75 * 60
