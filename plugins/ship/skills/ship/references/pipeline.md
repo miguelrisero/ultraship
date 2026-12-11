@@ -2,6 +2,8 @@
 
 Light mode runs steps 1, 3, 5, 7, 9, 10, and 12.
 Apply the [important planning gate](#important-planning) in either mode when its scope applies.
+In either mode, before build, state the CI cost of each CI check, gate or pinned file the work adds, as the [planner's return list](../../../references/planner.md) defines it.
+Remove each addition with no failure that only it catches. Do this before the plan freezes, or before step 3 in light mode.
 
 At any owner-dependent step, apply [owner decisions](owner-decisions.md). Record the Input and blocked scope on the board. Continue independent work without claiming the dependent step passes. Keep external CI/deploy waits tied to their run identities.
 
@@ -48,7 +50,7 @@ Give the planner the objective, constraints, and evidence paths. Freeze its outp
 - Slices in build order, each with files, a test, and an acceptance check.
 - Premises, each with a falsifier. Check each falsifier before step 3. Return to planning on a falsified premise. Apply the important planning rework limit when applicable.
 - A conformance snapshot: the acceptance checks the finished branch must meet.
-- The CI cost from the [planner's return list](../../../references/planner.md). Before step 3, remove each new check, gate or pinned file that has no failure only it catches.
+- The CI cost from the [planner's return list](../../../references/planner.md), after the removals the rule at the top of this file requires.
 
 Require prior confirmation only when the important planning gate applies.
 Run `ship:panel design` on the frozen plan before step 3 for design-heavy work.
