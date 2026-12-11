@@ -218,10 +218,17 @@ This instruction grants zero additional permission and requires no simultaneous 
    Use `${CLAUDE_PLUGIN_ROOT}/scripts/vercel-browser-open.sh` only for a READY Vercel Preview in the linked team's scope with the current project name.
    Relink if the project name changes.
    Use the canonical deployment URL for the checked commit. Exclude branch aliases and custom aliases.
-   Only the named tool holds the credential value within its own process boundary. The agent never sees the value.
-   Use a fresh named browser session. Allow no network, HAR, or trace output from that session.
+   Only the named tool handles the credential value. The agent never sees the value.
+   Use a fresh named browser session. The wrapper starts it at `about:blank` before it obtains the credential.
+   Continue the check in the same named browser session.
+   The wrapper writes the header to a temporary `0600` config file in a `0700` directory for the authenticated open.
+   The wrapper attempts cleanup after success, failure, or a handled signal. A forced kill can leave the file behind.
+   The session keeps the header for the preview origin until the session closes.
+   Allow no network, HAR, or trace output from that session.
    Always close the session with `agent-browser --session <name> close` when the check ends, even on failure.
-   The opt-in synthetic test checks retained state after open. This test cannot prove isolation from other processes of the same user.
+   The opt-in synthetic test uses a fake Vercel CLI, a dummy credential, and a local HTTPS server.
+   It checks header delivery, origin scope, config cleanup on success and failure, retained state after open, and session closure.
+   This test cannot prove isolation from other processes of the same user.
 4. Sign in with `agent-browser` as the preview admin when the changed screen requires authentication.
    Create an owned synthetic sample dashboard or record only when the changed screen needs one and seed authority permits it.
 5. Open the changed screen and exercise the changed interaction in the matching preview.
