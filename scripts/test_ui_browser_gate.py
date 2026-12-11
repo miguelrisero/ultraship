@@ -73,7 +73,30 @@ class UIBrowserGateTests(unittest.TestCase):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, shared)
         self.assertIn('**Default preview route (steps 1–5).**', gate)
-        self.assertIn('Never request, read, copy, or print preview credentials or session tokens to unblock this gate', gate)
+        self.assertIn('The agent must never request, read, copy, or print preview credentials or session tokens to unblock this gate', gate)
+
+    def test_preview_route_limits_the_wrapper_to_authorized_preview_authentication(self):
+        pipeline = (SHIP / 'references/pipeline.md').read_text()
+        gate = pipeline.split('### UI browser gate', 1)[1].split('**Conditional local route.**', 1)[0]
+        for phrase in (
+            'Require owner approval before using the wrapper with real credentials.',
+            'Use `${CLAUDE_PLUGIN_ROOT}/scripts/vercel-browser-open.sh` only for a READY Vercel Preview in the linked team\'s scope with the current project name.',
+            'Relink if the project name changes.',
+            'Use the canonical deployment URL for the checked commit. Exclude branch aliases and custom aliases.',
+            'Only the named tool handles the credential value. The agent never sees the value.',
+            'Use a fresh named browser session. The wrapper starts it at `about:blank` before it obtains the credential.',
+            'Continue the check in the same named browser session.',
+            'The wrapper writes the header to a temporary `0600` config file in a `0700` directory for the authenticated open.',
+            'The wrapper attempts cleanup after success, failure, or a handled signal. A forced kill can leave the file behind.',
+            'The session keeps the header for the preview origin until the session closes.',
+            'Allow no network, HAR, or trace output from that session.',
+            'Always close the session with `agent-browser --session <name> close` when the check ends, even on failure.',
+            'The opt-in synthetic test uses a fake Vercel CLI, a dummy credential, and a local HTTPS server.',
+            'It checks header delivery, origin scope, config cleanup on success and failure, retained state after open, and session closure.',
+            'This test cannot prove isolation from other processes of the same user.'
+        ):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, gate)
 
     def test_completion_admits_only_the_conditional_local_route(self):
         # The local route lives once in the pipeline gate; the completion gate links to it.
