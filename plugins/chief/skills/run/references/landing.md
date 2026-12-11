@@ -16,9 +16,11 @@ Use the subagent types registered with the native Agent tool. Source and cache f
 If the route is absent or cannot be confirmed, hold verification and record its status on the board.
 Report Ship `1.15.58` as the required plugin version and Chief `1.8.9` as its paired version.
 Resume verification only after you confirm the route in a session with both plugins loaded.
-Dispatch `ship:verifier--opus` with the Agent `model` field unset.
-Use the `ship:verifier--astra` fallback only when the exact Opus route is registered but unavailable.
-Follow the roster and record the substitution on the board. Keep all tool and permission restrictions.
+Select the verifier with the roster rule in the installed ship plugin's `skills/ship/references/roster.md`. The rule skips a verifier that resolves to the model of a writer seat with a commit in the verified range.
+Dispatch only a registered verifier, with the Agent `model` field unset.
+Use the `ship:verifier--astra` fallback only when the exact Opus route is registered but unavailable or ineligible.
+If no eligible registered verifier remains, hold verification and record its status on the board.
+Record each substitution on the board. Keep all tool and permission restrictions.
 Give the verifier replay/idempotency, tenant isolation, and authorization cases. Supply authorized test boundaries.
 Apply the same product guards and permission limits to every reviewer.
 

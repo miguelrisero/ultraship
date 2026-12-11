@@ -19,8 +19,10 @@ Use the UTC time at dispatch. The peak window starts at 08:00Z and ends before 2
 | Completion-gate review (exact pushed head before merge) | `reviewer--opus`, `reviewer--astra` | `reviewer--opus`, `reviewer--astra` | `reviewer--sonnet` |
 
 Give every triage seat, including `reviewer--sonnet`, the [Babysit triage contract](../../babysit/SKILL.md#one-round) with per-item dispositions.
-Resolve each seat's model from its agent definition. When you take a slice, verification, or completion-gate reviewer from its chain, skip a seat that resolves to the model of a writer seat with a commit in the reviewed range. The run board records the writer seats. Keep the chain order for the eligible seats.
+Resolve each seat's model from its agent definition. When you take a slice, verification, or completion-gate reviewer, or a billing and authorization verifier, from its chain, skip a seat that resolves to the model of a writer seat with a commit in the reviewed range. The run board records the writer seats. Keep the chain order for the eligible seats.
+Hold the billing and authorization verification when no eligible registered verifier remains.
 Use `reviewer--astra` for the completion-gate review only when `reviewer--opus` is unavailable or ineligible.
+Use `reviewer--luna` as the last fallback for both [important planning](pipeline.md#important-planning) rounds, after the refutation chain and after the verification reviewer chain.
 Use `driver--astra` only when `ship:driver` is unavailable.
 Use `planner--fable52`, `writer--fable52`, or `reviewer--fable52` only when the owner names Fable for that lane or brief.
 Use `driver--sol`, `planner--sol`, `reviewer--sol`, `triage--sol`, or `writer--sol` only when the owner names Sol for that lane or brief.
@@ -49,7 +51,7 @@ If an owner-selected Fable or Sol seat is unavailable, use the applicable chain.
 | `ship:reviewer--opus-panel` | `claude-opus-5-5` | xhigh | Design and final panels (required seat) | `reviewer--astra` |
 | `ship:reviewer--fable52` | `claude-fable-5-2` | xhigh | Review or panel seat | `reviewer--opus-panel` |
 | `ship:reviewer--astra` | `gpt-6.3-astra` | high | Review, plan refutation, and all panels | `reviewer--sonnet` |
-| `ship:reviewer--luna` | `gpt-6-luna` | medium | All panels | `reviewer--sonnet` |
+| `ship:reviewer--luna` | `gpt-6-luna` | medium | All panels; last fallback for both important planning rounds | `reviewer--sonnet` |
 | `ship:reviewer--sonnet` | `claude-sonnet-5-5` | high | Review | — |
 | `ship:triage--opus` | `claude-opus-5-5` | xhigh | Babysit triage | — |
 | `ship:triage--astra` | `gpt-6.3-astra` | high | Babysit triage | — |

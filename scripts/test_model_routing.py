@@ -512,11 +512,48 @@ class ModelRoutingTests(unittest.TestCase):
                 self.assertEqual({seat_model(seat) for seat in expected},
                                  {'gpt-6.3-astra', 'claude-opus-5-5', 'claude-sonnet-5-5'})
 
+    def test_important_planning_falls_back_to_luna_when_a_primary_model_is_unavailable(self):
+        roster = (ROOT / 'plugins/ship/skills/ship/references/roster.md').read_text()
+        self.assertIn('Use `reviewer--luna` as the last fallback for both [important planning](pipeline.md#important-planning) '
+                      'rounds, after the refutation chain and after the verification reviewer chain.', roster)
+        luna = checks.frontmatter((ROOT / 'plugins/ship/agents/reviewer--luna.md').read_text())
+        self.assertEqual((luna['model'], luna['effort'], luna['tools']),
+                         ('gpt-6-luna', 'medium', 'Read, Grep, Glob, LSP, WebFetch, WebSearch'))
+        chains, details = {row[0]: row for row in roster_rows('Peak-window rule')}, roster_details()
+        planners, reviewers = chains['Planner (normal, important, and P0)'], chains['Slice and verification reviewer']
+        refuters = ['reviewer--astra', *details['reviewer--astra'][3], 'reviewer--luna']
+        astra, opus, sonnet = 'gpt-6.3-astra', 'claude-opus-5-5', 'claude-sonnet-5-5'
+
+        def first(seats, down, excluded=()):
+            return next(seat for seat in seats if seat_model(seat) != down and seat_model(seat) not in excluded)
+
+        for window, column, down, expected in (
+            ('inside', 1, None, ('planner--astra', 'reviewer--sonnet', 'reviewer--opus')),
+            ('inside', 1, astra, ('planner--opus', 'reviewer--sonnet', 'reviewer--luna')),
+            ('inside', 1, opus, ('planner--astra', 'reviewer--sonnet', 'reviewer--luna')),
+            ('inside', 1, sonnet, ('planner--astra', 'reviewer--luna', 'reviewer--opus')),
+            ('outside', 2, None, ('planner--opus', 'reviewer--astra', 'reviewer--sonnet')),
+            ('outside', 2, astra, ('planner--opus', 'reviewer--sonnet', 'reviewer--luna')),
+            ('outside', 2, opus, ('planner--astra', 'reviewer--sonnet', 'reviewer--luna')),
+            ('outside', 2, sonnet, ('planner--opus', 'reviewer--astra', 'reviewer--luna')),
+        ):
+            with self.subTest(window=window, unavailable=down):
+                planner = first(seat_names(planners[column]), down)
+                author = seat_model(planner)
+                refuter = first(refuters, down, {author})
+                confirmers = seat_names(reviewers[column]) + seat_names(reviewers[3]) + ['reviewer--luna']
+                confirmer = first(confirmers, down, {author, seat_model(refuter)})
+                self.assertEqual((planner, refuter, confirmer), expected)
+                models = {seat_model(seat) for seat in expected}
+                self.assertEqual(len(models), 3)
+                self.assertNotIn(down, models)
+
     def test_reviewers_skip_the_model_that_wrote_the_reviewed_commits_in_both_windows(self):
         roster = (ROOT / 'plugins/ship/skills/ship/references/roster.md').read_text()
-        self.assertIn('When you take a slice, verification, or completion-gate reviewer from its chain, '
-                      'skip a seat that resolves to the model of a writer seat with a commit in the reviewed range. '
-                      'The run board records the writer seats. Keep the chain order for the eligible seats.', roster)
+        self.assertIn('When you take a slice, verification, or completion-gate reviewer, or a billing and authorization '
+                      'verifier, from its chain, skip a seat that resolves to the model of a writer seat with a commit '
+                      'in the reviewed range. The run board records the writer seats. '
+                      'Keep the chain order for the eligible seats.', roster)
         chains = {row[0]: row for row in roster_rows('Peak-window rule')}
         writers, reviewers = chains['Writer'], chains['Slice and verification reviewer']
         gate = chains['Completion-gate review (exact pushed head before merge)']
@@ -587,7 +624,36 @@ class ModelRoutingTests(unittest.TestCase):
         self.assertIn('Before dispatch, confirm that the current session lists the exact native route `ship:verifier--opus`.', check)
         self.assertIn('If the route is absent or cannot be confirmed, hold verification', check)
         self.assertIn('Report Ship `1.15.58` as the required plugin version and Chief `1.8.9` as its paired version.', check)
-        self.assertIn('Use the `ship:verifier--astra` fallback only when the exact Opus route is registered but unavailable.', check)
+        self.assertIn('Use the `ship:verifier--astra` fallback only when the exact Opus route is registered but unavailable or ineligible.', check)
+        self.assertIn("Select the verifier with the roster rule in the installed ship plugin's `skills/ship/references/roster.md`.", check)
+        self.assertIn('If no eligible registered verifier remains, hold verification and record its status on the board.', check)
+
+    def test_verifiers_skip_the_writer_model_and_hold_without_an_eligible_registered_seat(self):
+        roster = (ROOT / 'plugins/ship/skills/ship/references/roster.md').read_text()
+        self.assertIn('When you take a slice, verification, or completion-gate reviewer, or a billing and authorization '
+                      'verifier, from its chain, skip a seat that resolves to the model of a writer seat with a commit '
+                      'in the reviewed range.', roster)
+        self.assertIn('Hold the billing and authorization verification when no eligible registered verifier remains.', roster)
+        chain = ['verifier--opus', *roster_details()['verifier--opus'][3]]
+        self.assertEqual(chain, ['verifier--opus', 'verifier--astra'])
+        self.assertEqual(roster_details()['verifier--astra'][3], [])
+        both = ('verifier--opus', 'verifier--astra')
+
+        def verifier(written, unavailable=(), registered=both):
+            if 'verifier--opus' not in registered:
+                return None
+            authors = {seat_model(seat) for seat in written}
+            return next((seat for seat in chain if seat in registered and seat not in unavailable
+                         and seat_model(seat) not in authors), None)
+
+        self.assertEqual(verifier({'writer--astra'}), 'verifier--opus')
+        self.assertEqual(verifier({'writer--opus'}), 'verifier--astra')
+        self.assertEqual(verifier({'writer--fable52'}, unavailable={'verifier--opus'}), 'verifier--astra')
+        self.assertIsNone(verifier({'writer--astra'}, unavailable={'verifier--opus'}))
+        self.assertIsNone(verifier({'writer--opus'}, registered=('verifier--opus',)))
+        self.assertIsNone(verifier({'writer--astra', 'writer--opus'}))
+        self.assertIsNone(verifier({'writer--fable52'}, registered=('verifier--astra',)))
+        self.assertEqual(seat_model('verifier--astra'), seat_model('writer--astra'))
 
     def test_sol_validator_requires_explicit_xhigh_and_rejects_retired_models(self):
         cases = (
