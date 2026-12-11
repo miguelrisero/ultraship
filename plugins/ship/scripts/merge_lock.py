@@ -363,7 +363,7 @@ def ready(repo, number):
 
 
 def pr_state_after_limit(repo, number):
-    """The PR state, read up to 5 times a minute apart; None when no read succeeds."""
+    """The PR state, read up to 5 times POLL seconds apart; None when no read succeeds."""
     for attempt in range(5):  # bound: 5 reads
         pr = snapshot(repo, number)
         if pr is not None:
