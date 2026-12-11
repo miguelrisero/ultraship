@@ -6,8 +6,9 @@ import subprocess
 import sys
 import tomllib
 
-# The hand_run fields that claim_rows.py and its fixtures use: `id`, `claim` and `verdict`.
-DESCRIPTION = 'claim'
+# Source: the consuming repository's CI docstring, patricia-monorepo scripts/ci/mutation_check.py:182-191.
+REQUIRED = ('id', 'claim', 'file', 'mutant', 'verdict', 'evidence', 'reason')
+MEASURED_ONLY = ('tested_head', 'record')
 # A claim inventory row cell names the ID (claim_rows.py ROW_CELL), so it prints as one plain token.
 ID = re.compile(r'[^`#\s\x00-\x1f\x7f]+')
 
@@ -48,10 +49,13 @@ def main(args):
             table_id = table.get('id')
             if not isinstance(table_id, str) or not ID.fullmatch(table_id):
                 raise ValueError('each new [[hand_run]] needs an id without spaces, backticks, # or control characters')
-            if table.get('verdict') != 'pending':
+            for key in REQUIRED:
+                if not isinstance(table.get(key), str) or not table[key]:
+                    raise ValueError(f'hand_run {table_id}: {key} must be a nonempty string')
+            if table['verdict'] != 'pending':
                 raise ValueError(f'hand_run {table_id}: verdict must be "pending"')
-            if not isinstance(table.get(DESCRIPTION), str) or not table[DESCRIPTION].strip():
-                raise ValueError(f'hand_run {table_id}: {DESCRIPTION} must be a nonempty description')
+            if any(key in table for key in MEASURED_ONLY):
+                raise ValueError(f'hand_run {table_id}: tested_head and record belong only to a measured result')
             if table_id in existing or table_id in declared:
                 raise ValueError(f'hand_run {table_id}: the id is already a [[row]], [[hand_run]] or [[retired]] id')
             declared.append(table_id)

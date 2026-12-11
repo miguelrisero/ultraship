@@ -19,12 +19,17 @@ spec.loader.exec_module(ultraship)
 SENTINEL = 'PRIVATE_SENTINEL_5d1e'
 BASE = (f'[project]\nname = "{SENTINEL}"\n\n[[row]]\nid = "10"\nclaim = "{SENTINEL} row"\nfile = "app.py"\n'
         f'old = "{SENTINEL}_OLD"\nnew = "{SENTINEL}_NEW"\ntest = "test_guard"\n'
-        f'\n[[hand_run]]\nid = "11"\nclaim = "{SENTINEL} hand"\nverdict = "pass"\n'
+        f'\n[[hand_run]]\nid = "11"\nclaim = "{SENTINEL} hand"\nfile = "app.py"\nmutant = "{SENTINEL} drop"\n'
+        f'verdict = "pass"\nevidence = "{SENTINEL} log"\nreason = "{SENTINEL} manual"\ntested_head = "{"0" * 40}"\n'
+        f'record = "{SENTINEL} record"\n'
         f'\n[[retired]]\nid = "12"\nreason = "{SENTINEL} gone"\nreplacement = "10"\n')
 
 
-def hand_run(row_id='13', verdict='pending', claim=f'{SENTINEL} flip the guard'):
-    return f'\n[[hand_run]]\nid = "{row_id}"\nclaim = "{claim}"\nverdict = "{verdict}"\n'
+def hand_run(row_id='13', verdict='pending', claim=f'{SENTINEL} guard claim', drop=(), extra=''):
+    fields = {'id': row_id, 'claim': claim, 'file': 'app.py', 'mutant': f'{SENTINEL} flip the guard',
+              'verdict': verdict, 'evidence': f'{SENTINEL} not run yet', 'reason': f'{SENTINEL} needs a device'}
+    return '\n[[hand_run]]\n' + ''.join(f'{key} = "{value}"\n' for key, value in fields.items()
+                                        if key not in drop) + extra
 
 
 class DeclareRowsTests(unittest.TestCase):
@@ -74,7 +79,16 @@ class DeclareRowsTests(unittest.TestCase):
         self.assert_refused(BASE + hand_run(verdict='pass'), 'hand_run 13: verdict must be "pending"')
 
     def test_empty_description_is_refused(self):
-        self.assert_refused(BASE + hand_run(claim=' '), 'hand_run 13: claim must be a nonempty description')
+        self.assert_refused(BASE + hand_run(claim=''), 'hand_run 13: claim must be a nonempty string')
+
+    def test_missing_mutant_is_refused(self):
+        self.assert_refused(BASE + hand_run(drop=('mutant',)), 'hand_run 13: mutant must be a nonempty string')
+
+    def test_measured_field_on_pending_is_refused(self):
+        for extra in (f'tested_head = "{"0" * 40}"\n', f'record = "{SENTINEL}"\n'):
+            with self.subTest(extra=extra.split(' ')[0]):
+                self.assert_refused(BASE + hand_run(extra=extra),
+                                    'hand_run 13: tested_head and record belong only to a measured result')
 
     def test_id_collision_is_refused(self):
         for row_id in ('10', '11', '12'):
