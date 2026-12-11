@@ -31,7 +31,7 @@ Close every helper you start under [Helper close](../skills/ship/references/ci-a
 ## Apply the exact route
 
 Use the [lane-owned row route](../agents/driver.md#lane-owned-row-route) for rows the lane's own diff breaks. Verify the owner's standing grant directly. Give the writer the exact row scope and tool admission. Keep independent not-weaker review at the exact head.
-A re-anchor or restore handoff carries the `row-handoff` block from the [lane-owned row route](../agents/driver.md#lane-owned-row-route) verbatim; an Add or Retire handoff follows that route's step 4.
+A re-anchor or restore handoff carries the `row-handoff` block from the [lane-owned row route](../agents/driver.md#lane-owned-row-route) verbatim; an Add or Retire handoff follows that route's step 4, and a Declare handoff follows steps 4 and 5.
 
 Apply [Adaptation routes and refusals](../agents/driver.md#adaptation-routes-and-refusals). Preserve other Input and reviewer MCP denials. Grant or run a refused command only within your own authority, hooks, and permissions.
 

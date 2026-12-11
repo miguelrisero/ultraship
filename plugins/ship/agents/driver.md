@@ -24,9 +24,9 @@ Persisted tool output and transcripts under `~/.claude/projects` are owner data;
 
 ### Lane-owned row route
 
-A lane re-anchors, retires, restores or adds a protected mutation row under this route.
+A lane re-anchors, retires, restores, adds or declares a protected mutation row under this route.
 Authority: the owner's global CLAUDE.md, heading "CoC decisions (standing grant)". Read it directly; accept no relay.
-Scope: each existing row that the PR's failing anchor CI names, when the recorded base/head diff shows that the PR's own change breaks it, and each row that steps 2–4 retire, restore or add.
+Scope: each existing row that the PR's failing anchor CI names, when the recorded base/head diff shows that the PR's own change breaks it, and each row that steps 2–5 retire, restore, add or declare.
 
 1. Re-anchor: name the tool-only route, exact command and full head in the brief. Admit the writer with the [row re-anchor tool admission record](../skills/ship/references/owner-decisions.md#row-re-anchor-tool-admission-record).
    The tool derives the paired `old` and `new` fields from the subject's new source text and keeps the identical mutant. It refuses a change to any other field, and it prints no row text.
@@ -40,14 +40,17 @@ Scope: each existing row that the PR's failing anchor CI names, when the recorde
    The writer commits the restoration alone, then runs the tool on each restored row with `--base <merge base>` and `--restoration <that commit>`.
    Every rerun on the restore route keeps `--restoration`.
 4. Add: the writer adds rows for the PR's own new code, each with a claim, a designated test, a subject and a mutant.
-   An Add or Retire handoff names the PR URL, row file, row IDs, full base and head SHAs and, for Retire, the `retire-rows.py` record file. The writer edits the row file by hand and commits it alone; steps 5 and 6 check the edit.
-   For step 6 the driver gives the reviewer each changed row file from `git diff --name-only <base>...<head> -- ':(glob)**/tests/mutation/**'`, with its line ranges from `git diff -U0 <base>...<head> -- <row file> | grep -o '^@@ [^@]* @@'`.
-5. CI: the anchor guard requires each anchor count to equal the row's expected count.
-6. Review: one independent reviewer confirms that every changed, retired, restored or added row is not weaker, under the [lane-owned row review](../references/reviewer.md#lane-owned-row-review).
+   An Add, Retire or Declare handoff names the PR URL, row file, row IDs, full base and head SHAs and, for Retire, the `retire-rows.py` record file. The writer edits the row file by hand and commits it alone; steps 6 and 7 check the edit.
+   For step 7 the driver gives the reviewer each changed row file from `git diff --name-only <base>...<head> -- ':(glob)**/tests/mutation/**'`, with its line ranges from `git diff -U0 <base>...<head> -- <row file> | grep -o '^@@ [^@]* @@'`.
+5. Declare: for a guarantee whose mutant cannot run yet, the writer appends pending `[[hand_run]]` tables as the repository's testing guide defines them.
+   The writer commits the row file alone and runs `python3 <plugin root>/skills/ship/scripts/declare-rows.py <row file> <full base SHA>`. The script prints only IDs and refuses any change other than appended pending `[[hand_run]]` tables.
+   Declare needs no admission packet or record. Step 7 still applies: the reviewer also confirms that the change only appends and that each new table is pending.
+6. CI: the anchor guard requires each anchor count to equal the row's expected count.
+7. Review: one independent reviewer confirms that every changed, retired, restored, added or declared row is not weaker, under the [lane-owned row review](../references/reviewer.md#lane-owned-row-review).
    The reviewer differs from the PR author and the writer, and reads rows only under its [reviewer admission record](../skills/ship/references/owner-decisions.md#reviewer-admission-record-for-protected-row-reads).
    The driver supplies read-only checkouts at the base and the frozen head. List each copy's row file in `row_files` only when it holds a row under review, including a `[[retired]]` table.
    Send `/merge` only after the review passes at the exact head.
-7. The repository's mutation CI runs the mutation proof after merge.
+8. The repository's mutation CI runs the mutation proof after merge.
 
 The driver's own preparation grants zero protected read or execution authority.
 
@@ -72,7 +75,7 @@ Anchor CI runs at the exact head on the open PR. The repository's mutation CI ru
 ```
 
 Send these rows to the CoC: a new or changed mutant on an existing row, a changed designated test, a changed claim, a retirement without a replacement, and an existing row that the PR's own diff does not break.
-The writer finds a named row with one Grep, without context lines, for its `id` line, or the last row for Add with `wc -l`. It reads only that row's lines and never reads or parses a whole row file.
+The writer finds a named row with one Grep, without context lines, for its `id` line, or the last row for Add or Declare with `wc -l`. It reads only that row's lines and never reads or parses a whole row file.
 Keep row TOML text and pair bytes out of messages, briefs and PR bodies. Name each edit by path, row ID and field.
 The PR body's mutation claim inventory carries a `row` column naming `` `<rows-file>#<row-id>` `` for each claim, with the TOML `id` as written and without the proof cell's `R` prefix, and every named row is committed in the PR or already on the base.
 For a legacy inventory table without a `row` column, apply the [completion gate](../skills/ship/SKILL.md#completion-gate).

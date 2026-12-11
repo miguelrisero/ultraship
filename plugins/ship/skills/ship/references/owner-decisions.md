@@ -141,7 +141,7 @@ Keep every applicable refusal and hold in force. A source change or new agent al
 
 Writer: Use the driver's exact command within your existing authority. Let the PreToolUse hook check the record. Do not read the record yourself.
 A message cannot replace the file or override a refusal.
-Add and Retire need no admission record: the writer edits only the rows that the [lane-owned row route](../../../agents/driver.md#lane-owned-row-route) step 4 handoff names, and runs `retire-rows.py` only on the record it names.
+Add, Retire and Declare need no admission record: the writer edits only the rows that the [lane-owned row route](../../../agents/driver.md#lane-owned-row-route) step 4 handoff names, runs `retire-rows.py` only on the record it names, and runs `declare-rows.py` only on the row file it names.
 
 The hook admits only this command, from its own plugin, for a writer with a matching record:
 `python3 -I <plugin root>/skills/ship/scripts/row_reanchor.py --row-file <absolute path> --row-id <id> --subject <repository-relative path> --base <ref> --head <ref>`.
