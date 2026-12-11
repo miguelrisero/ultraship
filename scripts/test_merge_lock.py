@@ -665,6 +665,26 @@ class MergeLockTests(unittest.TestCase):
         self.assertNotIn('pr diff unchanged', out)
         self.assertEqual(self.tickets(), [])
 
+    def test_a_run_that_adopts_an_interrupted_update_check_finishes_it_first(self):
+        for case, touched, merges in (('clean', set(), 1), ('overlap', {'lib.py'}, 0)):
+            with self.subTest(case=case):
+                fake = FakeGitHub(behind=[1])
+                fake.files, fake.touched = ['app.py', 'lib.py'], touched
+                # A signal ends the run during the check, after the update.
+                with patch.object(merge_lock, 'local_check', side_effect=SystemExit(128 + signal.SIGTERM)), \
+                        self.assertRaises(SystemExit):
+                    self.run_main(fake, '66', '--repo', REPO)
+                [ticket] = self.tickets()
+                pending = json.loads(ticket.read_text())['pending_check']
+                self.assertEqual((pending['head'], pending['lines']), (OLD, {'app.py': [1, 1], 'lib.py': [1, 1]}))
+                # The PR is up to date now; the new run adopts the ticket and checks the update before the merge.
+                with patch.object(merge_lock, 'local_check', return_value=None):
+                    code, out, err = self.run_main(fake, '66', '--repo', REPO)
+                self.assertIn(f'main touched a PR file: {"yes (lib.py)" if touched else "no"}\n', out)
+                self.assertEqual(code, 1 - merges, err)
+                self.assertEqual(len([call for call in fake.calls if call[:2] == ('pr', 'merge')]), merges)
+                self.assertEqual(self.tickets(), [])
+
     def test_a_checkout_of_the_repository_compares_an_update_by_git_patch_id(self):
         self.enterContext(chdir(self.enterContext(tempfile.TemporaryDirectory())))
 

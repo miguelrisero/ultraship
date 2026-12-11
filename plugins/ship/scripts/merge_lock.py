@@ -266,7 +266,8 @@ def host_lock(repo, number):
     a crash. Each waiter holds a file lock on a ticket whose name sorts by arrival, and takes the lock only when no
     older ticket remains. A run that reached the front and ends by a signal, an interrupt, or a Stop other than Final
     leaves a rejoin ticket; a waiter adopts the rejoin ticket of its own PR ahead of it, with its place. The PR's first
-    such stop sets turn_until, which every adopter keeps: its reruns get one absence window of REJOIN in total."""
+    such stop sets turn_until, which every adopter keeps: its reruns get one absence window of REJOIN in total.
+    It yields the pending_check that an adopted ticket carries, or None, and a function that sets or clears it."""
     path = lock_path(repo)
     path.parent.mkdir(parents=True, exist_ok=True)
     holder = Path(f'{path}.holder')
@@ -295,7 +296,7 @@ def host_lock(repo, number):
                         mine.close()
                         ticket, mine, body = adopted
                         tickets.enter_context(mine)
-                        run['turn_until'] = body['turn_until']
+                        run.update({key: body[key] for key in ('turn_until', 'pending_check') if key in body})
                         rewrite(mine, run)  # the adopted name keeps its arrival place; the body drops rejoin_until
                         continue
                     if not ahead:
@@ -314,7 +315,15 @@ def host_lock(repo, number):
                     time.sleep(1)
                 mark = json.dumps({'pr': number, 'repo': repo, 'pid': os.getpid(), 'started': utc_now()})
                 holder.write_text(mark)
-                yield
+
+                def note(pending):
+                    """Keep the state before an update in the ticket, so a run that adopts it checks the update."""
+                    if pending:
+                        run['pending_check'] = pending
+                    else:
+                        run.pop('pending_check', None)
+                    rewrite(mine, run)
+                yield run.get('pending_check'), note
             except BaseException as error:
                 # A lane stops a run by a signal to re-review; a Final Stop leaves a PR that cannot merge soon.
                 # The PR's first such stop opens its one absence window; adopters keep that turn_until.
@@ -418,7 +427,7 @@ def pr_diff(repo, number, head):
     if pr['headRefOid'] != head:
         raise Stop(f'GitHub reads {repo}#{number} at {pr["headRefOid"]}, not at {head}; run merge_lock.py again')
     return {'base': pr['baseRefOid'], 'files': {node['path']: node['changeType'] for node in pr['files']},
-            'lines': {node['path']: (node['additions'], node['deletions']) for node in pr['files']}}
+            'lines': {node['path']: [node['additions'], node['deletions']] for node in pr['files']}}  # JSON keeps lists
 
 
 def git(*args, stdin=None):
@@ -611,16 +620,22 @@ def wait_ci(repo, number, head, required):
         time.sleep(POLL)
 
 
-def merge(repo, number, extra, required):
-    """Run the merge steps on the run's turn and return the merge commit SHA."""
+def merge(repo, number, extra, required, pending=None, note=lambda pending: None):
+    """Run the merge steps on the run's turn and return the merge commit SHA. `pending` is the state before an update
+    whose check a stopped run left unfinished; `note` keeps that state in the ticket until the check passes."""
+    if pending:  # the PR is up to date now, so only this check reads the update before CI or the merge
+        check_update(repo, number, pending['head'], read(repo, number)['headRefOid'], pending)
+        note(None)
     for _ in range(RETRIES + 1):
         pr = ready(repo, number)
         base, head = pr['baseRefName'], pr['headRefOid']
         if behind(repo, base, head):
             # The run keeps its turn through this CI wait: a merge before it would make the PR behind again.
             before = pr_diff(repo, number, head)
+            note({'head': head, **before})
             new = update_branch(repo, number, head)
             check_update(repo, number, head, new, before)
+            note(None)
             head = new
             print(f'waiting for CI at {head}', flush=True)
             wait_ci(repo, number, head, required)
@@ -699,8 +714,8 @@ def main(argv=None):
         head = ready(args.repo, str(args.pr))['headRefOid']
         print(f'waiting for CI at {head}', flush=True)
         wait_ci(args.repo, str(args.pr), head, required)
-        with host_lock(args.repo, args.pr):
-            commit = merge(args.repo, str(args.pr), argv[split + 1:], required)
+        with host_lock(args.repo, args.pr) as (pending, note):
+            commit = merge(args.repo, str(args.pr), argv[split + 1:], required, pending, note)
     except Exception as error:  # every failure ends with one plain line
         print(f'merge_lock: {error}' if isinstance(error, Stop) else f'merge_lock: {type(error).__name__}: {error}',
               file=sys.stderr, flush=True)
