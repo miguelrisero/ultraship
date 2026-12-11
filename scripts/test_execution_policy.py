@@ -997,7 +997,8 @@ class ExecutionPolicyTests(unittest.TestCase):
         admission = text.partition('### Execution admission and cleanup\n')[2].split('\n### ', 1)[0]
         for requirement in (
             'Run `make api-test`, `make api-test-all`, `make app-test`, `make e2e`, `uv run pytest <paths>` and vitest as plain commands in the worktree, with no per-run CoC GO; run integration tests through remote-run or CI. Run `make api-migrations-check` only when the diff adds a migration, never as a heredoc.',
-            'Check `free -m` and `df -h /` first, and hold new local runs at 90% RAM or 93% disk.',
+            'Check memory and `df -h /` first. Hold a new local run at 90% RAM, at `memory.pressure` `full avg10` of 10 or more, or at 93% disk.',
+            'RAM is the cgroup working set over `memory.max`: `memory.current` minus `inactive_file` and `slab_reclaimable`. Without a cgroup, use `MemTotal` minus `MemAvailable`. Page cache is not RAM use.',
         ):
             with self.subTest(path=WRITER_REFERENCE, requirement=requirement):
                 self.assertEqual(admission.splitlines().count(requirement), 1)
