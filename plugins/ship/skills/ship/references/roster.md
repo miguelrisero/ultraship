@@ -19,8 +19,8 @@ Use the UTC time at dispatch. The peak window starts at 08:00Z and ends before 2
 | Completion-gate review (exact pushed head before merge) | `reviewer--opus`, `reviewer--astra` | `reviewer--opus`, `reviewer--astra` | `reviewer--sonnet` |
 
 Give every triage seat, including `reviewer--sonnet`, the [Babysit triage contract](../../babysit/SKILL.md#one-round) with per-item dispositions.
-Resolve each seat's model from its agent definition. When you take a slice, verification, or completion-gate reviewer, or a billing and authorization verifier, from its chain, skip a seat that resolves to the model of a writer seat with a commit in the reviewed range. The run board records the writer seats. Keep the chain order for the eligible seats.
-Hold the billing and authorization verification when no eligible registered verifier remains.
+Resolve each seat's model from its agent definition. When you take a slice, verification, or completion-gate reviewer, or a billing and authorization verifier, from its chain, skip a seat that resolves to the model of a writer seat with a commit in the reviewed range. Read those writer seats from the lane board. Keep the chain order for the eligible seats.
+Take the billing and authorization verifier from the chain `verifier--opus`, `verifier--astra`, `verifier--sonnet`. Hold the verification when the lane board has no writer record for the reviewed range, or when no eligible registered verifier remains. Resume it when the writer record and an eligible registered verifier are available.
 Use `reviewer--astra` for the completion-gate review only when `reviewer--opus` is unavailable or ineligible.
 Use `reviewer--luna` as the last fallback for both [important planning](pipeline.md#important-planning) rounds, after the refutation chain and after the verification reviewer chain.
 Use `driver--astra` only when `ship:driver` is unavailable.
@@ -59,8 +59,9 @@ If an owner-selected Fable or Sol seat is unavailable, use the applicable chain.
 | `ship:researcher--opus` | `claude-opus-5-5` | xhigh | Research | — |
 | `ship:researcher--luna` | `gpt-6-luna` | medium | Research | — |
 | `ship:researcher--sonnet` | `claude-sonnet-5-5` | high | Research | — |
-| `ship:verifier--opus` | `claude-opus-5-5` | xhigh | Billing and authorization | `verifier--astra` |
-| `ship:verifier--astra` | `gpt-6.3-astra` | high | Billing and authorization | — |
+| `ship:verifier--opus` | `claude-opus-5-5` | xhigh | Billing and authorization | `verifier--astra`, then `verifier--sonnet` |
+| `ship:verifier--astra` | `gpt-6.3-astra` | high | Billing and authorization | `verifier--sonnet` |
+| `ship:verifier--sonnet` | `claude-sonnet-5-5` | high | Billing and authorization | — |
 
 Use `reviewer--astra` for plan refutation. Apply its fallback chain from the table if the seat is unavailable or the [important planning](pipeline.md#important-planning) seat rules skip it, for example when `planner--astra` wrote the plan.
 Opus agents never run at effort max. Keep the [Neon seat limits](neon-seat.md).

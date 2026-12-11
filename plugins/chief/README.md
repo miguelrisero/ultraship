@@ -13,7 +13,7 @@ Upgrade Chief to `1.8.9` and Ship to `1.15.58` together before using these route
 Start a fresh session with both plugins loaded.
 
 Use the [Ship roster rule](../ship/skills/ship/references/roster.md#peak-window-rule) for planning, code, research, and lane drivers.
-Drivers run `/ship:ship light` for the lane. Billing and authorization verification uses `ship:verifier--opus`.
+Drivers run `/ship:ship light` for the lane. Billing and authorization verification uses the Ship roster verifier chain, which starts with `ship:verifier--opus`.
 
 - Lanes: no cap; when cap risk is flagged, the recovery rules apply ([`skills/run/SKILL.md`](skills/run/SKILL.md)).
 - Board and recovery: [`skills/run/references/state.md`](skills/run/references/state.md).

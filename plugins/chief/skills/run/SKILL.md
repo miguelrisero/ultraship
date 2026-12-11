@@ -70,7 +70,7 @@ Preserve actual owner Input event delivery and the canonical CoC Input ID → ex
 | A lane's ship tail: reviews, PR, CI, gate | Ship roster driver |
 | Broad research | Ship roster researcher |
 | Independent review | `ship:review` or a Ship roster reviewer |
-| Billing and authorization verification | `ship:verifier--opus` |
+| Billing and authorization verification | Ship roster verifier, starting with `ship:verifier--opus` |
 
 Apply the [verifier dispatch check](references/landing.md#verifier-dispatch-check) before each billing or authorization verification dispatch.
 Leave the Agent `model` field unset. Use the installed Ship plugin's `skills/ship/references/roster.md#peak-window-rule` for seat selection and fallback order. Record every substitution on the board.

@@ -375,10 +375,10 @@ class ModelRoutingTests(unittest.TestCase):
             self.assertFalse((agents / (seat + '.md')).exists(), seat)
         roster = (ROOT / 'plugins/ship/skills/ship/references/roster.md').read_text()
         for seat, use, fallback in (
-            ('reviewer--opus-panel', 'Design and final panels (required seat)', 'reviewer--astra'),
-            ('verifier--opus', 'Billing and authorization', 'verifier--astra'),
+            ('reviewer--opus-panel', 'Design and final panels (required seat)', '`reviewer--astra`'),
+            ('verifier--opus', 'Billing and authorization', '`verifier--astra`, then `verifier--sonnet`'),
         ):
-            self.assertIn(f'| `ship:{seat}` | `claude-opus-5-5` | xhigh | {use} | `{fallback}` |', roster)
+            self.assertIn(f'| `ship:{seat}` | `claude-opus-5-5` | xhigh | {use} | {fallback} |', roster)
         self.assertIn('| `ship:reviewer--opus` | `claude-opus-5-5` | xhigh | Review, including the completion gate; '
                       'light and high panels | `reviewer--astra`, then `reviewer--sonnet` |', roster)
         self.assertIn('| `ship:triage--opus` | `claude-opus-5-5` | xhigh | Babysit triage | — |', roster)
@@ -408,7 +408,9 @@ class ModelRoutingTests(unittest.TestCase):
                     self.assertIn('skills/ship/references/roster.md#peak-window-rule',
                                   checks.frontmatter(path.read_text())['description'])
         for fallback, primary in (('reviewer--astra', 'reviewer--opus-panel'),
-                                  ('verifier--astra', 'verifier--opus')):
+                                  ('verifier--astra', 'verifier--opus'),
+                                  ('verifier--sonnet', 'verifier--opus'),
+                                  ('verifier--sonnet', 'verifier--astra')):
             fields = checks.frontmatter((agents / (fallback + '.md')).read_text())
             self.assertIn(f'ship:{primary}', fields['description'])
         for path in (ROOT / 'plugins/ship/agents').glob('*.md'):
@@ -624,23 +626,54 @@ class ModelRoutingTests(unittest.TestCase):
         self.assertIn('Before dispatch, confirm that the current session lists the exact native route `ship:verifier--opus`.', check)
         self.assertIn('If the route is absent or cannot be confirmed, hold verification', check)
         self.assertIn('Report Ship `1.15.58` as the required plugin version and Chief `1.8.9` as its paired version.', check)
-        self.assertIn('Use the `ship:verifier--astra` fallback only when the exact Opus route is registered but unavailable or ineligible.', check)
-        self.assertIn("Select the verifier with the roster rule in the installed ship plugin's `skills/ship/references/roster.md`.", check)
-        self.assertIn('If no eligible registered verifier remains, hold verification and record its status on the board.', check)
+        for sentence in (
+            "Select the verifier with the roster rule in the installed ship plugin's `skills/ship/references/roster.md`.",
+            'The chain is `ship:verifier--opus`, `ship:verifier--astra`, then `ship:verifier--sonnet`.',
+            'Read the writer seats of the verified range from the lane board.',
+            'Dispatch only a registered verifier, with the Agent `model` field unset.',
+            'Use a fallback only when the exact Opus route is registered and every earlier verifier in the chain '
+            'is unavailable or ineligible.',
+            'If the lane board has no writer record for the verified range, or no eligible registered verifier remains, '
+            'hold verification and record its status on the board.',
+            'Resume verification when the writer record and an eligible registered verifier are available.',
+        ):
+            with self.subTest(sentence=sentence):
+                self.assertIn(sentence, check)
+        for file, line in (('README.md', 'Billing and authorization verification uses the Ship roster verifier chain, '
+                                         'which starts with `ship:verifier--opus`.'),
+                           ('skills/run/SKILL.md', '| Billing and authorization verification | '
+                                                   'Ship roster verifier, starting with `ship:verifier--opus` |')):
+            self.assertIn(line, (ROOT / 'plugins/chief' / file).read_text(), file)
 
     def test_verifiers_skip_the_writer_model_and_hold_without_an_eligible_registered_seat(self):
         roster = (ROOT / 'plugins/ship/skills/ship/references/roster.md').read_text()
         self.assertIn('When you take a slice, verification, or completion-gate reviewer, or a billing and authorization '
                       'verifier, from its chain, skip a seat that resolves to the model of a writer seat with a commit '
-                      'in the reviewed range.', roster)
-        self.assertIn('Hold the billing and authorization verification when no eligible registered verifier remains.', roster)
-        chain = ['verifier--opus', *roster_details()['verifier--opus'][3]]
-        self.assertEqual(chain, ['verifier--opus', 'verifier--astra'])
-        self.assertEqual(roster_details()['verifier--astra'][3], [])
-        both = ('verifier--opus', 'verifier--astra')
+                      'in the reviewed range. Read those writer seats from the lane board.', roster)
+        self.assertIn('Take the billing and authorization verifier from the chain `verifier--opus`, `verifier--astra`, '
+                      '`verifier--sonnet`. Hold the verification when the lane board has no writer record for the '
+                      'reviewed range, or when no eligible registered verifier remains. Resume it when the writer record '
+                      'and an eligible registered verifier are available.', roster)
+        details = roster_details()
+        chain = ['verifier--opus', *details['verifier--opus'][3]]
+        self.assertEqual(chain, ['verifier--opus', 'verifier--astra', 'verifier--sonnet'])
+        self.assertEqual(details['verifier--astra'][3], ['verifier--sonnet'])
+        self.assertEqual(details['verifier--sonnet'], ['claude-sonnet-5-5', 'high', 'Billing and authorization', []])
+        agents = ROOT / 'plugins/ship/agents'
+        sonnet, opus, reviewer = (checks.frontmatter((agents / (seat + '.md')).read_text())
+                                  for seat in ('verifier--sonnet', 'verifier--opus', 'reviewer--sonnet'))
+        self.assertEqual((sonnet['name'], sonnet['model'], sonnet['effort']), ('verifier--sonnet', 'claude-sonnet-5-5', 'high'))
+        self.assertEqual(sonnet['effort'], reviewer['effort'])
+        self.assertEqual(sonnet['tools'], opus['tools'])
+        self.assertEqual(sonnet['tools'], 'Read, Grep, Glob, LSP, WebFetch, WebSearch')
+        self.assertEqual(set(sonnet), set(opus))
+        self.assertEqual(*((agents / (seat + '.md')).read_text().split('\n---\n', 1)[1]
+                           for seat in ('verifier--sonnet', 'verifier--opus')))
+        self.assertEqual(checks.inspect_text((agents / 'verifier--sonnet.md').read_text(), agents / 'verifier--sonnet.md'), [])
+        registered_all = tuple(chain)
 
-        def verifier(written, unavailable=(), registered=both):
-            if 'verifier--opus' not in registered:
+        def verifier(written, unavailable=(), registered=registered_all):
+            if written is None or 'verifier--opus' not in registered:
                 return None
             authors = {seat_model(seat) for seat in written}
             return next((seat for seat in chain if seat in registered and seat not in unavailable
@@ -648,11 +681,16 @@ class ModelRoutingTests(unittest.TestCase):
 
         self.assertEqual(verifier({'writer--astra'}), 'verifier--opus')
         self.assertEqual(verifier({'writer--opus'}), 'verifier--astra')
-        self.assertEqual(verifier({'writer--fable52'}, unavailable={'verifier--opus'}), 'verifier--astra')
-        self.assertIsNone(verifier({'writer--astra'}, unavailable={'verifier--opus'}))
-        self.assertIsNone(verifier({'writer--opus'}, registered=('verifier--opus',)))
-        self.assertIsNone(verifier({'writer--astra', 'writer--opus'}))
-        self.assertIsNone(verifier({'writer--fable52'}, registered=('verifier--astra',)))
+        self.assertEqual(verifier({'writer--opus'}, unavailable={'verifier--astra'}), 'verifier--sonnet')
+        self.assertEqual(verifier({'writer--astra', 'writer--opus'}), 'verifier--sonnet')
+        self.assertEqual(verifier({'writer--astra'}, unavailable={'verifier--opus'}), 'verifier--sonnet')
+        self.assertIsNone(verifier({'writer--astra'}, unavailable={'verifier--opus'},
+                                   registered=('verifier--opus', 'verifier--astra')))
+        self.assertIsNone(verifier({'writer--astra', 'writer--opus'}, unavailable={'verifier--sonnet'}))
+        self.assertIsNone(verifier({'writer--fable52'}, unavailable=set(chain)))
+        self.assertIsNone(verifier(None))
+        self.assertIsNone(verifier({'writer--fable52'}, registered=('verifier--astra', 'verifier--sonnet')))
+        self.assertEqual(verifier({'writer--fable52'}), 'verifier--opus')
         self.assertEqual(seat_model('verifier--astra'), seat_model('writer--astra'))
 
     def test_sol_validator_requires_explicit_xhigh_and_rejects_retired_models(self):

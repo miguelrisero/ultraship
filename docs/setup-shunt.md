@@ -305,9 +305,9 @@ The host manager owns the Shunt build, the routes and the Claude Code settings o
 
 On a host that you manage yourself, add the route only on a compatible build, and collect the same evidence.
 
-### Evidence before dispatch
+### Evidence before Ship runs
 
-Do not dispatch an Astra seat until the evidence shows each of these items:
+Do not run Ship on the host until the evidence shows each of these items:
 
 - The exact route: the gateway serves `gpt-6.3-astra` through the Codex `responses` adapter, and the evidence names the upstream model.
 - The resolved model and effort: a probe resolves to `gpt-6.3-astra` at effort `high`.
@@ -315,7 +315,7 @@ Do not dispatch an Astra seat until the evidence shows each of these items:
 - Streaming: a streamed probe response completes.
 - Native ToolSearch: a probe session shows native ToolSearch as active through the gateway.
 
-If an item is missing or fails, do not dispatch an Astra seat. Ask the host manager to roll back through the same route.
+If an item is missing or fails, do not run Ship on the host. Ask the host manager to roll back through the same route. After the rollback, the host has no `gpt-6.3-astra` route, and Ship uses the next seat in each chain.
 
 ## Troubleshooting
 
