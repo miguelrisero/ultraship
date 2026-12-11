@@ -283,7 +283,7 @@ fi
         result = self.watch([limited, passed], start='5000', timeout='5000', reset=reset)
         self.assertTrue(2990 <= result.sleeps[0] <= 3310, result.sleeps)
         result = self.watch([limited, passed], start='900', timeout='900', reset=reset)
-        self.assertEqual(result.sleeps, [900])
+        self.assertTrue(895 <= result.sleeps[0] <= 900, result.sleeps)  # the cap is the time left, read from the clock
         # A temporary error that is no rate limit keeps the 300-second interval.
         outage = {'exit': 75, 'err': 'pr_state.py: gh: Server Error (HTTP 502)\n'}
         result = self.watch([outage, passed], start='5000', timeout='5000', reset=reset)
