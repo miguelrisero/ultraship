@@ -487,6 +487,20 @@ class MergeLockTests(unittest.TestCase):
             raise merge_lock.Stop('re-review after the turn')
         self.assertEqual(self.tickets(), [])
 
+    def test_a_ci_wait_longer_than_rejoin_keeps_the_window_for_the_first_stop(self):
+        real, shift = merge_lock.utc_now, []
+        with patch.object(merge_lock, 'utc_now', lambda later=0: real(later + sum(shift))):
+            with self.assertRaises(merge_lock.Stop), merge_lock.host_lock(REPO, 167):
+                [ticket] = self.tickets()
+                self.assertNotIn('turn_until', json.loads(ticket.read_text()))  # the front opens no window
+                shift.append(merge_lock.REJOIN + 300)  # CI at the new head runs longer than REJOIN
+                stopped = merge_lock.utc_now()
+                raise merge_lock.Stop('re-review the new head')
+            self.assertEqual(merge_lock.queue(self.lock), [ticket])
+            body = json.loads(ticket.read_text())
+            self.assertEqual(body['rejoin_until'], body['turn_until'])
+            self.assertTrue(stopped < body['turn_until'] <= merge_lock.utc_now(merge_lock.REJOIN))
+
     def test_a_merge_refusal_on_the_turn_frees_the_place(self):
         fake = FakeGitHub()
         answer = fake.gh

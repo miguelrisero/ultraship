@@ -9,7 +9,7 @@ stale. Every merge on this host therefore waits for green CI at its head outside
 waits for its turn: runs take the lock in arrival order. On its turn a run reads the PR again and merges an up-to-date
 green head with `--match-head-commit` at once; a PR behind its base is updated and keeps the turn through CI at the
 new head. A run that reached the front and ends by a signal, or by a Stop that leaves its PR able to merge soon, leaves
-its ticket as a rejoin ticket up to REJOIN after the PR first reached the front, and a new run of the same PR adopts
+its ticket as a rejoin ticket up to REJOIN after the PR's first such stop, and a new run of the same PR adopts
 it, so a re-review keeps the PR's place. `<lock>.holder` names the run that holds the lock: that run removes it on
 release, and a waiter reads a holder whose pid is gone as stale. The host config names the repositories and their
 required checks:
@@ -262,7 +262,7 @@ def host_lock(repo, number):
     a crash. Each waiter holds a file lock on a ticket whose name sorts by arrival, and takes the lock only when no
     older ticket remains. A run that reached the front and ends by a signal, an interrupt, or a Stop other than Final
     leaves a rejoin ticket; a waiter adopts the rejoin ticket of its own PR ahead of it, with its place. The PR's first
-    arrival at the front sets turn_until, which every adopter keeps: its reruns hold the front for REJOIN in total."""
+    such stop sets turn_until, which every adopter keeps: its reruns get one absence window of REJOIN in total."""
     path = lock_path(repo)
     path.parent.mkdir(parents=True, exist_ok=True)
     holder = Path(f'{path}.holder')
@@ -296,9 +296,6 @@ def host_lock(repo, number):
                         continue
                     if not ahead:
                         front = True
-                        if 'turn_until' not in run:
-                            run['turn_until'] = utc_now(REJOIN)
-                            rewrite(mine, run)
                         with contextlib.suppress(BlockingIOError):
                             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
                             break
@@ -316,8 +313,9 @@ def host_lock(repo, number):
                 yield
             except BaseException as error:
                 # A lane stops a run by a signal to re-review; a Final Stop leaves a PR that cannot merge soon.
-                rejoin = front and utc_now() < run['turn_until'] and \
-                    isinstance(error, (SystemExit, KeyboardInterrupt, Stop)) and not isinstance(error, Final)
+                # The PR's first such stop opens its one absence window; adopters keep that turn_until.
+                rejoin = front and isinstance(error, (SystemExit, KeyboardInterrupt, Stop)) and \
+                    not isinstance(error, Final) and utc_now() < run.setdefault('turn_until', utc_now(REJOIN))
                 raise
             finally:
                 with contextlib.suppress(OSError):
