@@ -1909,6 +1909,38 @@ class WriterRowMergeTests(unittest.TestCase):
         self.assertTrue(denied(self.pre(f'rm -- {self.pr_only}')))
 
 
+class WriterRowLookupTests(unittest.TestCase):
+    """The driver's row lookup names a Bash form that every writer seat runs and the hook admits."""
+
+    def test_row_lookup_names_a_bash_form_every_writer_seat_runs(self):
+        agents = HOOK.parents[1] / 'agents'
+        sentence = next(line for line in (agents / 'driver.md').read_text().splitlines()
+                        if line.startswith('The writer finds a named row'))
+        # Some hosts expose no Grep or Glob tool; every writer seat has Bash.
+        self.assertNotRegex(sentence, r'\b(?:Grep|Glob)\b')
+        form = "grep -n -F -e 'id = \"<ID>\"' -- <row file>"
+        self.assertIn(f'`{form}`', sentence)
+        seats = sorted(agents.glob('writer--*.md'))
+        self.assertTrue(seats)
+        with tempfile.TemporaryDirectory() as temporary:
+            row_file = Path(temporary).resolve() / 'tests/mutation/rows.toml'
+            row_file.parent.mkdir(parents=True)
+            row_file.write_text('[[row]]\nid = "R1"\nclaim = "a"\n\n[[row]]\nid = "R12"\nclaim = "b"\n')
+            command = form.replace('<ID>', 'R1').replace('<row file>', str(row_file))
+            env = {**os.environ, 'HOME': temporary, 'XDG_STATE_HOME': temporary + '/state'}
+            for seat in seats:
+                front = seat.read_text().split('---')[1]
+                with self.subTest(seat=seat.name):
+                    self.assertNotRegex(front, r'(?m)^disallowedTools:.*\bBash\b')
+                    self.assertNotRegex(front, r'(?m)^tools:(?!.*\bBash\b)')
+                    result = hook('pre', {'cwd': temporary, 'agent_type': 'ship:' + seat.stem, 'agent_id': 'w1',
+                                          'tool_name': 'Bash', 'tool_input': {'command': command}}, env)
+                    self.assertFalse(denied(result), result)
+            # The output is the one `id` line and its number, with no other row text.
+            output = subprocess.run(shlex.split(command), capture_output=True, text=True, check=True).stdout
+            self.assertEqual(output, '2:id = "R1"\n')
+
+
 class PrStateReadTests(unittest.TestCase):
     """The shared PR reader and the waits built on it pass every Bash guard. For a writer, the GitHub read-only rule
     refuses `gh-wait` only in the variable-path form; the literal-path form passes."""
