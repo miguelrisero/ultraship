@@ -8,7 +8,10 @@ When main requires green checks on an up-to-date branch, each merge makes the ru
 stale. Every merge on this host therefore waits for green CI at its head outside the lock, then takes a ticket and
 waits for its turn: runs take the lock in arrival order. On its turn a run reads the PR again and merges an up-to-date
 green head with `--match-head-commit` at once; a PR behind its base is updated and keeps the turn through CI at the
-new head. The host config names the repositories and their required checks:
+new head. A run that reached the front and ends without a merge leaves its ticket as a rejoin ticket for REJOIN, and a
+new run of the same PR adopts it, so a re-review keeps the PR's place. `<lock>.holder` names the run that holds the
+lock: that run removes it on release, and a waiter reads a holder whose pid is gone as stale. The host config names the
+repositories and their required checks:
 `${SHIP_MERGE_LOCK_CONFIG:-${XDG_STATE_HOME:-$HOME/.local/state}/ship/merge-lock}`, one line per repository,
 `<owner>/<repo> [required-check-name ...]`, with blank lines and `#` comments allowed.
 
@@ -39,6 +42,8 @@ GH_WAIT = Path(__file__).resolve().parents[1] / 'skills/ship/scripts/gh-wait'
 CI_LIMIT = 75 * 60
 RETRIES = 3  # times the run updates the branch again when the base moves during CI
 RATE_LIMIT_WAITS = 2  # GitHub API rate-limit windows one gh call waits out before the run stops
+REJOIN = 20 * 60  # seconds a rejoin ticket keeps its place for a new run of its PR
+TIME = '%Y-%m-%dT%H:%M:%SZ'
 
 
 class Stop(Exception):
@@ -143,25 +148,92 @@ def lock_path(repo):
     return folder / (repo.casefold().replace('/', '_') + '.lock')
 
 
-def utc_now():
-    return datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+def utc_now(later=0):
+    return (datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=later)).strftime(TIME)
+
+
+def rejoin_until(text):
+    """The UTC time up to which a ticket body keeps its place for a new run of its PR; None after it or without one.
+    A time beyond REJOIN from now, as after a clock step back, counts as none, so no ticket holds a turn longer."""
+    try:
+        until = json.loads(text)['rejoin_until']
+        datetime.datetime.strptime(until, TIME)
+    except (ValueError, KeyError, TypeError):
+        return None
+    return until if utc_now() < until <= utc_now(REJOIN) else None
 
 
 def queue(lock):
     """The tickets of the runs that wait for the lock or hold it, oldest first. Each run holds a file lock on its own
     ticket while it lives; the OS drops that lock when the run ends, also for a killed run that is not reaped yet.
-    A ticket whose lock is free is removed."""
+    A ticket whose lock is free is removed, unless it is a rejoin ticket before its rejoin_until."""
     live = []
     for ticket in sorted(lock.parent.glob(f'{lock.name}.*.ticket')):
         try:
-            with open(ticket) as handle:
+            with open(ticket, errors='replace') as handle:  # bytes that are not UTF-8 make an unreadable body
                 fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
-                ticket.unlink(missing_ok=True)
+                if rejoin_until(handle.read()):
+                    live.append(ticket)
+                else:
+                    ticket.unlink(missing_ok=True)
         except BlockingIOError:
             live.append(ticket)
         except FileNotFoundError:
             pass  # its run removed it after the listing
     return live
+
+
+def adopt(lock, number):
+    """Return (ticket, its open file with the ticket lock held) for the live rejoin ticket of the PR, or None."""
+    for ticket in queue(lock):
+        try:
+            mine = open(ticket, 'r+', errors='replace')
+        except OSError:
+            continue
+        try:
+            # shortcut: a queue() read that holds this ticket's shared lock at this moment sends the run to a new ticket
+            # behind its own rejoin ticket, a wait of at most REJOIN; retry the lock if that shows up.
+            fcntl.flock(mine, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            text = mine.read()
+            # The same file still has the name: a queue() read removes an expired ticket before this lock.
+            if rejoin_until(text) and json.loads(text)['pr'] == number and \
+                    os.path.samestat(os.fstat(mine.fileno()), os.stat(ticket)):
+                return ticket, mine
+        except (OSError, KeyError):
+            pass
+        mine.close()
+    return None
+
+
+def rewrite(handle, body):
+    handle.seek(0)
+    handle.truncate()
+    handle.write(json.dumps(body))
+    handle.flush()
+
+
+def alive(pid):
+    """False only when no process has the pid; a process of another user counts as alive."""
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        pass
+    return True
+
+
+def describe(path, live=False):
+    """Name the run of a ticket or of .holder; None when the file is unreadable or, with live, when its pid is gone."""
+    try:
+        run = json.loads(path.read_text())
+        if live and not alive(run['pid']):
+            return None
+        if 'rejoin_until' in run:
+            return f"PR {run['pr']} re-reviewing, holds its turn until {run['rejoin_until']}"
+        return f"PR {run['pr']} (pid {run['pid']}, since {run['started']})"
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        return None
 
 
 def unlocked(handle):
@@ -175,54 +247,64 @@ def unlocked(handle):
 
 
 def stop_on_signal(signum, frame):
-    raise SystemExit(128 + signum)  # the finally blocks remove the ticket; the OS drops the lock
+    raise SystemExit(128 + signum)  # the finally blocks end the ticket; the OS drops the lock
 
 
 @contextlib.contextmanager
 def host_lock(repo, number):
     """Hold the exclusive lock of the repository in arrival order; the OS drops it when this process ends, also after
     a crash. Each waiter holds a file lock on a ticket whose name sorts by arrival, and takes the lock only when no
-    older ticket remains."""
+    older ticket remains. The block ends without an exception only after a merge; a run that reached the front and ends
+    any other way leaves a rejoin ticket, which a new run of the same PR adopts with its place."""
     path = lock_path(repo)
     path.parent.mkdir(parents=True, exist_ok=True)
     holder = Path(f'{path}.holder')
-    ticket = Path(f'{path}.{time.time_ns():020d}-{os.getpid()}.ticket')
+    adopted = adopt(path, number)
+    ticket = adopted[0] if adopted else Path(f'{path}.{time.time_ns():020d}-{os.getpid()}.ticket')
     draft = Path(f'{ticket}.tmp')
     # Python runs signal handlers in the main thread only; a signal that the caller ignores (nohup) stays ignored.
     main = threading.current_thread() is threading.main_thread()
     previous = {signum: signal.signal(signum, stop_on_signal) for signum in (signal.SIGTERM, signal.SIGHUP)
                 if main and signal.getsignal(signum) != signal.SIG_IGN}
     try:
-        with open(draft, 'w') as mine, open(path, 'a') as handle:
+        with (adopted[1] if adopted else open(draft, 'w')) as mine, open(path, 'a') as handle:
             fcntl.flock(mine, fcntl.LOCK_EX)
-            mine.write(json.dumps({'pr': number, 'repo': repo, 'pid': os.getpid(), 'started': utc_now()}))
-            mine.flush()
-            draft.rename(ticket)  # the ticket appears with its lock held, so no reader takes it for a gone run
+            run = {'pr': number, 'repo': repo, 'pid': os.getpid(), 'started': utc_now()}
+            rewrite(mine, run)  # an adopted ticket keeps its name, so its arrival place, and drops its rejoin_until
+            if not adopted:
+                draft.rename(ticket)  # the ticket appears with its lock held, so no reader takes it for a gone run
+            front = merged = False
+            mark = None
             try:
                 started, report = time.monotonic(), 0
-                while True:  # bound: each older ticket leaves when its run ends, and the OS frees its lock then
+                while True:  # bound: each older ticket leaves when its run ends, or a rejoin ticket after REJOIN
                     ahead = [other for other in queue(path) if other.name < ticket.name]
                     if not ahead:
+                        front = True
                         with contextlib.suppress(BlockingIOError):
                             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
                             break
                     waited = time.monotonic() - started
                     if waited >= report:
-                        # .holder names the last run that took the lock; while the lock is free, the turn is ahead[0]'s.
+                        # .holder names the run that holds the lock; while the lock is free, the turn is ahead[0]'s.
                         source = ahead[0] if ahead and unlocked(handle) else holder
-                        try:
-                            who = json.loads(source.read_text())
-                            who = f"PR {who['pr']} (pid {who['pid']}, since {who['started']})"
-                        except (OSError, ValueError, KeyError, TypeError):
-                            who = 'an unknown run'
+                        who = describe(source, live=source is holder) or 'an unknown run'
                         print(f'waiting {int(waited // 60)} min for the merge lock {path}; held by {who}; '
                               f'queue position {len(ahead) + 1}', flush=True)
                         report += POLL
                     time.sleep(1)
-                holder.write_text(json.dumps({'pr': number, 'repo': repo, 'pid': os.getpid(), 'started': utc_now()}))
+                mark = json.dumps({'pr': number, 'repo': repo, 'pid': os.getpid(), 'started': utc_now()})
+                holder.write_text(mark)
                 yield
+                merged = True
             finally:
-                ticket.unlink(missing_ok=True)  # before the close frees the ticket lock
+                with contextlib.suppress(OSError):
+                    if mark and holder.read_text() == mark:  # it still names this run, not one that wrote it since
+                        holder.unlink()
+                if front and not merged:
+                    rewrite(mine, {**run, 'rejoin_until': utc_now(REJOIN)})  # the close frees it for an adopter
+                else:
+                    ticket.unlink(missing_ok=True)  # before the close frees the ticket lock
     finally:
         draft.unlink(missing_ok=True)
         for signum, handler in previous.items():
