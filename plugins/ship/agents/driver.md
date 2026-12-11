@@ -75,7 +75,7 @@ Anchor CI runs at the exact head on the open PR. The repository's mutation CI ru
 ```
 
 Send these rows to the CoC: a new or changed mutant on an existing row, a changed designated test, a changed claim, a retirement without a replacement, and an existing row that the PR's own diff does not break.
-The writer finds a named row with one Grep, without context lines, for its `id` line, or the last row for Add or Declare with `wc -l`. It reads only that row's lines and never reads or parses a whole row file.
+The writer finds a named row's `id` line with one Bash call, `grep -n -F -e 'id = "<ID>"' -- <row file>`, on the absolute row file path with no context option, or the last row for Add or Declare with `wc -l`. It reads only that row's lines and never reads or parses a whole row file.
 Keep row TOML text and pair bytes out of messages, briefs and PR bodies. Name each edit by path, row ID and field.
 The PR body's mutation claim inventory carries a `row` column naming `` `<rows-file>#<row-id>` `` for each claim, with the TOML `id` as written and without the proof cell's `R` prefix, and every named row is committed in the PR or already on the base.
 For a legacy inventory table without a `row` column, apply the [completion gate](../skills/ship/SKILL.md#completion-gate).
