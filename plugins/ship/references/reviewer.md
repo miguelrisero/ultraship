@@ -48,6 +48,7 @@ For each retired row, confirm that the PR deletes the guarded code.
 Confirm that its `[[retired]]` table names a `replacement` row that guards the new code at least as tightly, or that a frozen CoC decision retires it without one.
 For each added row, confirm its claim, designated test, subject and mutant, and that the test detects the claimed violation.
 For each declared row, confirm that the change only appends `[[hand_run]]` tables after the unchanged base bytes, that each has `verdict = "pending"` and a description, and that its ID is new in the row file.
+Also confirm that its `claim`, `file` and `mutant` name the PR's own code, and that its `reason` shows why the mutation driver cannot run that mutant. When the driver can run it, return a blocking finding that requires Add.
 For Add, Declare and Retire, confirm that each changed row file is a named row file. Each base range (`-a,b`) has count 0 or lies inside a named row at the base.
 Each line of each head range (`+c,d`) lies inside a named row, a `[[retired]]` table, or, in a row file that is new at the frozen head (absent at the base), its `[project]` header table. Blank lines between tables count as inside.
 Require a passing anchor guard run at the frozen head. Read no file under `.git`.

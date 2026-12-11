@@ -44,7 +44,7 @@ Scope: each existing row that the PR's failing anchor CI names, when the recorde
    For step 7 the driver gives the reviewer each changed row file from `git diff --name-only <base>...<head> -- ':(glob)**/tests/mutation/**'`, with its line ranges from `git diff -U0 <base>...<head> -- <row file> | grep -o '^@@ [^@]* @@'`.
 5. Declare: for a guarantee whose mutant cannot run yet, the writer appends pending `[[hand_run]]` tables as the repository's testing guide defines them.
    The writer commits the row file alone and runs `python3 <plugin root>/skills/ship/scripts/declare-rows.py <row file> <full base SHA>`. The script prints only IDs and refuses any change other than appended pending `[[hand_run]]` tables.
-   Declare needs no admission packet or record. Step 7 still applies: the reviewer also confirms that the change only appends and that each new table is pending.
+   Declare needs no admission packet or record. Step 7 still applies: the reviewer also confirms that the change only appends, that each new table is pending, and that its `reason` shows the mutant cannot run; a runnable mutant needs Add.
 6. CI: the anchor guard requires each anchor count to equal the row's expected count.
 7. Review: one independent reviewer confirms that every changed, retired, restored, added or declared row is not weaker, under the [lane-owned row review](../references/reviewer.md#lane-owned-row-review).
    The reviewer differs from the PR author and the writer, and reads rows only under its [reviewer admission record](../skills/ship/references/owner-decisions.md#reviewer-admission-record-for-protected-row-reads).
