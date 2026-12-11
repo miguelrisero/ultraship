@@ -1914,10 +1914,17 @@ class WriterRowLookupTests(unittest.TestCase):
 
     def test_row_lookup_names_a_bash_form_every_writer_seat_runs(self):
         agents = HOOK.parents[1] / 'agents'
+        retry_rule = HOOK.parents[1] / 'skills/ship/references/owner-decisions.md'
+        # Some hosts expose no Grep or Glob tool; every writer seat has Bash.
+        for path in (agents / 'driver.md', retry_rule):
+            for line in path.read_text().splitlines():
+                if re.search(r'(?i)\brows?\b', line):
+                    with self.subTest(path=path.name, line=line[:60]):
+                        self.assertNotRegex(line, r'\b(?:Grep|Glob)\b')
+        self.assertIn('[row lookup](../../../agents/driver.md#lane-owned-row-route) `grep -n -F` form',
+                      retry_rule.read_text())
         sentence = next(line for line in (agents / 'driver.md').read_text().splitlines()
                         if line.startswith('The writer finds a named row'))
-        # Some hosts expose no Grep or Glob tool; every writer seat has Bash.
-        self.assertNotRegex(sentence, r'\b(?:Grep|Glob)\b')
         form = "grep -n -F -e 'id = \"<ID>\"' -- <row file>"
         self.assertIn(f'`{form}`', sentence)
         seats = sorted(agents.glob('writer--*.md'))
