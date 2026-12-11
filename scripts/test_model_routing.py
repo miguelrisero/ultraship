@@ -36,32 +36,46 @@ def packaging_git_context():
 
 
 PIPELINE_WRITER_RECORD = (
-    'Keep a [writer record](#writer-record) for every writer you dispatch.',
-    'Keep one writer record on the run board for every writer dispatch, including fix-batch and merge writers. '
-    'Ship and Chief read this same record.',
-    '1. At dispatch, record the dispatched seat, its agent ID, and its resolved model from the seat\'s agent definition.',
-    '2. When the writer returns, bind each commit SHA that it returned to its writer record. '
-    'A continued writer keeps its writer record.',
-    '3. Bind the commit SHAs before you dispatch any review or verification of those commits.',
+    'Keep the [commit record](#commit-record) for every writer you dispatch and every commit the lane adds.',
+    'Keep one commit record on the run board for the lane. It covers every commit that the lane adds to the branch, '
+    'from writers, the Neon writer and the driver. Ship and Chief read this same record.',
+    "1. At each writer dispatch, record the dispatched seat, its agent ID, and its resolved model from the seat's "
+    'agent definition. A continued writer keeps its entry.',
+    '2. Bind each lane-added commit SHA to the resolved model of every contributor of content in that commit:',
+    '   - A dispatched writer: the model of its dispatch entry.',
+    '   - A [Neon writer](neon-seat.md#writer) run: `gemini-4-neon-xhigh`. '
+    "Add the driver's model when the driver also changes content in that commit.",
+    '   - The driver: its own resolved model for every commit in which it adds or changes content.',
+    '   - A merge with conflict resolution or other original content: the model of each contributor of that content.',
+    '3. Record a commit as integration-only, with no model, only with proof that it adds no content. '
+    'Proof is one of these tree ID matches:',
+    "   - The commit's tree ID equals the tree ID of its first parent.",
+    "   - The commit merges the base branch cleanly: its tree ID equals the tree ID of a clean automatic merge of its parents.",
+    '4. Bind the commit SHAs before you dispatch any review or verification of those commits.',
+    'A lane-added commit with no entry, or with an entry whose attribution or proof is not verified, '
+    'has a missing attribution.',
 )
 ROSTER_WRITER_SKIP = (
     'When you take a slice, verification, or completion-gate reviewer, or a billing and authorization verifier, '
-    'from its chain, skip a seat whose resolved model matches a [writer record](pipeline.md#writer-record) on the '
-    'run board that is bound to a commit in the reviewed range. Keep the chain order for the eligible seats.'
+    'from its chain, skip a seat whose resolved model is a contributor model that the '
+    '[commit record](pipeline.md#commit-record) on the run board binds to a commit in the reviewed range. '
+    'Keep the chain order for the eligible seats.'
 )
 ROSTER_VERIFIER_HOLD = (
     'Take the billing and authorization verifier from the chain `verifier--opus`, `verifier--astra`, `verifier--sonnet`. '
-    'Hold the verification when a commit that the lane added to the reviewed range has no writer record on the run board, '
-    'or when no eligible registered verifier remains. '
-    'Resume it when the writer records and an eligible registered verifier are available.'
+    'Hold the verification when a commit that the lane added to the reviewed range has a missing attribution in the '
+    'commit record, or when no eligible registered verifier remains. '
+    'Resume it when the commit record attributes every such commit and an eligible registered verifier is available.'
 )
 LANDING_WRITER_RECORD = (
-    'The rule skips a verifier whose resolved model matches a writer record bound to a commit in the verified range.',
-    "Read the writer records of the verified range from the run board. The installed ship plugin's "
-    '`skills/ship/references/pipeline.md` Writer record section defines them; keep no second copy.',
-    'If a commit that the lane added to the verified range has no writer record on the run board, '
+    'The rule skips a verifier whose resolved model is a contributor model that the commit record binds to a commit '
+    'in the verified range.',
+    "Read the commit record of the verified range from the run board. The installed ship plugin's "
+    '`skills/ship/references/pipeline.md` Commit record section defines it; keep no second copy.',
+    'If a commit that the lane added to the verified range has a missing attribution in the commit record, '
     'or no eligible registered verifier remains, hold verification and record its status on the run board.',
-    'Resume verification when the writer records and an eligible registered verifier are available.',
+    'Resume verification when the commit record attributes every such commit and an eligible registered verifier '
+    'is available.',
     'Record each substitution on the run board.',
 )
 
@@ -717,7 +731,11 @@ class ModelRoutingTests(unittest.TestCase):
     def test_writer_records_bind_the_producer_to_review_and_verification(self):
         pipeline = (ROOT / 'plugins/ship/skills/ship/references/pipeline.md').read_text()
         slices = pipeline.split('## 3. Slices\n', 1)[1].split('\n## ', 1)[0]
-        self.assertIn('\n### Writer record\n', slices)
+        self.assertIn('\n### Commit record\n', slices)
+        push = pipeline.split('## 9. Push and PR\n', 1)[1].split('\n## ', 1)[0]
+        self.assertIn('   Add the merge commit to the [commit record](#commit-record).', push)
+        neon = 'gemini-4-neon-xhigh'
+        self.assertIn(f'`{neon}`', (ROOT / 'plugins/ship/skills/ship/references/neon-seat.md').read_text())
         for sentence in PIPELINE_WRITER_RECORD:
             with self.subTest(producer=sentence):
                 self.assertIn(sentence, slices)
@@ -735,28 +753,57 @@ class ModelRoutingTests(unittest.TestCase):
                 self.assertIn('run board', text)
                 self.assertNotRegex(text, r'(?<!run )board')
 
-        def record(seat, agent_id, *commits):
-            return {'seat': seat, 'agent_id': agent_id, 'model': seat_model(seat), 'commits': set(commits)}
+        dispatches = {agent_id: {'seat': seat, 'agent_id': agent_id, 'model': seat_model(seat)}
+                      for agent_id, seat in (('agent-1', 'writer--astra'), ('agent-2', 'writer--opus'))}
+        driver = seat_model('driver')
+        self.assertEqual((dispatches['agent-1']['model'], driver), ('gpt-6.3-astra', 'claude-opus-5-5'))
 
-        run_board = [record('writer--astra', 'agent-1', 'c1'), record('writer--opus', 'agent-2', 'c2')]
-        chain = ['verifier--opus', *roster_details()['verifier--opus'][3]]
-        reviewers = {row[0]: row for row in roster_rows('Peak-window rule')}['Slice and verification reviewer']
+        def entry(*contributors, proof=None, verified=True):
+            models = {dispatches[name]['model'] if name in dispatches else name for name in contributors}
+            return {'models': models, 'proof': proof, 'verified': verified}
+
+        commit_record = {
+            'astra-writer': entry('agent-1'),
+            'opus-writer': entry('agent-2'),
+            'driver-commit': entry(driver),
+            'neon-and-driver': entry(neon, driver),
+            'neon-only': entry(neon),
+            'unchanged-tree': entry(proof='tree ID equals the first parent tree ID'),
+            'clean-base-merge': entry(proof='tree ID equals the clean automatic merge tree ID'),
+            'astra-driver-conflict-merge': entry(seat_model('driver--astra')),
+            'unverified': entry('agent-1', verified=False),
+        }
+        for sha, item in commit_record.items():
+            with self.subTest(integration_only=sha):
+                self.assertEqual(not item['models'], item['proof'] is not None)
 
         def pick(seats, reviewed):
-            if not reviewed <= {sha for entry in run_board for sha in entry['commits']}:
+            if any(sha not in commit_record or not commit_record[sha]['verified'] for sha in reviewed):
                 return None
-            models = {entry['model'] for entry in run_board if entry['commits'] & reviewed}
+            models = set().union(*(commit_record[sha]['models'] for sha in reviewed))
             return next((seat for seat in seats if seat_model(seat) not in models), None)
 
-        self.assertEqual(run_board[0]['model'], 'gpt-6.3-astra')
-        self.assertEqual(pick(seat_names(reviewers[1]) + seat_names(reviewers[3]), {'c1'}), 'reviewer--opus')
-        self.assertEqual(pick(seat_names(reviewers[2]) + seat_names(reviewers[3]), {'c2'}), 'reviewer--astra')
-        self.assertEqual(pick(chain, {'c1'}), 'verifier--opus')
-        self.assertEqual(pick(chain, {'c2'}), 'verifier--astra')
-        self.assertEqual(pick(chain, {'c1', 'c2'}), 'verifier--sonnet')
-        self.assertIsNone(pick(chain, {'c1', 'c3'}))
-        run_board[0]['commits'].add('c3')
-        self.assertEqual(pick(chain, {'c1', 'c3'}), 'verifier--opus')
+        chain = ['verifier--opus', *roster_details()['verifier--opus'][3]]
+        reviewers = {row[0]: row for row in roster_rows('Peak-window rule')}['Slice and verification reviewer']
+        inside = seat_names(reviewers[1]) + seat_names(reviewers[3])
+        outside = seat_names(reviewers[2]) + seat_names(reviewers[3])
+        for reviewed, slice_inside, slice_outside, verifier in (
+            ({'astra-writer'}, 'reviewer--opus', 'reviewer--opus', 'verifier--opus'),
+            ({'opus-writer'}, 'reviewer--astra', 'reviewer--astra', 'verifier--astra'),
+            ({'driver-commit'}, 'reviewer--astra', 'reviewer--astra', 'verifier--astra'),
+            ({'neon-and-driver'}, 'reviewer--astra', 'reviewer--astra', 'verifier--astra'),
+            ({'neon-only'}, 'reviewer--astra', 'reviewer--opus', 'verifier--opus'),
+            ({'unchanged-tree'}, 'reviewer--astra', 'reviewer--opus', 'verifier--opus'),
+            ({'astra-writer', 'clean-base-merge'}, 'reviewer--opus', 'reviewer--opus', 'verifier--opus'),
+            ({'driver-commit', 'astra-driver-conflict-merge'}, 'reviewer--sonnet', 'reviewer--sonnet', 'verifier--sonnet'),
+            ({'astra-writer', 'opus-writer'}, 'reviewer--sonnet', 'reviewer--sonnet', 'verifier--sonnet'),
+        ):
+            with self.subTest(reviewed=sorted(reviewed)):
+                self.assertEqual((pick(inside, reviewed), pick(outside, reviewed), pick(chain, reviewed)),
+                                 (slice_inside, slice_outside, verifier))
+        for reviewed in ({'astra-writer', 'missing'}, {'unverified'}, {'clean-base-merge', 'missing'}):
+            with self.subTest(hold=sorted(reviewed)):
+                self.assertIsNone(pick(chain, reviewed))
 
     def test_sol_validator_requires_explicit_xhigh_and_rejects_retired_models(self):
         cases = (

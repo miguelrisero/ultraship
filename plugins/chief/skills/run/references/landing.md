@@ -16,12 +16,12 @@ Use the subagent types registered with the native Agent tool. Source and cache f
 If the route is absent or cannot be confirmed, hold verification and record its status on the run board.
 Report that the session needs Ship and Chief from the same marketplace release.
 Resume verification only after you confirm the route in a session with both plugins loaded.
-Select the verifier with the roster rule in the installed ship plugin's `skills/ship/references/roster.md`. The chain is `ship:verifier--opus`, `ship:verifier--astra`, then `ship:verifier--sonnet`. The rule skips a verifier whose resolved model matches a writer record bound to a commit in the verified range.
-Read the writer records of the verified range from the run board. The installed ship plugin's `skills/ship/references/pipeline.md` Writer record section defines them; keep no second copy.
+Select the verifier with the roster rule in the installed ship plugin's `skills/ship/references/roster.md`. The chain is `ship:verifier--opus`, `ship:verifier--astra`, then `ship:verifier--sonnet`. The rule skips a verifier whose resolved model is a contributor model that the commit record binds to a commit in the verified range.
+Read the commit record of the verified range from the run board. The installed ship plugin's `skills/ship/references/pipeline.md` Commit record section defines it; keep no second copy.
 Dispatch only a registered verifier, with the Agent `model` field unset.
 Use a fallback only when the exact Opus route is registered and every earlier verifier in the chain is unavailable or ineligible.
-If a commit that the lane added to the verified range has no writer record on the run board, or no eligible registered verifier remains, hold verification and record its status on the run board.
-Resume verification when the writer records and an eligible registered verifier are available.
+If a commit that the lane added to the verified range has a missing attribution in the commit record, or no eligible registered verifier remains, hold verification and record its status on the run board.
+Resume verification when the commit record attributes every such commit and an eligible registered verifier is available.
 Record each substitution on the run board. Keep all tool and permission restrictions.
 Give the verifier replay/idempotency, tenant isolation, and authorization cases. Supply authorized test boundaries.
 Apply the same product guards and permission limits to every reviewer.
