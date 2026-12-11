@@ -394,7 +394,7 @@ class MergeLockTests(unittest.TestCase):
                 self.assertEqual(len(self.tickets()), 1)
             self.assertEqual(self.tickets(), [])
 
-    def test_a_run_that_ends_on_its_turn_without_a_merge_leaves_a_rejoin_ticket_and_releases_the_lock(self):
+    def test_a_run_that_ends_on_its_turn_releases_the_lock_and_keeps_its_place_only_while_the_pr_can_merge(self):
         failing = FakeGitHub()
         answer = failing.gh
 
@@ -403,14 +403,14 @@ class MergeLockTests(unittest.TestCase):
                 raise RuntimeError('boom')
             return answer(*args, retry=retry)
         failing.gh = gh
-        names = set()
-        for case, fake, error in (
-                ('conflict', FakeGitHub(behind=[1], conflict=True), 'conflicts with its base'),
+        for case, fake, error, keeps in (
+                ('conflict', FakeGitHub(behind=[1], conflict=True), 'conflicts with its base', False),
                 ('red CI after the update', FakeGitHub(behind=[1], checks=[GREEN, GREEN, GREEN, PENDING, RED]),
-                 f'merge_lock: CI failed at {NEW}: result (fail)\n'),
+                 f'merge_lock: CI failed at {NEW}: result (fail)\n', False),
                 ('pending on the turn', FakeGitHub(checks=[GREEN, GREEN, PENDING]),
-                 f'merge_lock: CI at {OLD} is not green on the turn of acme/app#66; run merge_lock.py again\n'),
-                ('exception', failing, 'merge_lock: RuntimeError: boom\n')):
+                 f'merge_lock: CI at {OLD} is not green on the turn of acme/app#66; run merge_lock.py again\n', True),
+                # This run adopts the ticket that the pending run left, and an error frees it.
+                ('exception', failing, 'merge_lock: RuntimeError: boom\n', False)):
             with self.subTest(case=case):
                 reads = self.watch(fake)
                 code, _, err = self.run_main(fake, '66', '--repo', REPO)
@@ -418,15 +418,50 @@ class MergeLockTests(unittest.TestCase):
                 self.assertIn(error, err)
                 self.assertFalse(any(call[:2] == ('pr', 'merge') for call in fake.calls))
                 self.assertEqual(reads[2][2:], (True, True))  # the turn read ran with a ticket and the lock
-                [ticket] = self.tickets()
-                body = json.loads(ticket.read_text())
-                self.assertEqual(body['pr'], 66)
-                self.assertGreater(body['rejoin_until'], merge_lock.utc_now())
-                names.add(ticket.name)
-                self.assertEqual(merge_lock.queue(self.lock), [ticket])
+                if keeps:
+                    [ticket] = self.tickets()
+                    body = json.loads(ticket.read_text())
+                    self.assertEqual(body['pr'], 66)
+                    self.assertGreater(body['rejoin_until'], merge_lock.utc_now())
+                    self.assertEqual(merge_lock.queue(self.lock), [ticket])
+                else:
+                    self.assertEqual(self.tickets(), [])
                 with open(self.lock, 'a') as handle:
                     fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        self.assertEqual(len(names), 1)  # each later run of PR 66 adopted the ticket that the run before it left
+
+    def test_red_ci_on_the_turn_frees_the_place_and_a_sigterm_on_the_turn_keeps_it(self):
+        fake = FakeGitHub(behind=[1], checks=[GREEN, GREEN, GREEN, PENDING, RED])
+        code, _, err = self.run_main(fake, '66', '--repo', REPO)
+        self.assertEqual((code, err), (1, f'merge_lock: CI failed at {NEW}: result (fail)\n'))
+        self.assertEqual(self.tickets(), [])
+        self.addCleanup(signal.signal, signal.SIGTERM, signal.getsignal(signal.SIGTERM))
+        signal.signal(signal.SIGTERM, lambda signum, frame: None)  # without the run's handler, the runner stays alive
+        with self.assertRaises(SystemExit) as stop, merge_lock.host_lock(REPO, 66):
+            os.kill(os.getpid(), signal.SIGTERM)  # the lane stops the run on its turn to re-review the new head
+            time.sleep(5)
+        self.assertEqual(stop.exception.code, 128 + signal.SIGTERM)
+        [ticket] = self.tickets()
+        self.assertEqual(json.loads(ticket.read_text())['pr'], 66)
+        self.assertIn('rejoin_until', json.loads(ticket.read_text()))
+
+    def test_a_waiter_adopts_its_own_rejoin_ticket_ahead_once_a_queue_read_frees_it(self):
+        with self.assertRaises(merge_lock.Stop), merge_lock.host_lock(REPO, 167):
+            raise merge_lock.Stop('re-review the new head')
+        [rejoin] = self.tickets()
+        reader = open(rejoin)
+        self.addCleanup(reader.close)
+        fcntl.flock(reader, fcntl.LOCK_SH)  # a queue() read of another run holds the lock at the first try
+        polls = []
+
+        def poll(seconds):
+            polls.append(seconds)
+            reader.close()
+        with patch.object(merge_lock.time, 'sleep', side_effect=poll), redirect_stdout(io.StringIO()), \
+                merge_lock.host_lock(REPO, 167):
+            self.assertEqual(self.tickets(), [rejoin])  # the run dropped its new ticket
+            self.assertNotIn('rejoin_until', json.loads(rejoin.read_text()))
+        self.assertEqual(polls, [1])
+        self.assertEqual(self.tickets(), [])
 
     def test_a_signal_while_the_run_waits_for_its_turn_removes_its_ticket(self):
         for signum in (signal.SIGTERM, signal.SIGHUP):
@@ -540,8 +575,7 @@ class MergeLockTests(unittest.TestCase):
         self.assertIn('conflicts with its base; merge the base into the branch', err)
         with open(self.lock, 'a') as handle:
             fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        [ticket] = self.tickets()  # the run had its turn, so it keeps the place for its next run
-        self.assertIn('rejoin_until', json.loads(ticket.read_text()))
+        self.assertEqual(self.tickets(), [])
 
     def test_a_draft_stays_unmerged(self):
         fake = FakeGitHub(draft=True)

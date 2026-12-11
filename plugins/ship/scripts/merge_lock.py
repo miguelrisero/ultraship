@@ -8,8 +8,9 @@ When main requires green checks on an up-to-date branch, each merge makes the ru
 stale. Every merge on this host therefore waits for green CI at its head outside the lock, then takes a ticket and
 waits for its turn: runs take the lock in arrival order. On its turn a run reads the PR again and merges an up-to-date
 green head with `--match-head-commit` at once; a PR behind its base is updated and keeps the turn through CI at the
-new head. A run that reached the front and ends without a merge leaves its ticket as a rejoin ticket for REJOIN, and a
-new run of the same PR adopts it, so a re-review keeps the PR's place. `<lock>.holder` names the run that holds the
+new head. A run that reached the front and ends by a signal, or by a Stop that leaves its PR able to merge soon, leaves
+its ticket as a rejoin ticket for REJOIN, and a new run of the same PR adopts it, so a re-review keeps the PR's place.
+`<lock>.holder` names the run that holds the
 lock: that run removes it on release, and a waiter reads a holder whose pid is gone as stale. The host config names the
 repositories and their required checks:
 `${SHIP_MERGE_LOCK_CONFIG:-${XDG_STATE_HOME:-$HOME/.local/state}/ship/merge-lock}`, one line per repository,
@@ -48,6 +49,11 @@ TIME = '%Y-%m-%dT%H:%M:%SZ'
 
 class Stop(Exception):
     """Ends the run with one plain line that says why."""
+
+
+class Final(Stop):
+    """Ends the run and the PR's turn, because the PR cannot merge soon: red CI, a conflict or a failed branch update,
+    a closed or merged PR, a version refusal, or CI past CI_LIMIT."""
 
 
 class RateLimited(Stop):
@@ -183,16 +189,15 @@ def queue(lock):
     return live
 
 
-def adopt(lock, number):
-    """Return (ticket, its open file with the ticket lock held) for the live rejoin ticket of the PR, or None."""
-    for ticket in queue(lock):
+def adopt(tickets, number):
+    """Return (ticket, its open file with the ticket lock held) for a free rejoin ticket of the PR, or None."""
+    for ticket in tickets:
         try:
             mine = open(ticket, 'r+', errors='replace')
         except OSError:
             continue
         try:
-            # shortcut: a queue() read that holds this ticket's shared lock at this moment sends the run to a new ticket
-            # behind its own rejoin ticket, a wait of at most REJOIN; retry the lock if that shows up.
+            # A lock that a queue() read holds for a moment fails here; the next poll of the wait tries again.
             fcntl.flock(mine, fcntl.LOCK_EX | fcntl.LOCK_NB)
             text = mine.read()
             # The same file still has the name: a queue() read removes an expired ticket before this lock.
@@ -254,31 +259,38 @@ def stop_on_signal(signum, frame):
 def host_lock(repo, number):
     """Hold the exclusive lock of the repository in arrival order; the OS drops it when this process ends, also after
     a crash. Each waiter holds a file lock on a ticket whose name sorts by arrival, and takes the lock only when no
-    older ticket remains. The block ends without an exception only after a merge; a run that reached the front and ends
-    any other way leaves a rejoin ticket, which a new run of the same PR adopts with its place."""
+    older ticket remains. A run that reached the front and ends by a signal, an interrupt, or a Stop other than Final
+    leaves a rejoin ticket; a waiter adopts the rejoin ticket of its own PR ahead of it, with its place."""
     path = lock_path(repo)
     path.parent.mkdir(parents=True, exist_ok=True)
     holder = Path(f'{path}.holder')
-    adopted = adopt(path, number)
-    ticket = adopted[0] if adopted else Path(f'{path}.{time.time_ns():020d}-{os.getpid()}.ticket')
+    ticket = Path(f'{path}.{time.time_ns():020d}-{os.getpid()}.ticket')
     draft = Path(f'{ticket}.tmp')
     # Python runs signal handlers in the main thread only; a signal that the caller ignores (nohup) stays ignored.
     main = threading.current_thread() is threading.main_thread()
     previous = {signum: signal.signal(signum, stop_on_signal) for signum in (signal.SIGTERM, signal.SIGHUP)
                 if main and signal.getsignal(signum) != signal.SIG_IGN}
     try:
-        with (adopted[1] if adopted else open(draft, 'w')) as mine, open(path, 'a') as handle:
+        with contextlib.ExitStack() as tickets, open(path, 'a') as handle:
+            mine = tickets.enter_context(open(draft, 'w'))
             fcntl.flock(mine, fcntl.LOCK_EX)
             run = {'pr': number, 'repo': repo, 'pid': os.getpid(), 'started': utc_now()}
-            rewrite(mine, run)  # an adopted ticket keeps its name, so its arrival place, and drops its rejoin_until
-            if not adopted:
-                draft.rename(ticket)  # the ticket appears with its lock held, so no reader takes it for a gone run
-            front = merged = False
+            rewrite(mine, run)
+            draft.rename(ticket)  # the ticket appears with its lock held, so no reader takes it for a gone run
+            front = rejoin = False
             mark = None
             try:
                 started, report = time.monotonic(), 0
                 while True:  # bound: each older ticket leaves when its run ends, or a rejoin ticket after REJOIN
                     ahead = [other for other in queue(path) if other.name < ticket.name]
+                    adopted = adopt(ahead, number)
+                    if adopted:  # a run never waits behind its own PR
+                        ticket.unlink(missing_ok=True)  # before the close frees the ticket lock
+                        mine.close()
+                        ticket, mine = adopted
+                        tickets.enter_context(mine)
+                        rewrite(mine, run)  # the adopted name keeps its arrival place; the body drops rejoin_until
+                        continue
                     if not ahead:
                         front = True
                         with contextlib.suppress(BlockingIOError):
@@ -296,12 +308,16 @@ def host_lock(repo, number):
                 mark = json.dumps({'pr': number, 'repo': repo, 'pid': os.getpid(), 'started': utc_now()})
                 holder.write_text(mark)
                 yield
-                merged = True
+            except BaseException as error:
+                # A lane stops a run by a signal to re-review; a Final Stop leaves a PR that cannot merge soon.
+                rejoin = front and isinstance(error, (SystemExit, KeyboardInterrupt, Stop)) and \
+                    not isinstance(error, Final)
+                raise
             finally:
                 with contextlib.suppress(OSError):
                     if mark and holder.read_text() == mark:  # it still names this run, not one that wrote it since
                         holder.unlink()
-                if front and not merged:
+                if rejoin:
                     rewrite(mine, {**run, 'rejoin_until': utc_now(REJOIN)})  # the close frees it for an adopter
                 else:
                     ticket.unlink(missing_ok=True)  # before the close frees the ticket lock
@@ -352,16 +368,16 @@ def update_branch(repo, number, head):
         graphql(UPDATE_BRANCH, id=pull_request['pullRequest']['id'])
     except Stop as error:
         if 'conflict' in str(error).lower():
-            raise Stop(f'{repo}#{number} conflicts with its base; merge the base into the branch, push, '
-                       'and run merge_lock.py again') from None
-        raise
+            raise Final(f'{repo}#{number} conflicts with its base; merge the base into the branch, push, '
+                        'and run merge_lock.py again') from None
+        raise Final(str(error)) from None  # a failed branch update ends the turn
     for _ in range(30):  # bound: GitHub applies the update within seconds; stop after 5 minutes
         time.sleep(10)
         new = (snapshot(repo, number) or {}).get('headRefOid', head)
         if new != head:
             print(f'updated {repo}#{number} to {new}', flush=True)
             return new
-    raise Stop(f'GitHub accepted the update of {repo}#{number}, but its head stayed {head} for 5 minutes')
+    raise Final(f'GitHub accepted the update of {repo}#{number}, but its head stayed {head} for 5 minutes')
 
 
 def version_key(version):
@@ -433,14 +449,14 @@ def ready(repo, number):
     """Read the PR and return the read; refuse a closed PR, a draft, or a plugin version not above the base's."""
     pr = read(repo, number)
     if pr['state'] != 'OPEN':
-        raise Stop(f'{repo}#{number} is {pr["state"].lower()}, not open')
+        raise Final(f'{repo}#{number} is {pr["state"].lower()}, not open')
     if pr['isDraft']:
         raise Stop(f'{repo}#{number} is a draft; a draft stays unmerged. Mark it ready when it may merge, '
                    'then run merge_lock.py again')
     # Each read checks the base again, so a version that main took during a wait stops the merge here.
     reason = version_denial(repo, number, pr['headRefOid'])
     if reason:
-        raise Stop(reason)
+        raise Final(reason)
     return pr
 
 
@@ -462,7 +478,7 @@ def ci_state(pr, head, required):
     failed = [f"{check['name']} ({(check['conclusion'] or check['status']).lower()})"
               for check in checks if check['bucket'] in ('fail', 'cancel')]
     if failed:
-        raise Stop(f'CI failed at {head}: {", ".join(failed)}')
+        raise Final(f'CI failed at {head}: {", ".join(failed)}')
     # A required check that has not started yet is absent, so a late workflow keeps the wait open.
     missing = [name for name in required if name not in {check['name'] for check in checks}]
     return bool(checks) and not missing and all(check['bucket'] in ('pass', 'skipping') for check in checks), missing
@@ -490,8 +506,8 @@ def wait_ci(repo, number, head, required):
             if green:
                 return
         if time.monotonic() > deadline:
-            raise Stop(f'CI at {head} did not finish within 75 minutes'
-                       + (f'; missing required checks: {", ".join(missing)}' if missing else ''))
+            raise Final(f'CI at {head} did not finish within 75 minutes'
+                        + (f'; missing required checks: {", ".join(missing)}' if missing else ''))
         time.sleep(POLL)
 
 
@@ -512,7 +528,7 @@ def merge(repo, number, extra, required):
             # The base can take this version after the turn read; read it again right before the merge.
             reason = version_denial(repo, number, head)
             if reason:
-                raise Stop(reason)
+                raise Final(reason)
             for waited in range(RATE_LIMIT_WAITS + 1):
                 try:
                     gh('pr', 'merge', number, '-R', repo, '--merge', '--match-head-commit', head, *extra, retry=False)
@@ -526,6 +542,8 @@ def merge(repo, number, extra, required):
                     if state == 'MERGED':
                         merged = True
                         break
+                    if state == 'CLOSED':
+                        raise Final(f'{repo}#{number} is closed, not open') from None
                     if state != 'OPEN' or waited == RATE_LIMIT_WAITS:
                         raise
                     # The base can move during the wait; CI at this head checked the old base only.
