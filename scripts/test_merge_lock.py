@@ -665,7 +665,8 @@ class MergeLockTests(unittest.TestCase):
         self.assertNotIn('pr diff unchanged', out)
         self.assertEqual(self.tickets(), [])
 
-    def test_a_run_that_adopts_an_interrupted_update_check_finishes_it_first(self):
+    def test_an_unfinished_update_check_runs_on_the_next_turn_of_the_pr_after_its_ticket_expired(self):
+        pending = merge_lock.pending_path(REPO, '66')
         for case, touched, merges in (('clean', set(), 1), ('overlap', {'lib.py'}, 0)):
             with self.subTest(case=case):
                 fake = FakeGitHub(behind=[1])
@@ -674,15 +675,37 @@ class MergeLockTests(unittest.TestCase):
                 with patch.object(merge_lock, 'local_check', side_effect=SystemExit(128 + signal.SIGTERM)), \
                         self.assertRaises(SystemExit):
                     self.run_main(fake, '66', '--repo', REPO)
+                self.assertEqual(pending.stat().st_mode & 0o777, 0o600)
+                state = json.loads(pending.read_text())
+                self.assertEqual((state['head'], state['lines']), (OLD, {'app.py': [1, 1], 'lib.py': [1, 1]}))
                 [ticket] = self.tickets()
-                pending = json.loads(ticket.read_text())['pending_check']
-                self.assertEqual((pending['head'], pending['lines']), (OLD, {'app.py': [1, 1], 'lib.py': [1, 1]}))
-                # The PR is up to date now; the new run adopts the ticket and checks the update before the merge.
+                body = json.loads(ticket.read_text())
+                self.assertNotIn('pending_check', body)
+                ticket.write_text(json.dumps({**body, 'rejoin_until': '2000-01-01T00:00:00Z'}))  # the turn expired
+                # The PR is up to date now; the new run checks the update before the merge.
                 with patch.object(merge_lock, 'local_check', return_value=None):
                     code, out, err = self.run_main(fake, '66', '--repo', REPO)
                 self.assertIn(f'main touched a PR file: {"yes (lib.py)" if touched else "no"}\n', out)
                 self.assertEqual(code, 1 - merges, err)
                 self.assertEqual(len([call for call in fake.calls if call[:2] == ('pr', 'merge')]), merges)
+                self.assertFalse(pending.exists())  # a clean check and the stop both remove it
+                self.assertEqual(self.tickets(), [])
+
+    def test_a_corrupt_or_foreign_pending_check_ends_the_turn_and_is_removed(self):
+        pending = merge_lock.pending_path(REPO, '66')
+        pending.parent.mkdir(parents=True)
+        state = json.dumps({'head': OLD, 'base': None, 'files': {}, 'lines': {}})
+        for case, text, uid in (('corrupt', '{"head": ', os.getuid()), ('no state', '[]', os.getuid()),
+                                ('foreign', state, os.getuid() + 1)):
+            with self.subTest(case=case):
+                pending.write_text(text)
+                fake = FakeGitHub()
+                with patch.object(merge_lock.os, 'getuid', return_value=uid):
+                    code, _, err = self.run_main(fake, '66', '--repo', REPO)
+                self.assertEqual(code, 1)
+                self.assertIn(f'the unfinished update check {pending} is unreadable', err)
+                self.assertFalse(any(call[:2] == ('pr', 'merge') for call in fake.calls))
+                self.assertFalse(pending.exists())
                 self.assertEqual(self.tickets(), [])
 
     def test_a_checkout_of_the_repository_compares_an_update_by_git_patch_id(self):
