@@ -32,7 +32,7 @@ Use `planner--fable52`, `writer--fable52`, or `reviewer--fable52` only when the 
 Use `driver--sol`, `planner--sol`, `reviewer--sol`, `triage--sol`, or `writer--sol` only when the owner names Sol for that lane or brief.
 Start batch work (benchmarks, mutation batteries, eval cells) only from 20:00Z to before 07:00Z, unless it blocks an owner topic due today.
 
-Try each seat once per attempt. Start a rework attempt with the chain for its dispatch time.
+Try each seat once per attempt. Start each rework round with the chain for its dispatch time.
 If an owner-selected Fable or Sol seat is unavailable, use the applicable chain. Use the panel fallback below when Fable fills a panel seat.
 
 ### Exact-head reviews
