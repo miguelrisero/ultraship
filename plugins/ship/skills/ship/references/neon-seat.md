@@ -19,7 +19,7 @@ Use this route for panels, research and planning. Do steps 1 and 2 before the la
    Skip the seat when no version qualifies.
 2. Prepare the seat:
    - Write one brief file in the run scratch, under 128 KiB. It holds the step's brief and the role contract. Put the diff and other large inputs in readable files and name them in the brief.
-   - Role contract for panels: the severity scale and verdict words in the [reviewer contract](../../../references/reviewer.md). For planning: the return list in the [planner](../../../references/planner.md) body, with slices and their tests, and premises and their falsifiers. For research: the return order in the [researcher](../../../references/researcher.md) body.
+   - Role contract for panels: the severity scale and verdict words in the [reviewer contract](../../../references/panel-reviewer.md). For planning: the return list in the [planner](../../../references/planner.md) body, with slices and their tests, and premises and their falsifiers. For research: the return order in the [researcher](../../../references/researcher.md) body.
    - Pass the brief only through this file: inline brief text runs its backtick spans as shell commands.
    - Make a new empty `<seat-dir>` for each run.
    - Give Neon the readable paths of the other seats. Pass resolved absolute paths. Leave out each path that the wrapper refuses under the council skill's rules.
