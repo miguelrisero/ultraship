@@ -225,13 +225,21 @@ class ImportantPlanningContractTests(unittest.TestCase):
             'Require a verified owner decision that resolves the sole blocking finding.',
             '[verification and replay rules](owner-decisions.md#consume-and-finish)',
             'Freeze the event ID, event hash and blocking finding. '
-            'Bind them to the scope, frozen plan SHA256, repository SHA and evidence manifest SHA256.',
+            'Bind them to the scope, frozen draft SHA256, repository SHA and evidence manifest SHA256.',
             "Apply the assigned driver's sole custody and handoff rules below to the claim and dispatch.",
-            "Before the first dispatch, the driver claims the resumption in the scope's authoritative planning recovery record "
+            "Before refutation, the assigned driver claims the resumption in the scope's authoritative planning recovery record "
             'as one indivisible step:\n'
             'Verify eligibility, sole custody, all bindings and zero prior resumptions for this scope.\n'
-            'Only if all checks pass, record the bound use there. Otherwise hold dispatch.',
-            'Recheck all bindings before each dispatch, verdict acceptance and dependent work.',
+            'Only if all checks pass, record the use with the frozen draft SHA256 and all other bindings. Otherwise hold dispatch.',
+            'After refutation, apply the ordinary refutation rules above to decide whether the frozen final plan '
+            'qualifies for confirmation.',
+            'If a change requires fresh refutation, follow the ordinary rework rules. '
+            'Never start a second owner-decision resumption or reset any count.',
+            'Only if the plan qualifies, the assigned driver adds its exact final plan SHA256 once to the same used record.\n'
+            'Do this under sole custody before confirmation dispatch. Preserve the draft binding.',
+            'Require the confirmation brief, verdict and each dependent dispatch to match that final plan SHA256.',
+            'Recheck all bindings before each dispatch, verdict acceptance and dependent work. '
+            'Keep the plan and dependent work pending on any mismatch.',
             'Preserve the use across failure, handoff, session recovery and scope renaming.',
             'Leave automatic rework, planning recovery and test-only allowances unchanged.',
             'The event opens review only. Require both ordinary independent rounds to qualify before dependent work. '
@@ -242,6 +250,7 @@ class ImportantPlanningContractTests(unittest.TestCase):
         ):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, rule)
+                rule = rule.partition(requirement)[2]
 
     def test_test_only_confirmation_requires_a_verified_amendment_and_a_separate_claim(self):
         rule = self.gate.partition('**Test-only confirmation.**')[2].partition('On exhaustion,')[0]
