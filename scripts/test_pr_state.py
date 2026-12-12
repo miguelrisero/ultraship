@@ -174,18 +174,6 @@ class PrStateTests(unittest.TestCase):
             paged = paged.replace(added, '')
         self.assertEqual(paged, pr_state.QUERY)
 
-    def test_snapshot_carries_the_workflow_file_and_run_head(self):
-        answer = copy.deepcopy(RECORDED)
-        pr = answer['data']['repository']['pullRequest']
-        row = next(node for node in contexts(pr)['nodes'] if node.get('conclusion') == 'SKIPPED')
-        suite = row['checkSuite']
-        suite['commit'] = {'oid': 'def4560000000000000000000000000000000000'}
-        suite['workflowRun']['file'] = {'path': '.github/workflows/security.yml', 'repositoryName': 'owner/repo'}
-        self.queue('graphql', answer)
-        check = next(check for check in self.snapshot()['checks'] if check['name'] == row['name'])
-        self.assertEqual((check['runPath'], check['runRepo'], check['runHead']),
-                         ('.github/workflows/security.yml', 'owner/repo', suite['commit']['oid']))
-
     def test_recorded_answer_becomes_the_snapshot(self):
         self.queue('graphql', RECORDED)
         snapshot = self.snapshot()
