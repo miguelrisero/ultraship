@@ -194,10 +194,33 @@ class ImportantPlanningContractTests(unittest.TestCase):
                 self.assertIn(requirement, self.plan)
 
     def test_rework_stops_after_one_additional_attempt(self):
-        self.assertRegex(self.gate, r'(?s)Allow one rework attempt after the initial attempt\..*'
-                                    r'Persist the rework count.*'
+        self.assertRegex(self.gate, r'(?s)Allow one automatic rework attempt per planning scope after the initial attempt\..*'
+                                    r'Persist the automatic rework count in the run record before starting the automatic attempt\..*'
                                     r'On exhaustion, keep the plan and dependent slices pending')
-        self.assertIn('Apply this limit to every return to planning or refutation', self.gate)
+        self.assertIn('Apply this limit to every return to planning or refutation outside the single authorized planning recovery',
+                      self.gate)
+        self.assertIn("Record each amendment author's model in the run record. "
+                      'Treat each as a plan author for both review rounds', self.gate)
+        recovery = self.gate.partition('On exhaustion,')[2]
+        for requirement in (
+            'Authorize one planning recovery per scope',
+            'The superior must first record how the frozen amendment resolves the blocker',
+            'The authorization covers any required refutation followed by one fresh independent confirmation',
+            'Bind the authorization to the scope, amended plan SHA256, repository SHA, and evidence manifest SHA256',
+            'Mark the authorization used in the separate planning recovery record before the first planning recovery dispatch',
+            'If any bound identity changes after dispatch, keep dependent work pending. Report the blocker to the superior',
+            'Keep the authorization marked as used in the run record',
+            'Start a new planning scope only when the superior removes the blocked work and its dependent slices',
+            "Preserve the old scope's rework count and planning recovery record",
+            'Apply the normal planning gates to the narrower scope',
+            'If removed work returns, use its original scope record',
+            "Preserve each scope's rework count and planning recovery record across handoff and session recovery",
+            'Renaming a scope resets neither limit',
+            'The review and any retry grant zero authority for implementation or publication',
+            'only after both rounds qualify. Keep dependent slices pending until then',
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertIn(requirement, recovery)
 
     def test_design_panel_keeps_a_frozen_plan_on_both_routes(self):
         ordinary = self.plan.split('### Important planning\n', 1)[0]
