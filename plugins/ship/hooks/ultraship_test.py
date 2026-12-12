@@ -13,6 +13,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import shlex
+import shutil
 import sys
 from pathlib import Path
 
@@ -260,7 +261,7 @@ class ShipPackagingTests(unittest.TestCase):
         marketplace = json.loads((ship.parents[1] / '.claude-plugin/marketplace.json').read_text())
         entry, = [item for item in marketplace['plugins'] if item['name'] == 'ship']
         self.assertEqual(manifest['version'], entry['version'])
-        self.assertEqual(manifest['version'], '1.23.3')
+        self.assertEqual(manifest['version'], '1.23.4')
         self.assertEqual((marketplace['name'], manifest['name'], entry['source']),
                          ('ultraship', 'ship', './plugins/ship'))
         self.assertEqual(manifest['repository'], 'https://github.com/miguelrisero/ultraship')
@@ -711,6 +712,107 @@ class PreGuardTests(unittest.TestCase):
                         patch.object(ultraship, 'pre_output', side_effect=RuntimeError('pre failed')):
                     self.assert_custody_denial({'agent_type': caller, 'tool_name': tool, 'tool_input': {}},
                                                ultraship.PRE_FAILED)
+
+
+class ReviewerExclusionTests(unittest.TestCase):
+    accepted = {
+        None: '', '**/*': '**/*', '!*.toml,*.py': '!*.toml *.py', '*.py,*.toml': '*.py *.toml',
+        '{*.py,*.toml}': '{*.py,*.toml}', '!*.toml,**/*': '!*.toml **/*',
+        '!**/tests/mutation/**,**/*': '!**/tests/mutation/** **/*', '!mutation/**,**/*.toml': '!mutation/** **/*.toml',
+    }
+
+    def setUp(self):
+        self.cwd = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.tests = self.cwd / 'repo/backend/tests'
+        self.rows = self.tests / 'mutation'
+        self.rows.mkdir(parents=True)
+        for folder in (self.tests, self.rows):
+            for name in ('x.toml', 'x.py'):
+                (folder / name).write_text('review_sentinel\n')
+
+    def roots(self):
+        for root in (self.tests, self.tests.parent, self.tests.parent.parent):
+            for path in (root, root.relative_to(self.cwd)):
+                yield str(path), '!**/tests/mutation/**' + (' !mutation/**' if root == self.tests else '')
+
+    def search(self, path, glob=None, tool='Grep'):
+        fields = {'path': str(path), 'pattern': 'review_sentinel'}
+        if glob is not None:
+            fields['glob'] = glob
+        if tool == 'Read':
+            fields = {'file_path': str(path)}
+        output = io.StringIO()
+        with redirect_stdout(output):
+            try:
+                ultraship.guarded_pre({'agent_type': 'ship:reviewer--sol', 'tool_name': tool,
+                                       'tool_input': fields, 'cwd': str(self.cwd)})
+            except SystemExit as exc:
+                self.assertEqual(exc.code, 0)
+        return json.loads(output.getvalue() or '{}').get('hookSpecificOutput', {})
+
+    def rewrite(self, path, glob, expected):
+        result = self.search(path, glob)
+        self.assertEqual(result.get('permissionDecision'), 'allow', result)
+        rewritten = result['updatedInput']['glob']
+        self.assertEqual(rewritten, expected)
+        self.assertEqual(self.search(path, rewritten), {})
+        return rewritten
+
+    def test_tests_root_exclusions(self):
+        generic = '!**/tests/mutation/**'
+        self.rewrite(self.tests, None, generic + ' !mutation/**')
+        nested = self.tests / 'api/tests/mutation'
+        nested.mkdir(parents=True)
+        self.rewrite(self.tests, '*.py', '*.py ' + generic + ' !mutation/**')
+        self.rows.rename(self.tests / 'ordinary')
+        self.rewrite(self.tests, None, generic)
+
+    def test_balanced_brace_exclusions(self):
+        for path, suffix in self.roots():
+            for glob, tokens in self.accepted.items():
+                with self.subTest(path=path, glob=glob):
+                    self.rewrite(path, glob, (tokens + ' ' + suffix).strip())
+            self.rewrite(path, '{a,b}' * 6, '{a,b}' * 6 + ' ' + suffix)
+            for glob in ('{src,tests/mutation}/**', '{src,../x}/**', '{*.py', 'a}', '{x,é}', '{x,,y}',
+                         '{a,{b,c}}/**/*.py', '{a,{b,{c,d}}}', '{a,b}' * 7, 'te{sts,st}/Mu{tation,se}/**'):
+                with self.subTest(path=path, glob=glob):
+                    self.assertEqual(self.search(path, glob).get('permissionDecision'), 'deny')
+
+    def test_explicit_rows_denied(self):
+        for tool in ('Read', 'Grep', 'Glob'):
+            with self.subTest(tool=tool):
+                self.assertEqual(self.search(self.rows / 'x.toml', tool=tool)['permissionDecision'], 'deny')
+        for spelling in ('Tests/Mutation', 'tests/MUTATION'):
+            root = self.cwd / spelling.replace('/', '-')
+            (root / spelling).mkdir(parents=True)
+            for tool in ('Grep', 'Glob'):
+                with self.subTest(tool=tool, spelling=spelling):
+                    self.assertEqual(self.search(root, tool=tool)['permissionDecision'], 'deny')
+
+    @unittest.skipUnless(shutil.which('rg'), 'ripgrep is absent')
+    def test_rg_excludes_rows(self):
+        def matches(cwd, path, globs):
+            options = [arg for token in globs for arg in ('--glob', token)]
+            result = run(['rg', '--files-with-matches', *options, 'review_sentinel', path], cwd=cwd)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return {cwd / line for line in result.stdout.splitlines()}
+
+        for path, suffix in self.roots():
+            root = self.cwd / path
+            for glob, tokens in self.accepted.items():
+                with self.subTest(path=path, glob=glob):
+                    globs = self.rewrite(path, glob, (tokens + ' ' + suffix).strip()).split()
+                    ordinary = {self.tests / 'x.py', self.tests / 'x.toml'}
+                    if glob == '!*.toml,*.py':
+                        ordinary.remove(self.tests / 'x.toml')
+                    if glob == '!mutation/**,**/*.toml':
+                        ordinary.remove(self.tests / 'x.py')
+                    self.assertEqual(matches(self.cwd, path, globs), ordinary)
+                    self.assertEqual(matches(root, '.', globs), ordinary)
+                    if root == self.tests:
+                        self.assertEqual(globs[-1], '!mutation/**')
+                        rows = {self.rows / file.name for file in ordinary}
+                        self.assertEqual(matches(root, '.', globs[:-1]), ordinary | rows)
 
 
 class WorkspaceRowAdmissionTests(unittest.TestCase):
@@ -1719,6 +1821,112 @@ class OwnerDataGuardTests(unittest.TestCase):
             for caller in ('', 'ship:driver', 'general-purpose'):
                 with self.subTest(command=command, caller=caller):
                     self.assertNotEqual(self.decision(command, cwd, caller).get('permissionDecision'), 'deny')
+
+    broken_writes = ('echo x > {p}', 'truncate -s 0 {p}', 'mv {p} /tmp/x', 'mv a {p}', 'rm {p}')
+
+    def assert_parse_failure(self, target, expected, cwd=None):
+        for form in self.broken_writes:
+            with self.subTest(target=target, form=form):
+                command = form.format(p=target) + '; echo "'
+                with self.assertRaises(ValueError):
+                    ultraship.shell_raw_words(command)
+                self.assertEqual(ultraship.owner_data_denial(command, str(cwd or self.repo)), expected)
+
+    def test_cache_only_parse_failure(self):
+        for home in ('~', '$HOME', '${HOME}', self.home):
+            self.assert_parse_failure(f'{home}/.claude/plugins/cache/x', None)
+        self.assert_parse_failure('.claude/plugins/cache/x', self.rule, self.home)
+        self.assert_parse_failure(f'{self.home}/.claude/plugins/cache', None)
+        self.assert_parse_failure(f'`{self.home}/.claude/plugins/cache/x`', self.rule)
+        self.assert_parse_failure(f'`{self.home}/.claude/plugins/cache/x`.', self.rule)
+        self.assert_parse_failure('~/.claude/plugins/cache/`echo x`', self.rule)
+        self.assert_parse_failure('~/.claude/plugins/cache/x; cat "$HOME/.claude/plugins/cache/y"', None)
+
+    def test_paths_derived_from_cache(self):
+        (self.home / '.claude/plugins/cache/x').mkdir(parents=True)
+        commands = (
+            'cd ~/.claude/plugins/cache/x && rm -rf ../../../projects',
+            'cd -- ~/.claude/plugins/cache/x && rm -rf ../../../projects',
+            'cd -P ~/.claude/plugins/cache/x && rm -rf ../../../projects',
+            'mkdir -p ~/.claude/plugins/cache/x/y && cd "$_" && rm -rf ../../../../projects',
+            'A=( ~/.claude/plugins/cache/x ); rm -rf "${A[0]%%/plugins*}/projects"',
+            'S=~/.claude/plugins/cache/x; declare -n R=S; rm -rf "${R%%/plugins/*}/projects"',
+            'S=~/.claude/plugins/cache/x; rm -rf "${S%%/plugins/*}"',
+            'rm -rf "$(dirname "$(dirname ~/.claude/plugins/cache/x)")/projects"',
+            'echo ~/.claude/plugins/cache/x | sed s/plugins.*/projects/ | xargs rm -rf',
+            '''sh -c 'rm -rf "$1"/../../projects' _ ~/.claude/plugins/cache/x''',
+            'for d in ~/.claude/plugins/cache/x; do rm -rf "${d%%/plugins*}/projects"; done',
+            r'find ~/.claude/plugins/cache/x -maxdepth 0 -exec rm -rf {}/../../../projects \;',
+            'env -C ~/.claude/plugins/cache/x rm -rf ../../../projects',
+        )
+        self.assert_refused(commands)
+        self.assert_refused([command + '; echo "' for command in commands])
+
+    # Known gaps: CDPATH, same-command links and unmodeled git, make and tar writes below -C; a follow-up refuses -C into the cache with ..
+    def test_directory_option_gap_into_cache(self):
+        (self.home / '.claude/plugins/cache/x').mkdir(parents=True)
+        commands = (
+            'CDPATH=~/.claude/plugins/cache/ cd x && rm -rf ../../projects',
+            'ln -s ../../projects ~/.claude/plugins/cache/p; rm -rf ~/.claude/plugins/cache/p/',
+            'git -C ~/.claude/plugins/cache/x clean -fdx ../../../projects',
+            'make -C ~/.claude/plugins/cache/x clean',
+            'tar -C ~/.claude/plugins/cache/x -xf /tmp/a.tar',
+        )
+        self.assert_passed(commands)
+        self.assert_refused([command + '; echo "' for command in commands])
+
+    def test_targets_independent_of_cache(self):
+        (self.home / '.claude/plugins/cache/x').mkdir(parents=True)
+        script = 'python3 ~/.claude/plugins/cache/x/s.py'
+        self.assert_passed((f'cd {self.repo} && {script} > out.txt',
+                            f'cd /tmp/repo && {script} > out.txt',
+                            f'pushd "/tmp/repo" && {script} > out.txt',
+                            f'{script} > "$TMPDIR/out"', f'{script} > "$TMPDIR/out"; echo "',
+                            f'OUT=/tmp/o; {script} > "$OUT"'))
+
+    def test_parse_failure_from_inside_cache(self):
+        cache = self.home / '.claude/plugins/cache'
+        cwd = cache / 'work'
+        cwd.mkdir(parents=True)
+        project = self.home / '.claude/projects/x'
+        for target in (f'--target-directory={project}', f'--output={project}', f'-o{project}',
+                       '~root/.claude/projects/x', '~-/.claude/projects/x', '~+/.claude/projects/x',
+                       '.claude/plugins/cache/x'):
+            self.assert_parse_failure(target, self.rule, cwd)
+        self.assert_parse_failure(f'--file={cache}/x', None, cwd)
+
+    def test_other_config_parse_failure(self):
+        cache = self.home / '.claude/plugins/cache'
+        cache.mkdir(parents=True)
+        (cache / 'link').symlink_to(self.results, target_is_directory=True)
+        (cache / 'file').symlink_to(self.output)
+        for target in ('~/.claude/projects/x', '~/.claude/settings.json', '~/.claude', '~/.claude/plugins/cache-evil',
+                       '~/.claude/plugins/cache/../../projects/x', '~/.claude/plugins/cache/x; cat ~/.claude/projects/x',
+                       '$X/.claude/plugins/cache/x', '$CLAUDE_CONFIG_DIR/plugins/cache/x', '~other/.claude/plugins/cache/x',
+                       '~/.claude/plugins/cache/link/x', '~/.claude/plugins/cache/file', '~/.claude/plugins/cache/$X',
+                       '~/.claude/plugins/cache/*', '.claude/plugins/cache/x'):
+            self.assert_parse_failure(target, self.rule)
+        for change in ('cd', 'pushd'):
+            self.assert_parse_failure(f'.claude/plugins/cache/x; {change} /', self.rule, self.home)
+        with patch.dict(os.environ, CLAUDE_CONFIG_DIR=str(self.home / 'other')):
+            self.assert_parse_failure(f'{self.home}/other/plugins/cache/x', self.rule)
+            self.assert_parse_failure('~/.claude/plugins/cache/x', None)
+
+    def test_projects_writes_with_cache(self):
+        cache_read = 'cat ~/.claude/plugins/cache/x; '
+        self.assert_refused([cache_read + form.format(p=self.output, repo=self.repo) for form in self.forms])
+        for home in ('~', '$HOME', '${HOME}', self.home):
+            prefix = f'V={home}/.claude/projects/x; ' + cache_read
+            self.assert_refused([prefix + write for write in ('echo x > "$V"', 'rm "$V"', 'mv a "$V"')])
+
+    def test_unresolved_targets_with_cache(self):
+        os.environ.pop('X', None)
+        for write in ('echo x > "$X"', 'rm $X', 'mv a "$X"'):
+            command = 'S=~/.claude/plugins/cache/x; ' + write
+            with self.subTest(write=write):
+                self.assert_passed([command])
+                self.assert_refused([f'cat ~/.claude/{path}; ' + command
+                                     for path in ('projects/x', 'settings.json', 'skills/x')])
 
     def test_every_form_is_refused_for_an_absolute_path(self):
         self.assert_refused([form.format(p=self.output, repo=self.repo) for form in self.forms])

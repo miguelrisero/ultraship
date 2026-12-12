@@ -219,14 +219,17 @@ class ReviewerSearchTests(unittest.TestCase):
                 self.assert_protected('Glob', {'path': self.root + '/backend', 'pattern': glob})
         self.assert_protected('Grep', {'path': self.root + '/backend', 'glob': 'tests/{mutation,unit}/**',
                                        'pattern': 'identifier'})
-        # From the tests folder itself the exclusion glob cannot name the row folder, so every search there is refused.
-        for tool, arguments in (
-            ('Grep', {'path': self.root + '/backend/api/tests', 'glob': '**/*.py', 'pattern': 'identifier'}),
-            ('Grep', {'path': self.root + '/backend/api/tests', 'pattern': 'identifier'}),
-            ('Glob', {'path': self.root + '/backend/api/tests', 'pattern': '**/*.py'}),
-        ):
-            with self.subTest(tool=tool, arguments=arguments):
-                self.assert_protected(tool, arguments)
+        for fields in ({'glob': '**/*.py'}, {}):
+            with self.subTest(fields=fields):
+                self.assert_tests_root_grep(fields)
+        self.assert_protected('Glob', {'path': self.root + '/backend/api/tests', 'pattern': '**/*.py'})
+
+    def assert_tests_root_grep(self, fields):
+        arguments = {'path': self.root + '/backend/api/tests', 'pattern': 'identifier', **fields}
+        decision = self.decision('Grep', arguments)
+        self.assertEqual(decision.get('permissionDecision'), 'allow', decision)
+        expected = ' '.join([*fields.values(), '!**/tests/mutation/**', '!mutation/**'])
+        self.assertEqual(decision['updatedInput'], {**arguments, 'glob': expected})
 
     def test_a_canonical_path_to_a_bounded_directory_passes_for_every_reviewer_tool(self):
         directory = self.root + '/tests/unit'
@@ -244,9 +247,8 @@ class ReviewerSearchTests(unittest.TestCase):
     def test_round_three_directory_scope_bypasses_are_denied(self):
         # A positive glob is checked against the row files, so the row folder holds one.
         Path(self.root, 'backend/api/tests/mutation/x.py').write_text('x')
+        self.assert_tests_root_grep({'glob': '*.py'})
         cases = (
-            ('Grep', {'path': self.root + '/backend/api/tests', 'glob': '*.py',
-                      'pattern': 'identifier'}, self.root),
             ('Grep', {'path': self.root + '/tests', 'glob': 'm{utation,odels}/**',
                       'pattern': 'identifier'}, self.root + '/src'),
             ('Glob', {'path': self.root + '/backend',
@@ -292,13 +294,8 @@ class ReviewerSearchTests(unittest.TestCase):
         self.assert_denied('Glob', {'path': self.root + '/src', 'pattern': '**/*.py'})
 
     def test_exclusion_globs_check_the_actual_path_scope(self):
-        for tool, arguments in (
-            ('Grep', {'path': self.root + '/backend/api/tests',
-                      'glob': '!unit/**', 'pattern': 'identifier'}),
-            ('Glob', {'path': self.root + '/backend/api/tests', 'pattern': '!unit/**'}),
-        ):
-            with self.subTest(tool=tool, arguments=arguments):
-                self.assert_denied(tool, arguments)
+        self.assert_tests_root_grep({'glob': '!unit/**'})
+        self.assert_denied('Glob', {'path': self.root + '/backend/api/tests', 'pattern': '!unit/**'})
         self.assertEqual(self.decision('Grep', {'path': self.root + '/src',
                                               'glob': '!unit/**', 'pattern': 'identifier'}), {})
 
@@ -984,7 +981,7 @@ class ReviewerSearchTests(unittest.TestCase):
                     'Reviewers use Grep, Glob, and Read with exact absolute paths.',
                     'Reviewers use LSP hover and documentSymbol on one file only.',
                     'Reviewers use no MCP (`mcp__`) tools.',
-                    'Reviewers search only directories that contain no `tests/mutation/` directory.',
+                    'Above row folders, list files with Grep `output_mode: files_with_matches`; the hook refuses Glob.',
                     'Report a failed or empty scoped search to the coordinator; never widen the search scope.',
                     'An explicit repository-root path does not authorize broader discovery.',
                 ):

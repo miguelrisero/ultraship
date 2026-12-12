@@ -246,7 +246,10 @@ class PreciseMatcherTests(unittest.TestCase):
         rows = self.cwd / 'repo/backend/tests/mutation'
         rows.mkdir(parents=True)
         (rows / 'rows.py').write_text('x')
-        for glob in ('{!**/tests/mutation/**,x}', '!**/tests/mutation/** !}x,*.py', 'x{', '*.{ts,tsx}',
+        result = self.reviewer_grep(glob='*.{ts,tsx}')
+        self.assertEqual(result.get('permissionDecision'), 'allow', result)
+        self.assertEqual(result['updatedInput']['glob'], '*.{ts,tsx} !**/tests/mutation/**')
+        for glob in ('{!**/tests/mutation/**,x}', '!**/tests/mutation/** !}x,*.py', 'x{',
                      'foo﻿*.py', '!**/tests/mutation/**\x1f!x', '!**/tests/mutation/**\x85!x'):
             with self.subTest(glob=glob):
                 self.assertEqual(self.reviewer_grep(glob=glob).get('permissionDecision'), 'deny')

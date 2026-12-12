@@ -31,7 +31,7 @@ An exact absolute path has no `~`, `.` or `..` segment, repeated or trailing `/`
 A directory path has no trailing `/`: `/abs/repo/backend/api/services`, not `/abs/repo/backend/api/services/`.
 Reviewers use LSP hover and documentSymbol on one file only.
 Reviewers use no MCP (`mcp__`) tools.
-Reviewers search only directories that contain no `tests/mutation/` directory.
+Above row folders, list files with Grep `output_mode: files_with_matches`; the hook refuses Glob.
 Report a failed or empty scoped search to the coordinator; never widen the search scope.
 Triage and verifier briefs follow these reviewer search rules.
 An explicit repository-root path does not authorize broader discovery.

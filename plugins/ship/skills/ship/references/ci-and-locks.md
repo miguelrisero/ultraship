@@ -2,6 +2,8 @@
 
 ## GitHub quota
 
+Start each `gh api` read as a separate command. Double-quote each expansion. Never wrap it in `bash -c`.
+
 `watch-checks.sh`, every `gh-wait` mode and Babysit's `threads.sh` read GitHub through `pr_state.py`, as [PR state snapshot](pr-state.md) defines. Its PR, required-context and deployment reads use GraphQL, so a host whose REST budget is spent still waits, gates and merges. Its run reads use REST with the kept ETag, and a 304 answer costs no quota.
 See [cache eligibility, freshness and bypass](pr-state.md#sources), [host-wide cache](pr-state.md#host-wide-cache) and [required contexts](pr-state.md#required-contexts).
 For `merge.method=ready`, finish all CI waits before [customer readiness](pr-state.md#customer-readiness).

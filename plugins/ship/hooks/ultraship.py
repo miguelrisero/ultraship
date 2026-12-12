@@ -1070,7 +1070,8 @@ def glob_write_rule(value, cwd, path_rule=guarded_write_rule, text_rule=guarded_
 def writer_write_targets(command, depth=0, owner=False):
     """Yield (raw, value, removes) for redirection targets and the operands that file-writing programs write;
     `removes` marks an operand that rm deletes or mv moves away. `owner` adds the owner data forms: unlink, shred,
-    `find -delete` and find runners, and it skips descriptor copies such as `2>&1`."""
+    `find -delete` and find runners, and it skips descriptor copies such as `2>&1`. A missing raw word marks
+    a destination that only the runner can resolve."""
     if depth > 3:
         raise ValueError('nested shell text')
     separators = {';', '&', '|', '(', ')', '`', '\n'}
@@ -1117,6 +1118,9 @@ def find_write_targets(operands, depth):
                 # A script reaches the `{}` match through an expansion such as `sh -c 'rm "$1"' _ {}`.
                 reached = '{}' in target[1] or handed and re.search(r'[$`]', expansion_text(target[0]))
                 yield from starts if reached else [target]
+                # A path built around {} can leave the starting folder. Its destination is unresolved.
+                if '{}' in target[1] and target[1] != '{}':
+                    yield None, target[1], target[2]
             index = end
         index += 1
 
@@ -1245,6 +1249,66 @@ def owner_data_mentioned(command):
     plain = command.translate(str.maketrans('', '', "'\"\\"))
     return re.search(rf'(?<![\w.-])\.claude(?![\w.-])|CLAUDE_CONFIG_DIR|{re.escape(config)}'
                      rf'|{re.escape(os.path.realpath(config))}', plain) is not None
+
+
+OWNER_DATA_DERIVED = re.compile(r'\$\(|`|\$[0-9@*_]|\$\{[!#0-9@*_]|\bxargs\b|\{\}|-(?:exec|ok)dir\b'
+                                r'|\bln\s|\bCDPATH\b|\b(?:declare|typeset|local)\s+-\w*n'
+                                r'|(?<![\w.-])(?:-C|--chdir|--directory)(?:\s+|=)[^\s;&|]*\.claude')
+OWNER_DATA_CD = re.compile(r'(?<![\w.-])(?:cd|pushd)(?![\w.-])[ \t]*([^\s;&|)]*)')
+
+
+def owner_data_derives_path(command):
+    """The cache exemption never applies when a command can compute a path from its own words."""
+    if OWNER_DATA_DERIVED.search(command):
+        return True
+    for operand in OWNER_DATA_CD.findall(command):
+        if len(operand) > 1 and operand[0] in "'\"" and operand[-1] == operand[0]:
+            operand = operand[1:-1]
+        if (not operand.startswith(('/', '~/')) or re.search(r'''[$`*?\[\]{}\\'"]''', operand)
+                or '..' in operand.split('/') or '.claude' in operand):
+            return True
+    for name in set(re.findall(r'\$\{?([A-Za-z_]\w*)', command)):
+        for binding in re.finditer(rf'(?<![\w$])(?<!\$\{{){name}\b', command):
+            value = re.match(r'=([^\s;&|]*)', command[binding.end():])
+            if not value or re.search(r'[$`(]|\.claude', value[1]):
+                return True
+    return False
+
+
+def owner_data_cache_only(command):
+    """For a failed parse or unresolved target, require a literal cache path for every config mention."""
+    if owner_data_derives_path(command):
+        return False
+    home = os.environ.get('HOME')
+    plain = command.translate(str.maketrans('', '', "'\"\\"))
+    if not home or not os.path.isabs(home) or 'CLAUDE_CONFIG_DIR' in plain:
+        return False
+    cache = os.path.realpath(os.path.join(home, '.claude/plugins/cache'))
+    configured = os.environ.get('CLAUDE_CONFIG_DIR')
+    if configured and any(path in plain for path in (os.path.expanduser(configured), os.path.realpath(configured))):
+        return False
+    # Keep quotes inside a word: a quoted suffix or an escape can change its destination.
+    found = False
+    for word in re.findall(r'[^ \t\n;&|()<>]+', command):
+        if not owner_data_mentioned(word):
+            continue
+        word = re.sub(r'^[A-Za-z_]\w*=', '', word)
+        word = re.sub(r'^-{1,2}[A-Za-z][\w-]*=', '', word)
+        if word and word[0] in "'\"" and word.endswith(word[0]):
+            word = word[1:-1]
+        prefix, _, rest = word.partition('/')
+        if prefix in ('~', '$HOME', '${HOME}'):
+            if not rest.startswith('.claude/plugins/cache/'):
+                return False
+            word = os.path.join(home, rest)
+        if re.search(r'''[\s'"`\\$*?\[\]{}]''', word) or '..' in word.split('/'):
+            return False
+        if not word.startswith('/'):
+            return False
+        if any(not (path + '/').startswith(cache + '/') for path in (os.path.abspath(word), os.path.realpath(word))):
+            return False
+        found = True
+    return found
 
 
 OWNER_DATA_ASSIGNERS = {'export', 'local', 'declare', 'typeset', 'readonly'}
@@ -1416,11 +1480,11 @@ def owner_data_denial(command, cwd):
     - deliberate obfuscation through eval, read, IFS or command substitution."""
     # `f()`, `f( )` and `f(){` define a function; the tokenizer reads only the form `f () {`.
     command = re.sub(r'(?<=\w)[ \t]*\([ \t]*\)[ \t]*', ' () ', command)
-    mentioned = owner_data_mentioned(command)
     ifs = re.search(r'\bIFS\b', command) is not None
     # A `cd` inside the command moves every relative target and `$PWD` away from the event cwd.
     cd_inside = re.search(r'(?:^|[;&|({\n])\s*(?:cd|pushd)(?:\s|$)', command)
     pwd = None if cd_inside else cwd
+    mentioned = owner_data_mentioned(command) and not owner_data_cache_only(command)
     try:
         targets = list(writer_write_targets(command, owner=True))
         names = owner_data_names(command, pwd)
@@ -1432,6 +1496,10 @@ def owner_data_denial(command, cwd):
     except ValueError:
         return OWNER_DATA_RULE if mentioned else None
     for raw, value, removes in targets:
+        if raw is None:
+            if mentioned:
+                return OWNER_DATA_RULE
+            continue
         bare = expansion_text(raw)
         expanded = '$' in bare or '`' in bare
         pieces, complete = owner_data_pieces(raw) if expanded else ([], False)
@@ -3334,26 +3402,62 @@ def glob_pieces(globs):
     return [part for part in re.split(r'[\s,]+', ' '.join(globs)) if part]
 
 
+def reviewer_glob_tokens(base, globs, blocked):
+    """Keep single-level brace groups intact. Expand only for the protected-path check."""
+    invalid = blocked + ' Above row folders, reviewer globs cannot hold braces or characters outside printable ASCII.'
+    text = ' '.join(globs)
+    if re.search(r'[^\x20-\x7e]', text):
+        deny(invalid)
+    tokens, start, group = [], 0, False
+    for index, char in enumerate(text + ' '):
+        if char in '{}':
+            if (char == '{') == group:
+                deny(invalid)
+            group = char == '{'
+        elif char == ' ' and group:
+            deny(invalid)
+        elif char in ' ,' and not group:
+            if index > start:
+                tokens.append(text[start:index])
+            start = index + 1
+    for token in tokens:
+        if '{' not in token:
+            continue
+        alternatives, end = [''], 0
+        for match in re.finditer(r'\{([^{}]*)\}', token):
+            choices = match[1].split(',')
+            if len(alternatives) * len(choices) > 64 or '' in choices:
+                deny(invalid)
+            alternatives = [prefix + token[end:match.start()] + choice
+                            for prefix in alternatives for choice in choices]
+            end = match.end()
+        for prefix in alternatives:
+            path = (prefix + token[end:]).lstrip('!')
+            if (path.startswith(('/', '~')) or '..' in path.split('/')
+                    or re.search(PROTECTED_ROW, posixpath.normpath(posixpath.join(base, path)), re.IGNORECASE)):
+                deny(blocked)
+    return tokens
+
+
 def reviewer_row_folders(base, tool, globs, row_folders, blocked):
-    """Keep row folders out of a reviewer Grep above them with a final exclusion glob; refuse other tools there."""
-    # The Grep tool splits braces and whitespace by rules this check cannot mirror exactly, so above row folders
-    # any brace or character outside printable ASCII is refused before the split.
-    if any(re.search(r'[{}]|[^\x20-\x7e]', glob) for glob in globs):
-        deny(blocked + ' Above row folders, reviewer globs cannot hold braces or characters outside printable ASCII.')
+    """Only a canonical Grep can exclude every protected folder relative to its search root."""
     root = base.rstrip('/')
-    # The exclusion glob is case-sensitive and relative to the search path, so it covers only plain, exact folders.
-    exact = all(folder.startswith(root + '/') and os.path.realpath(folder) == folder
-                and re.search(r'(?:^|/)tests/mutation$', folder[len(root):]) for folder in row_folders)
-    if tool != 'Grep' or not exact:
-        deny(blocked + ' Above row folders, search with Grep and an explicit path; the hook appends the exclusion '
-             'glob. Grep with output_mode files_with_matches lists file names.')
-    tokens = glob_pieces(globs)
-    # ripgrep applies the last glob that matches a file, so a final exclusion keeps every row file out.
-    # Only the exact form counts: a trailing `/` matches folders only and leaves files directly in the row folder.
-    if tokens and tokens[-1] == ROW_EXCLUSION:
+    exclusions = {ROW_EXCLUSION}
+    for folder in row_folders:
+        if (tool != 'Grep' or not folder.startswith(root + '/') or os.path.realpath(folder) != folder
+                or not folder.endswith('/tests/mutation')):
+            deny(blocked + ' Above row folders, search with Grep and an explicit path; the hook appends the exclusion '
+                 'glob. Grep with output_mode files_with_matches lists file names.')
+        # The generic glob covers every relative tests/mutation path except a direct child of a tests root.
+        if folder == root + '/mutation':
+            exclusions.add('!mutation/**')
+    tokens = reviewer_glob_tokens(base, globs, blocked)
+    # Only a complete final suffix wins over every user inclusion, including a later positive glob.
+    suffix = sorted(exclusions)
+    if tokens[-len(suffix):] == suffix:
         return
-    UPDATED_INPUT['glob'] = ' '.join(tokens + [ROW_EXCLUSION])
-    warn('S3', f'the search path holds protected mutation rows, so the hook appended the glob `{ROW_EXCLUSION}`.')
+    UPDATED_INPUT['glob'] = ' '.join(tokens + suffix)
+    warn('S3', f'the search path holds protected mutation rows, so the hook appended `{" ".join(suffix)}`.')
 
 
 def guarded_pre(data):
