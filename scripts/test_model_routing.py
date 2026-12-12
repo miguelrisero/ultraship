@@ -229,16 +229,19 @@ class ImportantPlanningContractTests(unittest.TestCase):
     def test_automatic_rework(self):
         rule = self.rework_rule()
         for requirement in (
-            'Give each blocking finding one fix round. Amend and freeze the plan.',
-            'Apply step 2 to each amendment.',
-            'Treat findings with the same failed condition as one finding, whatever the label, reviewer, or plan digest.',
+            'Allow one automatic rework attempt per planning scope after the initial attempt.',
+            'Count every return to planning or refutation as an attempt, '
+            'also after a failed confirmation or an evidence change.',
+            'In each rework attempt, amend and freeze the plan.',
+            'Apply step 2 to the amendment.',
             'Have a refuter recheck the findings that the amendment answers. Then run a fresh confirmation of the new final plan.',
-            'Send the superior (CoC or standalone user) a finding that blocks twice, '
-            'or a plan that needs a third rework round or has no route.',
+            'Send a plan that needs another attempt, or has no route left, '
+            'to the superior: the CoC, or the user in a standalone run.',
             'A fresh confirmation follows the decision.',
         ):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, rule)
+        self.assertNotIn('third rework round', self.gate)
 
     def test_claim_step(self):
         self.assertIn('The assigned driver alone dispatches planning reviews and keeps the rework count on the run board. '
@@ -248,18 +251,18 @@ class ImportantPlanningContractTests(unittest.TestCase):
     def test_owner_decision_resumption(self):
         rule = self.rework_rule()
         self.assertIn('](owner-decisions.md#consume-and-finish)', rule)
-        self.assertIn('A verified owner decision that resolves a blocking finding opens one more round for that finding.', rule)
+        self.assertIn('A verified owner decision that resolves a blocking finding opens one more attempt for that finding.', rule)
         self.assertNotIn('**Owner-decision resumption.**', self.gate)
 
     def test_test_only_confirmation(self):
-        self.assertIn('Give each blocking finding one fix round.', self.rework_rule())
+        self.assertIn('Allow one automatic rework attempt per planning scope after the initial attempt.', self.rework_rule())
         self.assertNotIn('**Test-only confirmation.**', self.gate)
         self.assertNotIn('test-only', self.gate.lower())
 
     def test_superior_and_further_recovery(self):
         rule = self.rework_rule()
         for requirement in (
-            'The superior authorizes one more round, narrows the scope, or decides the blocked question.',
+            'The superior authorizes one more attempt, narrows the scope, or decides the blocked question.',
             'Record the authorization sender, time, and plan SHA256 on the run board.',
         ):
             with self.subTest(requirement=requirement):
@@ -268,7 +271,7 @@ class ImportantPlanningContractTests(unittest.TestCase):
         self.assertNotIn('further recovery', self.gate)
 
     def test_narrow_scope(self):
-        self.assertIn('The superior authorizes one more round, narrows the scope, or decides the blocked question.',
+        self.assertIn('The superior authorizes one more attempt, narrows the scope, or decides the blocked question.',
                       self.rework_rule())
 
     def test_design_panel_routing(self):

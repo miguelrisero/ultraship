@@ -94,15 +94,16 @@ Keep the plan and dependent work pending on missing, unreadable, or mismatched e
 Keep them pending when a verdict's reviewed repository SHA, plan SHA256, or manifest SHA256 differs from the frozen identity.
 Keep them pending on a missing, incomplete, or stale round, or on an unresolved material contradiction.
 
-**Rework rule.** Give each blocking finding one fix round. Amend and freeze the plan.
-Apply step 2 to each amendment.
-Treat findings with the same failed condition as one finding, whatever the label, reviewer, or plan digest.
+**Rework rule.** Allow one automatic rework attempt per planning scope after the initial attempt.
+Count every return to planning or refutation as an attempt, also after a failed confirmation or an evidence change.
+In each rework attempt, amend and freeze the plan.
+Apply step 2 to the amendment.
 Have a refuter recheck the findings that the amendment answers. Then run a fresh confirmation of the new final plan.
-Send the superior (CoC or standalone user) a finding that blocks twice, or a plan that needs a third rework round or has no route.
-The superior authorizes one more round, narrows the scope, or decides the blocked question.
+Send a plan that needs another attempt, or has no route left, to the superior: the CoC, or the user in a standalone run.
+The superior authorizes one more attempt, narrows the scope, or decides the blocked question.
 A fresh confirmation follows the decision.
 Record the authorization sender, time, and plan SHA256 on the run board.
-A verified owner decision that resolves a blocking finding opens one more round for that finding. Apply the [owner-decision verification rules](owner-decisions.md#consume-and-finish).
+A verified owner decision that resolves a blocking finding opens one more attempt for that finding. Apply the [owner-decision verification rules](owner-decisions.md#consume-and-finish).
 The assigned driver alone dispatches planning reviews and keeps the rework count on the run board. A scope rename keeps its count.
 Continue independent work. Route owner decisions through the [existing contract](owner-decisions.md) and preserve [execution admission](../SKILL.md#execution-admission).
 
