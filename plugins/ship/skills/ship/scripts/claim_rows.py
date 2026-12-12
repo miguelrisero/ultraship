@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Refuse PR-body mutation claims whose row is not committed at the head; print row IDs and paths only."""
+"""Check mutation claims and merge-parent row IDs at the head; print row IDs and paths only."""
 import argparse
 import os
 import re
@@ -95,23 +95,53 @@ def main():
         except subprocess.CalledProcessError:
             print('error: --head is not a commit in the worktree repository', file=sys.stderr)
             return 2
-        listing = git('ls-tree', '-r', '-z', '--full-tree', '--name-only', args.head)
-        rows_files = {path for path in listing.decode('utf-8', 'surrogateescape').split('\0')
-                      if ROWS_FILE.search(path)}
+
+        def row_blobs(commit):
+            listing = git('ls-tree', '-r', '-z', '--full-tree', commit)
+            files = {}
+            for entry in listing.decode('utf-8', 'surrogateescape').split('\0'):
+                metadata, _, path = entry.partition('\t')
+                if ROWS_FILE.search(path):
+                    files[path] = metadata.split()[-1]
+            return files
+
+        rows_files = row_blobs(args.head)
         bodies = []
         for path in args.body_file:
             with open(path, encoding='utf-8') as handle:
                 bodies.append(handle.read())
         parsed = {}
 
-        def ids(path, kinds):
-            if path not in parsed:
-                parsed[path] = tomllib.loads(git('show', f'{args.head}:{path}').decode('utf-8'))
-            tables = [parsed[path].get(kind, []) for kind in kinds]
-            return {entry.get('id') for entries in tables if isinstance(entries, list)
-                    for entry in entries if isinstance(entry, dict)}
+        def ids(blob, kinds):
+            if blob not in parsed:
+                parsed[blob] = tomllib.loads(git('cat-file', 'blob', blob).decode('utf-8'))
+            tables = [parsed[blob].get(kind, []) for kind in kinds]
+            return {entry['id'] for entries in tables if isinstance(entries, list)
+                    for entry in entries if isinstance(entry, dict) and isinstance(entry.get('id'), (str, int))}
+
+        def row_paths(files):
+            return {row_id: path for path, blob in files.items()
+                    for row_id in ids(blob, ('row', 'hand_run', 'retired'))}
 
         problems, named, claims, legacy = [], set(), 0, 0
+        main_ref = 'refs/remotes/origin/main'
+        try:
+            git('show-ref', '--verify', '--quiet', main_ref)
+        except subprocess.CalledProcessError as error:
+            if error.returncode != 1:
+                raise
+            print(f'error: {main_ref} is missing; run git fetch origin main', file=sys.stderr)
+            return 2
+        merges = git('rev-list', '--merges', args.head, '--not', main_ref).decode().split()
+        if merges:
+            head_ids = set(row_paths(rows_files))
+        for merge in merges:
+            paths = {}
+            for parent in git('show', '-s', '--format=%P', merge).decode().split():
+                paths.update(row_paths(row_blobs(parent)))
+            for row_id in sorted(paths.keys() - head_ids, key=str):
+                problems.append(f'refused: merge {merge[:12]}: {paths[row_id]}#{row_id} from a merge parent is missing at the head')
+
         tables = [table for number, body in enumerate(bodies, 1) for table in inventory_tables(body, number)]
         for table_line, header, entries in tables:
             if 'row' not in header:
@@ -135,7 +165,7 @@ def main():
                 if match[1] not in rows_files:
                     problems.append(where + 'path is not a rows file at the head')
                     continue
-                known = ids(match[1], STATES[state])
+                known = ids(rows_files[match[1]], STATES[state])
                 if match[2] in known:
                     named.add(match[0])
                 elif match[2][:1] == 'R' and match[2][1:] in known:
