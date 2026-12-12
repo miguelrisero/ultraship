@@ -132,17 +132,15 @@ def main():
                 raise
             print(f'error: {main_ref} is missing; run git fetch origin main', file=sys.stderr)
             return 2
-        else:
-            merges = git('rev-list', '--merges', args.head, '--not', main_ref).decode().split()
-            if merges:
-                head_ids = set(row_paths(rows_files))
-            for merge in merges:
-                paths = {}
-                for parent in git('show', '-s', '--format=%P', merge).decode().split():
-                    paths.update(row_paths(row_blobs(parent)))
-                for row_id in sorted(paths.keys() - head_ids, key=str):
-                    path = paths[row_id]
-                    problems.append(f'refused: merge {merge[:12]}: {path}#{row_id} from a merge parent is missing at the head')
+        merges = git('rev-list', '--merges', args.head, '--not', main_ref).decode().split()
+        if merges:
+            head_ids = set(row_paths(rows_files))
+        for merge in merges:
+            paths = {}
+            for parent in git('show', '-s', '--format=%P', merge).decode().split():
+                paths.update(row_paths(row_blobs(parent)))
+            for row_id in sorted(paths.keys() - head_ids, key=str):
+                problems.append(f'refused: merge {merge[:12]}: {paths[row_id]}#{row_id} from a merge parent is missing at the head')
 
         tables = [table for number, body in enumerate(bodies, 1) for table in inventory_tables(body, number)]
         for table_line, header, entries in tables:
