@@ -177,7 +177,7 @@ Add, Retire and Declare need no admission record: the writer edits only the rows
 
 The hook admits only this command, from its own plugin, for a writer with a matching record:
 `python3 -I <plugin root>/skills/ship/scripts/row_reanchor.py --row-file <abs> --row-id <id> --subject <rel> --base <ref> --head <ref> [--restoration <commit>] [--pairs <abs> --pairs-sha256 <hex>] [--adapt <abs> --adapt-sha256 <hex>] [--receipt-dir <abs>]`.
-Use absolute paths for `<abs>` and a repository-relative path for `<rel>`. `--adapt` excludes `--restoration` and `--pairs`.
+Use absolute paths for `<abs>` and a repository-relative path for `<rel>`.
 Supply the optional arguments only when needed:
 - ` --restoration <commit>` with the full restoration commit SHA on the restore step;
 - ` --pairs <absolute path> --pairs-sha256 <SHA-256>` when the PR rewrote the anchor text and a frozen CoC pair file in the CoC workspace's `.scratch/coc/rows/` supplies the head pair;

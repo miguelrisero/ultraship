@@ -791,20 +791,28 @@ class ReviewerExclusionTests(unittest.TestCase):
 
     @unittest.skipUnless(shutil.which('rg'), 'ripgrep is absent')
     def test_rg_excludes_rows(self):
+        def matches(cwd, path, globs):
+            options = [arg for token in globs for arg in ('--glob', token)]
+            result = run(['rg', '--files-with-matches', *options, 'review_sentinel', path], cwd=cwd)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return {cwd / line for line in result.stdout.splitlines()}
+
         for path, suffix in self.roots():
+            root = self.cwd / path
             for glob, tokens in self.accepted.items():
                 with self.subTest(path=path, glob=glob):
-                    rewritten = self.rewrite(path, glob, (tokens + ' ' + suffix).strip())
-                    options = [arg for token in rewritten.split(' ') for arg in ('--glob', token)]
-                    result = run(['rg', '--files-with-matches', *options, 'review_sentinel', path], cwd=self.cwd)
-                    self.assertEqual(result.returncode, 0, result.stderr)
-                    matches = {self.cwd / line for line in result.stdout.splitlines()}
+                    globs = self.rewrite(path, glob, (tokens + ' ' + suffix).strip()).split()
                     ordinary = {self.tests / 'x.py', self.tests / 'x.toml'}
                     if glob == '!*.toml,*.py':
                         ordinary.remove(self.tests / 'x.toml')
                     if glob == '!mutation/**,**/*.toml':
                         ordinary.remove(self.tests / 'x.py')
-                    self.assertEqual(matches, ordinary)
+                    self.assertEqual(matches(self.cwd, path, globs), ordinary)
+                    self.assertEqual(matches(root, '.', globs), ordinary)
+                    if root == self.tests:
+                        self.assertEqual(globs[-1], '!mutation/**')
+                        rows = {self.rows / file.name for file in ordinary}
+                        self.assertEqual(matches(root, '.', globs[:-1]), ordinary | rows)
 
 
 class WorkspaceRowAdmissionTests(unittest.TestCase):
@@ -1829,10 +1837,32 @@ class OwnerDataGuardTests(unittest.TestCase):
             self.assert_parse_failure(f'{home}/.claude/plugins/cache/x', None)
         self.assert_parse_failure('.claude/plugins/cache/x', self.rule, self.home)
         self.assert_parse_failure(f'{self.home}/.claude/plugins/cache', None)
-        self.assert_parse_failure(f'`{self.home}/.claude/plugins/cache/x`', None)
-        self.assert_parse_failure(f'`{self.home}/.claude/plugins/cache/x`.', None)
+        self.assert_parse_failure(f'`{self.home}/.claude/plugins/cache/x`', self.rule)
+        self.assert_parse_failure(f'`{self.home}/.claude/plugins/cache/x`.', self.rule)
         self.assert_parse_failure('~/.claude/plugins/cache/`echo x`', self.rule)
         self.assert_parse_failure('~/.claude/plugins/cache/x; cat "$HOME/.claude/plugins/cache/y"', None)
+
+    def test_paths_derived_from_cache(self):
+        (self.home / '.claude/plugins/cache/x').mkdir(parents=True)
+        commands = (
+            'cd ~/.claude/plugins/cache/x && rm -rf ../../../projects',
+            'S=~/.claude/plugins/cache/x; rm -rf "${S%%/plugins/*}"',
+            'rm -rf "$(dirname "$(dirname ~/.claude/plugins/cache/x)")/projects"',
+            'echo ~/.claude/plugins/cache/x | sed s/plugins.*/projects/ | xargs rm -rf',
+            '''sh -c 'rm -rf "$1"/../../projects' _ ~/.claude/plugins/cache/x''',
+            'for d in ~/.claude/plugins/cache/x; do rm -rf "${d%%/plugins*}/projects"; done',
+            r'find ~/.claude/plugins/cache/x -maxdepth 0 -exec rm -rf {}/../../../projects \;',
+            'env -C ~/.claude/plugins/cache/x rm -rf ../../../projects',
+        )
+        self.assert_refused(commands)
+        self.assert_refused([command + '; echo "' for command in commands])
+
+    def test_targets_independent_of_cache(self):
+        (self.home / '.claude/plugins/cache/x').mkdir(parents=True)
+        script = 'python3 ~/.claude/plugins/cache/x/s.py'
+        self.assert_passed((f'cd {self.repo} && {script} > out.txt',
+                            f'{script} > "$TMPDIR/out"', f'{script} > "$TMPDIR/out"; echo "',
+                            f'OUT=/tmp/o; {script} > "$OUT"'))
 
     def test_parse_failure_from_inside_cache(self):
         cache = self.home / '.claude/plugins/cache'

@@ -1070,7 +1070,8 @@ def glob_write_rule(value, cwd, path_rule=guarded_write_rule, text_rule=guarded_
 def writer_write_targets(command, depth=0, owner=False):
     """Yield (raw, value, removes) for redirection targets and the operands that file-writing programs write;
     `removes` marks an operand that rm deletes or mv moves away. `owner` adds the owner data forms: unlink, shred,
-    `find -delete` and find runners, and it skips descriptor copies such as `2>&1`."""
+    `find -delete` and find runners, and it skips descriptor copies such as `2>&1`. A missing raw word marks
+    a destination that only the runner can resolve."""
     if depth > 3:
         raise ValueError('nested shell text')
     separators = {';', '&', '|', '(', ')', '`', '\n'}
@@ -1117,6 +1118,9 @@ def find_write_targets(operands, depth):
                 # A script reaches the `{}` match through an expansion such as `sh -c 'rm "$1"' _ {}`.
                 reached = '{}' in target[1] or handed and re.search(r'[$`]', expansion_text(target[0]))
                 yield from starts if reached else [target]
+                # A path built around {} can leave the starting folder. Its destination is unresolved.
+                if '{}' in target[1] and target[1] != '{}':
+                    yield None, target[1], target[2]
             index = end
         index += 1
 
@@ -1247,8 +1251,26 @@ def owner_data_mentioned(command):
                      rf'|{re.escape(os.path.realpath(config))}', plain) is not None
 
 
+OWNER_DATA_DERIVED = re.compile(r'\$\(|`|\$[0-9@*]|\$\{[!#0-9@*]|\bxargs\b|\{\}|-(?:exec|ok)dir\b'
+                                r'|(?<![\w.-])(?:cd|pushd|-C|--chdir|--directory)(?:\s+|=)[^\s;&|]*\.claude')
+
+
+def owner_data_derives_path(command):
+    """The cache exemption never applies when a command can compute a path from its own words."""
+    if OWNER_DATA_DERIVED.search(command):
+        return True
+    for name in set(re.findall(r'\$\{?([A-Za-z_]\w*)', command)):
+        for binding in re.finditer(rf'(?<![\w$])(?<!\$\{{){name}\b', command):
+            value = re.match(r'=([^\s;&|]*)', command[binding.end():])
+            if not value or re.search(r'[$`]|\.claude', value[1]):
+                return True
+    return False
+
+
 def owner_data_cache_only(command):
     """For a failed parse or unresolved target, require a literal cache path for every config mention."""
+    if owner_data_derives_path(command):
+        return False
     home = os.environ.get('HOME')
     plain = command.translate(str.maketrans('', '', "'\"\\"))
     if not home or not os.path.isabs(home) or 'CLAUDE_CONFIG_DIR' in plain:
@@ -1266,10 +1288,6 @@ def owner_data_cache_only(command):
         word = re.sub(r'^-{1,2}[A-Za-z][\w-]*=', '', word)
         if word and word[0] in "'\"" and word.endswith(word[0]):
             word = word[1:-1]
-        # A complete literal between backticks has its own boundaries, including next to punctuation.
-        quoted = re.fullmatch(r'[.,:]*`([^`]+)`[.,:]*', word)
-        if quoted:
-            word = quoted[1]
         prefix, _, rest = word.partition('/')
         if prefix in ('~', '$HOME', '${HOME}'):
             if not rest.startswith('.claude/plugins/cache/'):
@@ -1470,6 +1488,10 @@ def owner_data_denial(command, cwd):
     except ValueError:
         return OWNER_DATA_RULE if mentioned else None
     for raw, value, removes in targets:
+        if raw is None:
+            if mentioned:
+                return OWNER_DATA_RULE
+            continue
         bare = expansion_text(raw)
         expanded = '$' in bare or '`' in bare
         pieces, complete = owner_data_pieces(raw) if expanded else ([], False)
