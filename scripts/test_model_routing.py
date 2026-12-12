@@ -225,6 +225,10 @@ class ImportantPlanningContractTests(unittest.TestCase):
             'An implementation-gate finding asks solely for implementation code or test results '
             'that cannot exist before implementation.',
             'The frozen final plan must already name the slice and acceptance check that will produce that evidence.',
+            "The finding must accept the plan's design and named acceptance check and identify no defect in the plan.",
+            'A finding that calls the plan, its approach or its named check wrong or insufficient remains a plan finding '
+            'at its reported severity.',
+            'This applies even when the finding also asks for results.',
             'Keep missing planned tests, missing acceptance checks, and design, premise, scope or evidence issues '
             'as plan findings at their reported severity.',
             'Use the test-only route for missing planned test controls.',
@@ -234,7 +238,10 @@ class ImportantPlanningContractTests(unittest.TestCase):
             'Apply the thresholds below to all remaining plan findings.',
             'Record each requirement verbatim on the run board, bound to the scope and final plan SHA256.',
             'Carry it into each dependent slice brief and the completion-gate review brief.',
-            'Keep the PR unmerged until an independent exact-head implementation review confirms each requirement.',
+            'At the exact head, the independent completion-gate review quotes each recorded requirement verbatim '
+            'and reports it as met or unmet.',
+            'Each unmet or unreported requirement counts as a P1 finding at that head.',
+            'Keep the PR unmerged until the review confirms every requirement is met.',
             "Preserve the raw reviewer verdict on the run board separately from the driver's decision.",
             'A `blocked` confirmation qualifies only if the review covered the full plan and evidence '
             'and only confirmed implementation-gate findings caused the block.',
