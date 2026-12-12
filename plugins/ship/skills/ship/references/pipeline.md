@@ -94,10 +94,20 @@ Keep the plan pending if either round is missing, blocked, incomplete, or stale.
 Keep the plan pending on any mismatch between the reviewed and frozen identities.
 Require a passing confirmation for the exact final plan.
 
-**Passing confirmation.** Apply this rule to normal, recovery, and test-only confirmation.
+**Passing confirmation.** Apply this rule to normal, recovery, and test-only confirmation. Include owner-decision resumption.
+An implementation-gate finding asks solely for implementation code or test results that cannot exist before implementation.
+The frozen final plan must already name the slice and acceptance check that will produce that evidence.
+Keep missing planned tests, missing acceptance checks, and design, premise, scope or evidence issues as plan findings at their reported severity.
+Use the test-only route for missing planned test controls.
+Require the independent confirmer to verify each classification against the exact final plan. Use a fresh eligible seat if unavailable.
+Only confirmed implementation-gate findings become implementation requirements. Apply the thresholds below to all remaining plan findings.
+Record each requirement verbatim on the run board, bound to the scope and final plan SHA256.
+Carry it into each dependent slice brief and the completion-gate review brief.
+Keep the PR unmerged until an independent exact-head implementation review confirms each requirement.
 Use the [shared reviewer severity scale](../../../references/panel-reviewer.md) and the [code review threshold](../SKILL.md#completion-gate).
 Require a complete independent review of the exact frozen plan and evidence with zero P0 and zero P1 findings.
 Preserve the raw reviewer verdict on the run board separately from the driver's decision.
+A `blocked` confirmation qualifies only if the review covered the full plan and evidence and only confirmed implementation-gate findings caused the block.
 A `pass` or `findings` verdict qualifies only if every reported finding is P2 or P3 and has a recorded disposition.
 Record each P2 and P3 finding on the run board as fixed, ticketed, or assigned to a named follow-up.
 Keep confirmation pending for any P0, P1, or missing disposition.

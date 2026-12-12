@@ -218,6 +218,31 @@ class ImportantPlanningContractTests(unittest.TestCase):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, rule)
 
+    def test_confirmation_carries_only_verified_implementation_requirements_to_exact_head_review(self):
+        rule = self.gate.partition('**Passing confirmation.**')[2].partition('\n\n')[0]
+        for requirement in (
+            'Apply this rule to normal, recovery, and test-only confirmation. Include owner-decision resumption.',
+            'An implementation-gate finding asks solely for implementation code or test results '
+            'that cannot exist before implementation.',
+            'The frozen final plan must already name the slice and acceptance check that will produce that evidence.',
+            'Keep missing planned tests, missing acceptance checks, and design, premise, scope or evidence issues '
+            'as plan findings at their reported severity.',
+            'Use the test-only route for missing planned test controls.',
+            'Require the independent confirmer to verify each classification against the exact final plan. '
+            'Use a fresh eligible seat if unavailable.',
+            'Only confirmed implementation-gate findings become implementation requirements. '
+            'Apply the thresholds below to all remaining plan findings.',
+            'Record each requirement verbatim on the run board, bound to the scope and final plan SHA256.',
+            'Carry it into each dependent slice brief and the completion-gate review brief.',
+            'Keep the PR unmerged until an independent exact-head implementation review confirms each requirement.',
+            "Preserve the raw reviewer verdict on the run board separately from the driver's decision.",
+            'A `blocked` confirmation qualifies only if the review covered the full plan and evidence '
+            'and only confirmed implementation-gate findings caused the block.',
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertIn(requirement, rule)
+                rule = rule.partition(requirement)[2]
+
     def test_owner_decision_resumes_only_ordinary_review_once_per_scope(self):
         rule = self.gate.partition('**Owner-decision resumption.**')[2].partition('\n\n')[0]
         for requirement in (
