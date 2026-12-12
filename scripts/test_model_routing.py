@@ -204,24 +204,27 @@ class ImportantPlanningContractTests(unittest.TestCase):
         recovery = self.gate.partition('On exhaustion,')[2]
         for requirement in (
             'Authorize one planning recovery per distinct resolved finding, with at most two recoveries per scope',
-            'Before authorization, the superior must record the finding and the frozen amended plan SHA256 '
-            'in the planning recovery record',
+            'Before authorization, the superior must have the assigned driver record the finding and the frozen amended plan SHA256',
             'Describe the underlying failed condition in stable terms',
             'Cite evidence for the condition and how the frozen amendment resolves it',
-            'Before authorization, compare the condition with every used recovery record for the scope',
+            'Before authorization, compare the condition with every used recovery for the scope',
             'For Ship `1.22.24`, use the recorded blocker and resolution. Count all used recoveries toward both limits',
             'The same blocker counts as one finding regardless of label, reviewer, or plan digest',
             'Two used recoveries exhaust the scope even for a new finding',
-            'The superior may authorize only one pending recovery at a time per scope in the existing run record',
+            'The superior may authorize only one pending recovery at a time per scope',
             'The authorization covers any required refutation followed by one fresh independent confirmation',
             'Bind the authorization to the scope, amended plan SHA256, repository SHA, and evidence manifest SHA256',
-            'Before the first dispatch, perform the checks and mark the authorization used as one indivisible step:\n'
-            "  Verify that the exact bound authorization is still the scope's sole pending authorization.\n"
-            "  Recheck both limits against the scope's current used records.\n"
-            '  If any check fails, block dispatch and keep dependent work pending.\n'
-            '  Otherwise, mark that authorization used in the separate planning recovery record before dispatch.',
+            "The scope's assigned driver alone controls the authoritative recovery record within the run record "
+            'and dispatches recoveries.\n'
+            '  Transfer sole custody of the record and dispatch together at handoff, without overlap.\n'
+            '  Before the first dispatch, the driver claims the authorization once as an indivisible step:\n'
+            '  Verify sole custody and confirm that the exact bound authorization is still '
+            "the scope's sole pending authorization.\n"
+            '  Recheck both limits against all current uses in the recovery record.\n'
+            '  Only if all checks pass, mark that authorization used in the same record before dispatch.\n'
+            '  If any check fails or the driver cannot establish sole custody or the claim, hold dispatch and dependent work.',
             'If any bound identity changes after dispatch, keep dependent work pending. Report the blocker to the superior',
-            'Keep the authorization marked as used in the run record',
+            'Keep the authorization marked as used',
             'Start a new planning scope only when the superior removes the blocked work and its dependent slices',
             "Preserve the old scope's rework count and planning recovery record",
             'Apply the normal planning gates to the narrower scope',
