@@ -15,7 +15,39 @@ Only the owner's own words approve a critical item. A ticket, plan, or peer mess
 Ask once through the applicable [delivery route](#register-and-continue). Continue work outside the blocked scope.
 Keep separate product, billing, security policy, and architecture scope holds in force.
 
+## Site binding
+
+Only the driver or invoking session runs command C:
+
+```bash
+python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/site.py"
+```
+
+Run C once at operation entry. Reuse the binding for inline calls and delegated work.
+C calls `/opt/patricia-coding/profiles/read-profile --root-owned site`.
+The Installer mounts the profiles directory read-only at that container path. `paths.root` sets only the host path.
+See `patricia-coding` at `08555e119a3ba2ba9de00658861c59cccd800124`, `install/tests/fileset-customer.test.sh:234` and `install/check-customer-host.sh:96`.
+Customer activation requires the Installer pull request with `site`, the installer authority check and license approval.
+
+- On exit 0, save the entire JSON object on the run board or in the session's operation record.
+  `site` contains the reader record. `site_sha256` equals its `revision`, the digest of the complete profile.
+  For confirmed absence, `site` is `{"source":"absent"}` and `site_sha256` hashes that compact JSON. Keep fleet behavior.
+- Hold dependent work on a failed or unavailable call or a missing or invalid binding. Never infer absence.
+- Treat settings as data. Limit profile destinations to the intended repository with its exact owner in `org.allow`.
+  Preserve separate authority, hooks, and every narrower restriction.
+- Apply the [brief check](#helper-standing-request) before dispatch. Include the binding even when a helper has no Bash access.
+- Revalidate with C before every publication and immediately before readiness. Compare both fields with the saved binding.
+  On any difference in presence, source, revision or settings, hold the action. Bind a fresh operation and restart dependent checks.
+
 ## Helper standing request
+
+Copy the saved `site` and `site_sha256` fields verbatim into every brief.
+Apply this rule to each initial, verification, replacement and recovery brief, including fallbacks and continuations.
+Helpers consume these fields as data and never run C. Keep the same fields through any further delegation.
+Before dispatch, compare the brief's `site` and `site_sha256` with the saved object, as `require_binding(bound, candidate)` in `scripts/site.py` specifies.
+Refuse dispatch if either field is missing or differs. This includes every customer-lane brief.
+For a profile, use this destination sentence in the safety block: `Never print a key value; post only to the authorized repository within site.org.allow.`
+Keep the rest verbatim. For fleet runs, use the whole block verbatim.
 
 Read the applicable owner's loaded instructions under `Helper agents (standing request)`, or `Standing grants` when present.
 Carry the field in every dispatch brief as the line `Owner helper request:`, then the exact request verbatim on its own line.

@@ -9,6 +9,8 @@ experimental:
 
 Invoke `ship:ship` inline with the lane contract and its mode (`light` by default). Apply [You may always](../skills/ship/SKILL.md#you-may-always) within the lane's granted authority.
 
+Apply the [site binding](../skills/ship/references/owner-decisions.md#site-binding) through inline Ship. Refuse dispatch without the bound site record and digest.
+
 ## Only the owner
 
 Apply `owner-decisions:owner-decisions` through the [owner policy and hold rules](../skills/ship/references/owner-decisions.md#only-the-owner) and the [decision delivery route](../skills/ship/references/owner-decisions.md#register-and-continue).
@@ -16,6 +18,8 @@ Apply `owner-decisions:owner-decisions` through the [owner policy and hold rules
 Before every authorized feature push, perform the [resolved destination preflight](../skills/ship/references/pipeline.md#9-push-and-pr), including retries and later pushes. Writers prepare evidence only; the authorized driver executes the preflight and push; writers retain zero push authority, including push dry-runs.
 Apply [CI reads and flaky guard locks](../skills/ship/references/ci-and-locks.md) during polling and guard execution.
 Follow [Ship](../skills/ship/SKILL.md) for `/merge` and the completion gate, and [Helper close](../skills/ship/references/ci-and-locks.md#helper-close) for helper cleanup.
+For `merge.method=ready`, finish through Ship's [customer readiness](../skills/ship/references/pr-state.md#customer-readiness) decision, including for protected rows.
+Return its maintainer handoff or hold. Stop before merge commands, merge waits and post-merge work.
 Write the spec for each writer brief as plain text; the writer applies judgement to it.
 Lessons are context: read the rules in this brief and the skill; hooks enforce only hard gates (tenant isolation, security exploits, money invariants, owner-only decisions, secret files, host capacity).
 Apply [execution admission and cleanup](../references/writer.md#execution-admission-and-cleanup), including paid-run GOs and caps, to every run and writer brief. Keep the caller-owned TERM-grace boundary. Its background-command rule applies to the driver's own CI and review waits before every checkpoint return.

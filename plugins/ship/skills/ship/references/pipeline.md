@@ -273,6 +273,9 @@ Apply the [writer brief rules](#3-slices) to every writer dispatched here.
    If `HEAD` changes, establish evidence for the new head before pushing. Apply any explicit evidence carry-forward rule.
    An advance of remote main stays a merge-time check.
 
+   - Revalidate the [site binding](owner-decisions.md#site-binding) for this push.
+     With a profile, require the exact owner of the brief's intended repository in `org.allow`.
+     Keep the independent approved push URL check for that same repository.
    - Before recording or capturing any resolved push URL, require supported, permitted credential-safe inspection of the resolved endpoint.
      The inspection must report credential presence and repository identity without exposing raw credential values to tool output, logs, or evidence.
      Refuse credential-bearing HTTPS push URLs, including credentials in userinfo or query parameters, before URL output or a network probe.
@@ -373,10 +376,13 @@ Send real findings to step 7, then return to step 10.
 ## 12. Completion gate
 
 Apply the [completion gate](../SKILL.md#completion-gate).
+For `merge.method=ready`, the invoking driver runs [customer readiness](pr-state.md#customer-readiness) once with the complete board.
+Return its successful maintainer handoff or hold. End here before merge commands, waits and post-merge work.
 
 ## 13. Handoff
 
 Report the direct PR URL, head SHA, user outcome, and links for remaining owner actions.
 List permitted deferred findings under `Deferred` with reasons. Group security findings by mechanism and give a hardening proposal for each.
-Link existing Linear tickets. Create missing tickets only in the verified, authorized team. Keep entries with routing gaps and report the gaps.
+Skip tracker operations when the profile has an empty `tracker`.
+Otherwise, link existing Linear tickets. Create missing tickets only in the verified, authorized team. Keep entries with routing gaps and report the gaps.
 Send the list to the chief for batched owner review. Include it in the standalone result.

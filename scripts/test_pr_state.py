@@ -292,6 +292,203 @@ class PrStateTests(unittest.TestCase):
                 self.assertEqual((code, out), (75, ''), err)
                 self.assertEqual(err, f'pr_state.py: {reason}\n')
 
+    def ready_case(self, status='CLEAN'):
+        record = {'source': 'fixed', 'revision': 'a' * 64, 'org.allow': ['bettergroupinc'],
+                  'merge.method': 'ready', 'review.bot': '', 'tracker': ''}
+        binding = {'site': record, 'site_sha256': record['revision']}
+        names = ('clean', 'pushed', 'ci', 'completion_review', 'review_coverage', 'threads', 'claim_rows',
+                 'integration', 'planning', 'protected_review', 'browser')
+        board = {'binding': binding, 'repository': 'bettergroupinc/patricia-monorepo', 'url': URL,
+                 'number': 10654, 'head': HEAD, 'base': 'main',
+                 'required': ['security / Secrets (TruffleHog)', 'Commit stage tests'],
+                 'blocker': 'maintainer-approval' if status == 'BLOCKED' else 'none',
+                 'facts': {name: {'head': HEAD, 'result': 'pass'} for name in names}}
+        answer = copy.deepcopy(RECORDED)
+        pr = answer['data']['repository']['pullRequest']
+        pr.update(isDraft=False, mergeable='MERGEABLE', mergeStateStatus=status)
+        if status == 'BLOCKED':
+            pr['reviewDecision'] = 'REVIEW_REQUIRED'
+        return board, answer
+
+    def run_ready(self, board, answer, *, candidate=None, expect=4):
+        path = self.tmp / 'board.json'
+        path.write_text(json.dumps(board) if isinstance(board, dict) else board)
+        site = pr_state.load_site()
+        if candidate is None:
+            candidate = self.ready_case()[0]['binding']
+        self.queue('graphql', answer)
+        with patch.object(pr_state, 'load_site', return_value=site), patch.object(
+                site, 'discover', return_value=candidate) as discover:
+            code, out, err = self.run_main('ready', str(path))
+        self.assertEqual(code, expect, err)
+        if expect:
+            self.assertEqual(out, '')
+            self.assertTrue(err)
+        else:
+            self.assertEqual(err, '')
+            self.assertEqual(out.splitlines(), ['pull request ready', URL, HEAD,
+                                                 'The customer maintainer merges this pull request.'])
+            discover.assert_called_once_with()
+        return discover
+
+    def test_ready_mergeability_matrix(self):
+        states = ('CLEAN', 'BLOCKED', 'BEHIND', 'DIRTY', 'UNKNOWN', 'UNSTABLE', 'HAS_HOOKS', 'DRAFT')
+        self.assertEqual(set(pr_state.MERGE_STATES), set(states))
+        for mergeable in ('MERGEABLE', 'CONFLICTING', 'UNKNOWN', None, 'future'):
+            for status in (*states, None, 'future'):
+                with self.subTest(mergeable=mergeable, status=status):
+                    board, answer = self.ready_case(status)
+                    answer['data']['repository']['pullRequest']['mergeable'] = mergeable
+                    passes = mergeable == 'MERGEABLE' and status in ('CLEAN', 'BLOCKED')
+                    self.run_ready(board, answer, expect=0 if passes else 4)
+        for status, blocker in (('CLEAN', 'maintainer-approval'), ('BLOCKED', 'none'), ('BLOCKED', 'unknown')):
+            board, answer = self.ready_case(status)
+            self.run_ready(dict(board, blocker=blocker), answer)
+
+    def test_ready_requires_live_confirmation_of_the_approval_blocker(self):
+        board, answer = self.ready_case('BLOCKED')
+        self.run_ready(board, answer, expect=0)
+        self.assertIn('reviewDecision', pr_state.QUERY.split())
+        pr = answer['data']['repository']['pullRequest']
+        del pr['reviewDecision']
+        self.run_ready(board, answer).assert_not_called()
+        for decision in (None, 'APPROVED', 'CHANGES_REQUESTED', 'unknown'):
+            with self.subTest(decision=decision):
+                pr['reviewDecision'] = decision
+                self.run_ready(board, answer).assert_not_called()
+
+    def test_ready_holds_on_unexpected_site_loader_failure(self):
+        with patch.object(pr_state, 'load_site', side_effect=RuntimeError('private diagnostic')):
+            self.assertEqual(self.run_main('ready', 'board.json'),
+                             (4, '', 'pr_state.py: Hold: cannot load the site reader\n'))
+        self.assertEqual(self.gh_calls(), [])
+
+    def test_ready_refuses_cache_options_before_loading_the_board(self):
+        with patch.object(pr_state, 'ready') as ready:
+            for args in (('--cache-since',), ('--cache-since=0',), ('board.json', '--cache-since', '0')):
+                with self.subTest(args=args):
+                    code, out, err = self.run_main('ready', *args)
+                    self.assertEqual((code, out), (64, ''))
+                    self.assertIn('usage:', err)
+            ready.assert_not_called()
+
+    def test_ready_requires_each_board_condition_at_the_pushed_head_even_for_approval(self):
+        board, answer = self.ready_case('BLOCKED')
+        for name in board['facts']:
+            for replacement in (None, {'head': 'b' * 40, 'result': 'pass'}, {'head': HEAD, 'result': 'failed'},
+                                {'head': HEAD, 'result': 'unknown'}, {'head': HEAD, 'result': 'inapplicable'}):
+                with self.subTest(name=name, replacement=replacement):
+                    facts = board['facts'].copy()
+                    if replacement is None:
+                        del facts[name]
+                    else:
+                        facts[name] = replacement
+                    excluded = (name in ('integration', 'planning', 'protected_review', 'browser')
+                                and replacement and replacement['result'] == 'inapplicable')
+                    self.run_ready(dict(board, facts=facts), answer, expect=0 if excluded else 4)
+
+    def test_ready_refuses_invalid_or_inconsistent_boards_before_reading_github(self):
+        board, answer = self.ready_case()
+        for name in board:
+            partial = board.copy()
+            del partial[name]
+            self.run_ready(partial, answer)
+        for field, value in (('head', 'abc'), ('repository', 'bettergroupinc/other'), ('url', URL + '/'),
+                             ('number', 10654.0), ('binding', {}), ('extra', True)):
+            self.run_ready({**board, field: value}, answer)
+        for field, value in (('org.allow', ['other']), ('merge.method', 'queue')):
+            bound = copy.deepcopy(board['binding'])
+            bound['site'][field] = value
+            self.run_ready(dict(board, binding=bound), answer, candidate=bound)
+        self.run_ready(dict(board, binding={'site': {'source': 'absent'},
+                                           'site_sha256': pr_state.load_site().ABSENT_DIGEST}), answer)
+        self.run_ready('{"head":"bad",' + json.dumps(board)[1:], answer)
+        self.run_ready('[]', answer)
+        self.assertEqual(self.gh_calls(), [])
+
+    def test_ready_rechecks_site_after_live_head_and_holds_on_movement(self):
+        board, answer = self.ready_case()
+        other = 'b' * 40
+        moved = copy.deepcopy(answer)
+        pr = moved['data']['repository']['pullRequest']
+        pr['headRefOid'] = commit_of(pr)['oid'] = other
+        self.run_ready(board, moved)
+        changed = copy.deepcopy(board['binding'])
+        changed['site']['revision'] = changed['site_sha256'] = 'b' * 64
+        site = pr_state.load_site()
+        with patch.object(pr_state, 'load_site', return_value=site), patch.object(
+                site, 'discover', side_effect=site.Hold('unavailable')):
+            self.queue('graphql', answer)
+            code, out, err = self.run_main('ready', str(self.tmp / 'board.json'))
+            self.assertEqual((code, out), (4, ''))
+            self.assertIn('unavailable', err)
+        self.calls.clear()
+        current = copy.deepcopy(board['binding'])
+        snapshot = pr_state.snapshot
+
+        def move_site(reference):
+            live = snapshot(reference)
+            current.update(changed)
+            return live
+
+        with patch.object(pr_state, 'snapshot', side_effect=move_site) as read:
+            self.run_ready(board, answer, candidate=current).assert_called_once_with()
+            read.assert_called_once_with(URL)
+        self.assertEqual(len(self.gh_calls()), 1)
+        self.run_ready(board, answer, candidate={'site': {'source': 'absent'}, 'site_sha256': site.ABSENT_DIGEST})
+        self.run_ready(board, (1, '', 'HTTP 502'), expect=75)
+
+    def test_ready_rejects_live_contradictions(self):
+        board, answer = self.ready_case()
+        for field, value in (('url', URL.replace('patricia-monorepo', 'other')), ('number', 10655),
+                             ('isDraft', True), ('isDraft', 0), ('state', 'CLOSED'), ('state', 'MERGED'),
+                             ('mergedAt', 'now'), ('mergeCommit', {'oid': HEAD}), ('baseRefName', 'other')):
+            with self.subTest(field=field, value=value):
+                bad = copy.deepcopy(answer)
+                bad['data']['repository']['pullRequest'][field] = value
+                self.run_ready(board, bad)
+        self.run_ready(dict(board, required=[]), answer)
+        pr = answer['data']['repository']['pullRequest']
+        for field in ('mergeable', 'mergeStateStatus', 'headRefOid', 'state', 'isDraft', 'number', 'url'):
+            saved = pr.pop(field)
+            self.run_ready(board, answer)
+            pr[field] = saved
+        pr['reviewThreads']['nodes'] = [{'id': 'new', 'isResolved': False, 'path': 'a', 'line': 1,
+                                         'comments': {'nodes': []}}]
+        self.run_ready(board, answer)
+        pr['reviewThreads']['nodes'].clear()
+        commit_of(pr)['statusCheckRollup']['state'] = 'PENDING'
+        self.run_ready(board, answer)
+        commit_of(pr)['statusCheckRollup']['state'] = 'SUCCESS'
+        contexts(pr)['nodes'] = [check_run(name, required=True, conclusion='FAILURE') for name in board['required']]
+        self.run_ready(board, answer)
+        board['required'] = []
+        contexts(pr)['nodes'] = [check_run('unprotected')]
+        self.run_ready(board, answer, expect=0)
+        commit_of(pr)['checkSuites']['nodes'][0]['status'] = 'IN_PROGRESS'
+        self.run_ready(board, answer)
+        contexts(pr)['nodes'] = []
+        self.run_ready(board, answer)
+
+    def test_ready_uses_live_graphql_despite_two_successful_caches(self):
+        board, answer = self.ready_case()
+        self.assertEqual(pr_state.state_folder(), self.tmp / 'state/ultraship/pr-state')
+        self.run_ready(board, answer, expect=0)
+        self.calls.clear()
+        since = int(time.time()) - 60
+        self.assertEqual(self.snapshot(since=since)['mergeStateStatus'], 'CLEAN')
+        server = self.server()
+        server.answer(pr=answer['data']['repository']['pullRequest'])
+        self.assertEqual(self.snapshot(since=since)['source'], 'bettercoding')
+        self.assertEqual(self.gh_calls(), [])
+        answer['data']['repository']['pullRequest']['mergeStateStatus'] = 'DIRTY'
+        with patch.object(pr_state, 'snapshot', wraps=pr_state.snapshot) as read:
+            self.run_ready(board, answer)
+            read.assert_called_once_with(URL)
+        self.assertEqual(len(server.requests), 1)
+        self.assertEqual(len(self.gh_calls()), 1)
+        self.assertIn('query=' + pr_state.QUERY, self.gh_calls()[0])
+
     def test_default_read_is_live_even_with_a_fresh_server_answer(self):
         server = self.server()
         server.answer()

@@ -13,6 +13,7 @@ Send owner decisions through the chief to the CoC or the designated standalone d
 ## Run the lane
 
 Invoke [ship:ship](../skills/ship/SKILL.md) inline with the lane contract and its mode (`light` by default).
+Apply the [site binding](../skills/ship/references/owner-decisions.md#site-binding) through inline Ship. Refuse dispatch without the bound site record and digest.
 Select writers and reviewers with the [roster rule](../skills/ship/references/roster.md#peak-window-rule).
 Write the spec for each writer brief as plain text; the writer applies judgement to it.
 Leave the Agent `model` field unset. Apply the [helper standing request](../skills/ship/references/owner-decisions.md#helper-standing-request) before dispatch.
@@ -33,7 +34,10 @@ Apply [Adaptation routes and refusals](../agents/driver.md#adaptation-routes-and
 Commit locally only with lane authority. Keep required verification pending for commits before tests.
 Before every authorized feature push, apply the [resolved destination preflight](../skills/ship/references/pipeline.md#9-push-and-pr), including retries and later pushes. Writers prepare evidence only; writers retain zero push authority, including push dry-runs. The authorized driver executes the preflight and push.
 Push and open the PR only after an independent review passes at that head and the scoped local tests pass; CI runs the tests instead when the brief bans local runs or the test runs only in CI. Opening the PR needs PR authority.
-Use [Babysit](../skills/babysit/SKILL.md). Send `/merge` only with merge authority and a ready PR that meets every applicable exact-head gate.
+Use [Babysit](../skills/babysit/SKILL.md).
+For `merge.method=ready`, finish through Ship's [customer readiness](../skills/ship/references/pr-state.md#customer-readiness) decision.
+Return its maintainer handoff or hold. Stop before merge commands, merge waits and post-merge work.
+For other methods, send `/merge` only with merge authority and a ready PR that meets every applicable exact-head gate.
 Require green checks, independent review, resolved threads, applicable browser proof, and the claim rows check under the [completion gate](../skills/ship/SKILL.md#completion-gate).
 Report the worktree, branch, head SHA, direct PR URL, CI and review state, and merge ETA when one applies. Base the merge ETA on the evidence for remaining CI, review rounds, merge queue, deploy, and live checks. Give only an ETA the evidence supports. Report a slip before the ETA passes, with the new time.
 End each turn with a dated next action and its accountable owner, or route the decision.

@@ -22,6 +22,50 @@ A bare PR number names a PR in `GH_REPO` or in the repository of the `origin` re
 
 After the reason, stderr has one line for each server answer that the reader refused. No line shows the access header.
 
+## Customer readiness
+
+For `merge.method=ready`, the driver or invoking session runs one terminal command after the [completion gate](../SKILL.md#completion-gate):
+
+```bash
+python3 -I -B "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/pr_state.py" ready <run-scratch>/board.json
+```
+
+Save one UTF-8 JSON object with exactly these fields. Use unique keys throughout.
+
+- `binding`: the complete [site binding](owner-decisions.md#site-binding) from operation entry, including `site` and `site_sha256`.
+- `repository`, `url`, `number`: the intended `owner/repo`, canonical `https://github.com/owner/repo/pull/N` and positive integer N.
+- `head`, `base`: the verified pushed SHA H (40 lowercase hexadecimal digits) and the target branch name.
+- `required`: the array of required context names verified by `watch-checks.sh`. Use `[]` only for an unprotected set where every reported check counts.
+- `blocker`: `none` for a clean PR. Use `maintainer-approval` only with evidence that maintainer approval alone blocks H. Never infer the cause from `BLOCKED`.
+- `facts`: an object with every key below. Record each verdict as `{"head":"<H>","result":"pass"}` with H substituted.
+
+| Fact | Evidence for H |
+|---|---|
+| `clean`, `pushed` | Clean worktree and verified remote head, each with its own verdict |
+| `ci` | Live one-shot check exit 0 with `head H` |
+| `completion_review` | Independent completion approval and dispositions for every blocking finding |
+| `review_coverage`, `threads` | Applicable review coverage and dispositions for all findings; zero unresolved threads |
+| `claim_rows` | Current PR body and overflow comments pass the claim rows check |
+| `integration` | All applicable integration checks pass |
+| `planning` | Both important planning results cover the delivered scope |
+| `protected_review` | Independent not-weaker review covers every affected protected row |
+| `browser` | Required real-browser proof covers this head |
+
+Only `integration`, `planning`, `protected_review` and `browser` permit `result: "inapplicable"`. Verify the exclusion on H. Record its basis on the run board.
+
+`ready` calls `snapshot(url)` without `since`. It consumes the live GitHub response directly. Supply no snapshot file or cache timestamp.
+The URL, number, head and base must match. The PR must be open, outside draft, with empty merge fields and zero unresolved threads.
+The live rollup must succeed. Required reports must match the verified set and pass the existing success or skip rule.
+`MERGE_STATES` in `pr_state.py` defines every pair. Only `MERGEABLE` with `CLEAN` or verified approval-only `BLOCKED` qualifies.
+For `BLOCKED`, the board must identify `maintainer-approval` as the sole blocker. The live GitHub response must also report `reviewDecision=REVIEW_REQUIRED`.
+The command repeats the bundled site discovery immediately before handoff and checks the entire binding.
+A failure to load the site reader holds completion. `ready` refuses `--cache-since` with exit 64.
+
+- Exit 0 prints exactly four lines: `pull request ready`, the URL, H and `The customer maintainer merges this pull request.`
+- Exits 4, 75 and 64 keep stdout empty and hold completion. See [exit codes](#exit-codes). Hold on any other failure or missing evidence.
+- Reopen affected checks after head movement. Bind a fresh operation and repeat dependent checks after any site change.
+- Stop before merge commands, merge waits and post-merge work. A hold never selects a different merge method.
+
 ## Sources
 
 `snapshot` reads live GitHub: one `gh api graphql` call with the [query](#query). A list with more than 100 items adds one call per page. A page adds only `after:` cursor variables to the query.
@@ -98,6 +142,7 @@ A snapshot check with `isRequired: true` covers a required check that the cached
 | `state` | `OPEN`, `CLOSED` or `MERGED` |
 | `isDraft`, `headRefOid`, `baseRefName`, `baseRefOid` | Draft flag, head SHA, base branch and PR base SHA |
 | `mergeable`, `mergeStateStatus` | GitHub merge state, such as `CONFLICTING` or `DIRTY` |
+| `reviewDecision` | `REVIEW_REQUIRED`, `APPROVED`, `CHANGES_REQUESTED` or `null`. `ready` accepts `MERGEABLE` with `BLOCKED` only when `reviewDecision` is `REVIEW_REQUIRED`. |
 | `mergedAt`, `mergeCommitOid` | Merge time and merge commit, or `null` |
 | `readyAt` | Time of the latest ready-for-review event, or `null` when the PR was never a draft |
 | `rollupState` | Combined status of the head commit, or `null` when the head has no check |

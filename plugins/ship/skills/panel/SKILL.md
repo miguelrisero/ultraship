@@ -2,7 +2,7 @@
 name: panel
 description: Run an independent cross-model review panel (light, design, high, or final) on a frozen subject such as a plan, branch diff, or decision, and return an evidence-based verdict. Use for an explicit panel or council request, or a ship pipeline panel step.
 argument-hint: "[light|design|high|final] [<type>|custom <p1,p2,...>] <subject> | list [<type>]"
-allowed-tools: Read, Grep, Glob, LSP, WebFetch, WebSearch, Agent, SendMessage, Bash(git:*), Bash(gh:*)
+allowed-tools: Read, Grep, Glob, LSP, WebFetch, WebSearch, Agent, SendMessage, Bash(git:*), Bash(gh:*), Bash(python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/site.py")
 ---
 
 # Panel
@@ -15,6 +15,8 @@ Return one verdict from independent model seats that review the same frozen subj
 - `[tier] custom <p1,p2,...> <subject>`: use 3 to 6 bundled persona names. Validate them before dispatch.
 - `list` or `list <type>`: print the tiers, types, and personas without dispatch.
 - An empty or unclear subject: ask one question.
+
+Apply the [site binding](../ship/references/owner-decisions.md#site-binding) before each tier or custom panel and every dispatch. Skip discovery for listing.
 
 ## Dispatch
 

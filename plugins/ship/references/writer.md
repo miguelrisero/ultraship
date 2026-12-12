@@ -9,7 +9,7 @@ Keep the brief's scope, every hook, and the writer's publication ban.
 2. Prepare evidence for an authorized driver to push the lane's own feature branch after tests and review pass. Leave the preflight and push to the driver.
 3. Run isolated local tests under the brief and execution admission. Keep special-run GO requirements.
 4. Ask the driver to rerun permitted CI on the lane's current head. Return the run evidence you have.
-5. Return merge evidence to the authorized driver. The driver sends `/merge` only for a ready PR with exact-head green required CI, independent review, and all merge gates met.
+5. Return merge evidence to the authorized driver. For `merge.method=ready`, only the driver or invoking session runs [customer readiness](../skills/ship/references/pr-state.md#customer-readiness) and hands off to the maintainer. For other methods, the driver sends `/merge` only for a ready PR with exact-head green required CI, independent review, and all merge gates met.
 6. Ask your driver for permission at any time. Apply the refusal rule before any retry. Continue independent work.
 
 ## Only the owner

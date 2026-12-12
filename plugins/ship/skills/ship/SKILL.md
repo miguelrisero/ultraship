@@ -16,7 +16,7 @@ Act within the brief and your role. Keep all tool, hook, and action gates. Routi
 2. Push and open the PR only after an independent review passes at that head and the scoped local tests pass; CI runs the tests instead when the brief bans local runs or the test runs only in CI. Use the base and head evidence in the [step 9 preflight](references/pipeline.md#9-push-and-pr). Apply the same rule to every later push. Keep one open PR per lane unless the CoC grants more. Opening the PR needs PR authority.
 3. Run isolated local tests within the brief and [execution admission](#execution-admission). Keep special-run GO requirements.
 4. Rerun permitted CI on the lane's current head under the [babysit rules](../babysit/SKILL.md). Verify the new attempt.
-5. Send `/merge` with merge authority when the PR is ready, required CI is green, and independent review covers the exact head. Complete the thread, browser, and other [merge gates](#completion-gate).
+5. For `merge.method=ready`, send no `/merge`. Stop at the [maintainer handoff](references/pr-state.md#customer-readiness). For other methods, send `/merge` with merge authority when the PR is ready, required CI is green, and independent review covers the exact head. Complete the thread, browser, and other [merge gates](#completion-gate).
 6. Ask your superior for permission at any time. Retry a refused command only under [the refusal rule](references/owner-decisions.md#loaded-instructions-and-refusals). Continue independent work.
 
 ## Only the owner
@@ -39,6 +39,7 @@ Empty input asks for a task. Freeze scope and success checks before any code is 
 ## Roles
 
 The session that runs this skill is the driver. It plans, dispatches, records, and ships. Writers write code.
+Apply the [site binding](references/owner-decisions.md#site-binding) before full or light work and every dispatch. Skip discovery for help and goal printing.
 
 Use granted authority in the same turn.
 Stop a step for a failed check, a hard rule, an owner refusal, a missing special-run GO, or an owner-only item.
@@ -91,7 +92,11 @@ All conditions must hold on the current pushed head SHA:
 6. The [claim rows check](scripts/claim_rows.py) exits 0 on that head: save the PR body with `gh pr view <PR-URL> --json body --jq .body` to `<run-scratch>/claims/body.md` and each overflow claim comment body (§9 overflow claim rows, which keep the `row` cell) to its own file under `<run-scratch>/claims/`, run `git -C <abs worktree> fetch origin main`, then run `python3 "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/claim_rows.py" --worktree <abs worktree> --head <head SHA> --body-file <run-scratch>/claims/body.md` with one more `--body-file` for each comment file, and re-run it after any push or body edit.
    A legacy inventory table without a `row` column produces an advisory finding; new inventories carry the `row` column.
 
-Re-read `headRefOid` after verification. A changed head reopens the affected steps. Finish with the direct PR URL. Merge and production actions need their own authority.
+For `merge.method=ready`, include [Babysit's Done evidence](../babysit/SKILL.md#done) and run [customer readiness](references/pr-state.md#customer-readiness) once after verification.
+This rule covers full and light runs. Report only the successful handoff: `pull request ready`, URL, SHA and customer maintainer action.
+Hold on failure. Reopen affected checks on head or site movement. Stop before any merge command, merge wait or post-merge work.
+
+For other methods, re-read `headRefOid` after verification. A changed head reopens the affected steps. Finish with the direct PR URL. Merge and production actions need their own authority.
 
 ### Completion-gate review
 
