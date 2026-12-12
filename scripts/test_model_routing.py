@@ -224,6 +224,7 @@ class ImportantPlanningContractTests(unittest.TestCase):
             'Resume ordinary review once per existing planning scope, even after all three allowances run out.',
             'Require a verified owner decision that resolves the sole blocking finding.',
             '[verification and replay rules](owner-decisions.md#consume-and-finish)',
+            'Incorporate the verified owner decision into the resumed draft. Freeze that draft before claiming the resumption.',
             'Freeze the event ID, event hash and blocking finding. '
             'Bind them to the scope, frozen draft SHA256, repository SHA and evidence manifest SHA256.',
             "Apply the assigned driver's sole custody and handoff rules below to the claim and dispatch.",
@@ -231,9 +232,11 @@ class ImportantPlanningContractTests(unittest.TestCase):
             'as one indivisible step:\n'
             'Verify eligibility, sole custody, all bindings and zero prior resumptions for this scope.\n'
             'Only if all checks pass, record the use with the frozen draft SHA256 and all other bindings. Otherwise hold dispatch.',
+            'This use covers one ordinary refutation of that frozen draft and one confirmation of a qualifying final plan.',
             'After refutation, apply the ordinary refutation rules above to decide whether the frozen final plan '
             'qualifies for confirmation.',
-            'If a change requires fresh refutation, follow the ordinary rework rules. '
+            'If a later amendment requires fresh refutation, use only a route that the ordinary rework rules permit.',
+            'Keep the plan pending if none applies. Preserve the used record and every ordinary limit.',
             'Never start a second owner-decision resumption or reset any count.',
             'Only if the plan qualifies, the assigned driver adds its exact final plan SHA256 once to the same used record.\n'
             'Do this under sole custody before confirmation dispatch. Preserve the draft binding.',
