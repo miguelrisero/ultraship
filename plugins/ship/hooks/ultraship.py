@@ -3030,6 +3030,25 @@ def row_reanchor_gate(data, command):
                  'every protected row path and the ship state folder.')
 
 
+def row_conflict_gate(data, command, step):
+    """Admit the exact row conflict command: `apply` in a ship writer seat; `list` also for a driver or the main session."""
+    tool = str(Path(__file__).resolve().parents[1] / 'skills/ship/scripts/row_conflict.py')
+    agent_type = data.get('agent_type') or ''
+    writer = agent_type.startswith('ship:writer--')
+    if not (writer or step == 'list' and (not agent_type or re.fullmatch(r'ship:driver(?:--.+)?', agent_type))):
+        deny('Row conflict gate: `apply` runs only in a ship writer seat (`ship:writer--*`); `list` also runs for a '
+             'ship driver and the main session. Reviewers, planners, triage, verifiers, researchers and other agents '
+             f'do not run `{step}`. Report the conflict to the driver, who briefs a writer with a commit grant.')
+    path = r'/[A-Za-z0-9_./:@+,-]+'
+    words = (r' list(?: ' + path + r')+' if step == 'list'
+             else r' apply(?: ' + path + r' [0-9a-f]{64}(?: --hunk [1-9][0-9]*=(?:ours|theirs|both))*)+')
+    if not re.fullmatch(re.escape('python3 -I ' + tool) + words, command) or not all(
+            protected_row_path(word) for word in command.split(' ')[4:] if word.startswith('/')):
+        deny('Row conflict gate requires one literal invocation: `python3 -I ' + tool + ' list <abs row file>...` or '
+             '`python3 -I ' + tool + ' apply <abs row file> <file_sha256> --hunk <n>=ours|theirs|both ...`, '
+             'with canonical absolute tests/mutation paths.')
+
+
 def writer_row_merge_denial(command, cwd):
     """Check Git metadata for a whole-file resolution without exposing row text."""
     # shortcut: the trigger sees literal paths in shell text; upgrade to argv enforcement for computed paths.
@@ -3148,6 +3167,10 @@ def checks(data):
         trigger = command.translate(str.maketrans('', '', "'\"\\")).casefold()
         if '--row-file' in trigger or '--row-id' in trigger or 'row_reanchor' in trigger and '--row-' in trigger:
             row_reanchor_gate(data, command)
+        # shortcut: a variable or substitution can build the step word; upgrade to a tool-side role check.
+        step = re.search(r'row_conflict\.py\s+(list|apply)\b', trigger)
+        if step:
+            row_conflict_gate(data, command, step[1])
     if role(data, 'writer'):
         if tool in ('mcp__bettercoding__create_input', 'mcp__bettercoding__update_input',
                     'mcp__bettercoding__set_input_status'):
