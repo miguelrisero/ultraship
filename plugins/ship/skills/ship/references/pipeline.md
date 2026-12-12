@@ -187,14 +187,18 @@ The superior has two options for ordinary recovery:
   For each further recovery, the frozen amendment must answer every open finding with a recorded disposition.
   Keep the plan pending while any finding is unanswered.
   A finding that a later review marks unanswered remains open and keeps the plan pending until another amendment answers it.
+  Record each authorization as `ordinary` or `further` in the recovery record.
   Record the authorization message, its sender, and its time in the recovery record.
   The superior may authorize only one pending recovery at a time per scope.
   The authorization covers any required refutation followed by one fresh independent confirmation.
-  Bind the authorization to the scope, amended plan SHA256, repository SHA, and evidence manifest SHA256.
+  Bind each authorization to the scope, amended plan SHA256, repository SHA, and evidence manifest SHA256.
+  For each further recovery, bind the authorization message, sender, and time to those same four values.
   The scope's assigned driver alone controls the authoritative recovery record within the run record and dispatches recoveries.
   Transfer sole custody of the record and dispatch together at handoff, without overlap.
   Before the first dispatch, the driver claims the authorization once as an indivisible step:
   Verify sole custody and confirm that the exact bound authorization is still the scope's sole pending authorization.
+  Verify the recorded authorization type and every binding against the exact frozen amendment.
+  Check that the type matches the scope's prior uses.
   For an ordinary superior authorization, recheck both limits against all current uses in the recovery record.
   For a further recovery, verify authorization from the CoC or, in a standalone run, the user.
   For that recovery, verify that the frozen amendment answers every open finding with a recorded disposition.
