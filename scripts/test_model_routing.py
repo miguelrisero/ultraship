@@ -181,6 +181,14 @@ class ImportantPlanningContractTests(unittest.TestCase):
 
     def test_frozen_evidence_before_refutation(self):
         self.assertIn('evidence manifest', self.gate.partition('](roster.md#seat-details)')[0])
+        for requirement in (
+            'Keep the plan pending if either round is missing, blocked, incomplete, or stale',
+            'Keep the plan pending on any mismatch between the reviewed and frozen identities.',
+            'Keep unresolved material contradictions pending regardless of severity, even after a confirmation pass.',
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertIn(requirement, self.plan)
+        self.assertIn('Keep dependent work pending on missing, unreadable, or mismatched evidence', self.gate)
 
     def test_all_confirmation_routes_share_one_verdict_rule(self):
         heading = '**Passing confirmation.**'
@@ -188,8 +196,12 @@ class ImportantPlanningContractTests(unittest.TestCase):
         rule = self.gate.partition(heading)[2].partition('\n\n')[0]
         self.assertIn('](../../../references/panel-reviewer.md)', rule)
         self.assertIn('](../SKILL.md#completion-gate)', rule)
-        blocked = rule.partition('`blocked` confirmation')[2].partition('\n')[0]
-        self.assertIn('only confirmed implementation-gate findings caused the block', blocked)
+        for requirement in (
+            'A `blocked` confirmation qualifies only if the review covered the full plan and evidence and only confirmed implementation-gate findings caused the block.',
+            'Keep confirmation pending for any P0, P1, or missing disposition.',
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertIn(requirement, rule)
 
     def test_implementation_gate_findings_in_passing_confirmation(self):
         rule = self.gate.partition('**Passing confirmation.**')[2].partition('\n\n')[0]
@@ -200,20 +212,50 @@ class ImportantPlanningContractTests(unittest.TestCase):
         )
 
     def test_automatic_rework(self):
-        rule = self.gate.partition('**Owner-decision resumption.**')[0]
-        self.assertIn('one automatic rework attempt per planning scope', rule)
+        rule = self.gate.partition('**Limit ordinary superior authorizations')[0]
+        for requirement in (
+            'one automatic rework attempt per planning scope',
+            'On exhaustion, keep the plan and dependent slices pending unless test-only confirmation or owner-decision resumption qualifies and passes.',
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertIn(requirement, rule)
 
     def test_owner_decision_resumption(self):
         rule = self.gate.partition('**Owner-decision resumption.**')[2].partition('\n\n')[0]
         self.assertIn('](owner-decisions.md#consume-and-finish)', rule)
+        for requirement in (
+            'Freeze the event ID, event hash and blocking finding. Bind them to the scope, frozen draft SHA256, repository SHA and evidence manifest SHA256.',
+            'Verify eligibility, sole custody, all bindings and zero prior resumptions for this scope.',
+            'Never start a second owner-decision resumption or reset any count.',
+            'Recheck all bindings before each dispatch, verdict acceptance and dependent work.',
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertIn(requirement, rule)
 
     def test_test_only_confirmation(self):
-        rule = self.gate.partition('**Test-only confirmation.**')[2].partition('**Limit ordinary superior authorizations')[0]
-        self.assertIn('zero prior test-only uses', rule)
+        rule = self.gate.partition('**Test-only confirmation.**')[2].partition('On exhaustion,')[0]
+        for requirement in (
+            'Bind them to the scope, baseline and amended plan SHA256s, verified diff SHA256 and named requests.',
+            'Recheck all bound identities before dispatch, verdict acceptance and dependent work.',
+            'zero prior test-only uses',
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertIn(requirement, rule)
 
     def test_superior_and_further_recovery(self):
-        recovery = self.gate.partition('**Limit ordinary superior authorizations')[2]
-        self.assertIn('further recovery', recovery.partition('**Narrow the scope.**')[0])
+        recovery = self.gate.partition('On exhaustion,')[2].partition('**Narrow the scope.**')[0]
+        for requirement in (
+            'Limit ordinary superior authorizations to one recovery per distinct resolved finding and two recoveries per scope.',
+            'Apply the per-finding limit and the two-recovery limit only to ordinary superior authorizations.',
+            'The superior may authorize only one pending recovery at a time per scope.',
+            'Bind each authorization to the scope, amended plan SHA256, repository SHA, and evidence manifest SHA256.',
+            'For each further recovery, bind the authorization message, sender, and time to those same four values.',
+            'For an ordinary superior authorization, recheck both limits against all current uses in the recovery record.',
+            'Only if all checks pass, mark that authorization used in the same record before dispatch.',
+            'If any check fails or the driver cannot establish sole custody or the claim, hold dispatch and dependent work.',
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertIn(requirement, recovery)
         self.assertNotIn('Two used recoveries exhaust planning recovery for the scope even for a new finding.', self.gate)
 
     def test_narrow_scope(self):
