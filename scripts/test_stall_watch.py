@@ -75,7 +75,7 @@ class HelperCloseTests(unittest.TestCase):
             with self.subTest(brief=name):
                 self.assertIn(line, text)
         for name, link in (('ship/agents/driver.md', '](../skills/ship/references/ci-and-locks.md#helper-close)'),
-                           ('ship/agents/driver--sol.md', '](../skills/ship/references/ci-and-locks.md#helper-close)'),
+                           ('ship/references/driver.md', '](../skills/ship/references/ci-and-locks.md#helper-close)'),
                            ('ship/skills/ship/SKILL.md', '](references/ci-and-locks.md#helper-close)'),
                            ('ship/skills/babysit/SKILL.md', '](../ship/references/ci-and-locks.md#helper-close)'),
                            ('ship/skills/panel/SKILL.md', '](../ship/references/ci-and-locks.md#helper-close)'),

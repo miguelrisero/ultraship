@@ -17,6 +17,7 @@ def body(name):
 class AgentBodyTests(unittest.TestCase):
     def test_agent_families_use_their_shared_reference(self):
         for reference, agents in (
+            ('driver', ('driver--astra', 'driver--sol')),
             ('writer', ('writer--astra', 'writer--sol', 'writer--opus', 'writer--fable52')),
             ('triage', ('triage--astra', 'triage--sol', 'triage--opus')),
             ('reviewer', ('reviewer--astra', 'reviewer--sol', 'reviewer--opus')),

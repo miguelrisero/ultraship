@@ -502,7 +502,7 @@ class GhWaitTests(unittest.TestCase):
         for line in block.splitlines():
             with self.subTest(template_line=line):
                 self.assertIn(line, template)
-        for name in ('agents/driver.md', 'agents/driver--sol.md', 'references/writer.md'):
+        for name in ('agents/driver.md', 'references/driver.md', 'references/writer.md'):
             with self.subTest(name=name):
                 self.assertIn('ci-and-locks.md', (ROOT / 'plugins/ship' / name).read_text())
         reference = (ROOT / 'plugins/ship/skills/ship/references/ci-and-locks.md').read_text()

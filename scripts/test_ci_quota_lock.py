@@ -18,7 +18,7 @@ SHIP = ROOT / 'plugins/ship'
 LOCK_IDLE = SHIP / 'skills/ship/scripts/lock-idle.py'
 POLICY_PATHS = (
     SHIP / 'agents/driver.md',
-    SHIP / 'agents/driver--sol.md',
+    SHIP / 'references/driver.md',
     SHIP / 'skills/babysit/SKILL.md',
 )
 
@@ -108,7 +108,7 @@ esac
         push = pipeline.split('## 9. Push and PR', 1)[1].split('\n## ', 1)[0]
         self.assertIn('Apply the [writer brief rules](#3-slices) to every writer dispatched here.', push)
         for path in POLICY_PATHS[:2]:
-            with self.subTest(driver=path.name):
+            with self.subTest(driver=path):
                 self.assertIn(
                     'Apply [CI reads and flaky guard locks](../skills/ship/references/ci-and-locks.md) '
                     'during polling and guard execution.', path.read_text(),

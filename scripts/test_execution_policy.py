@@ -1054,8 +1054,8 @@ class ExecutionPolicyTests(unittest.TestCase):
         self.assertNotIn('no SIGKILL', text)
 
     def test_driver_ship_and_chief_inherit_the_execution_contract(self):
-        for name in ('driver.md', 'driver--sol.md'):
-            text = read('plugins/ship/agents/' + name)
+        for name in ('agents/driver.md', 'references/driver.md'):
+            text = read('plugins/ship/' + name)
             with self.subTest(path=name):
                 self.assertIn('[execution admission and cleanup](../references/writer.md#execution-admission-and-cleanup)', text)
                 self.assertIn('including paid-run GOs and caps', text)

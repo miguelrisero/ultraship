@@ -83,7 +83,7 @@ class NativePeerRoutingTests(unittest.TestCase):
             'plugins/chief/skills/run/SKILL.md',
             'plugins/chief/skills/run/references/dispatch.md',
             'plugins/ship/agents/driver.md',
-            'plugins/ship/agents/driver--sol.md',
+            'plugins/ship/references/driver.md',
             'plugins/ship/references/writer.md',
         )
         for name in paths:

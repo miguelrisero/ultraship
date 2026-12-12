@@ -147,9 +147,9 @@ class ExplicitFeaturePushTests(unittest.TestCase):
         self.assertIn("python3 -m unittest discover -s scripts -p 'test_*.py' -v", workflow)
 
     def test_both_drivers_use_the_shared_preflight_without_writer_authority(self):
-        for name in ('driver', 'driver--sol'):
+        for name in ('agents/driver.md', 'references/driver.md'):
             with self.subTest(driver=name):
-                text = (ROOT / f'plugins/ship/agents/{name}.md').read_text()
+                text = (ROOT / 'plugins/ship' / name).read_text()
                 for requirement in (
                     'Before every authorized feature push',
                     '../skills/ship/references/pipeline.md#9-push-and-pr',

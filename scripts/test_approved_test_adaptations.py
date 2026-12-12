@@ -16,7 +16,7 @@ def section(text, heading):
 
 class ApprovedTestAdaptationsTests(unittest.TestCase):
     def test_low_quota_driver_and_writer_use_the_lane_owned_row_route(self):
-        for file in ('agents/driver--sol.md', 'references/writer.md'):
+        for file in ('references/driver.md', 'references/writer.md'):
             with self.subTest(file=file):
                 text = (SHIP / file).read_text()
                 self.assertIn('](../agents/driver.md#lane-owned-row-route)', text)
@@ -25,13 +25,13 @@ class ApprovedTestAdaptationsTests(unittest.TestCase):
     def test_exact_coc_adaptations_preserve_or_strengthen_the_same_guarantee(self):
         for name in (
             'plugins/ship/references/writer.md',
-            'plugins/ship/agents/driver.md', 'plugins/ship/agents/driver--sol.md',
+            'plugins/ship/agents/driver.md', 'plugins/ship/references/driver.md',
             'plugins/ship/skills/ship/SKILL.md',
         ):
             text = (ROOT / name).read_text()
-            if name.endswith('/driver.md'):
+            if name == 'plugins/ship/agents/driver.md':
                 text = section(text, '### Adaptation routes and refusals')
-            if name.endswith('driver--sol.md'):
+            if name == 'plugins/ship/references/driver.md':
                 self.assertIn('](../agents/driver.md#adaptation-routes-and-refusals)', text)
                 continue
             policy = section((SHIP / 'skills/ship/SKILL.md').read_text(), '### Same-strength adaptations')
@@ -105,7 +105,7 @@ class ApprovedTestAdaptationsTests(unittest.TestCase):
 class ScopedDecisionRouteTests(unittest.TestCase):
     ship = ROOT / 'plugins/ship'
     reference = ship / 'skills/ship/references/owner-decisions.md'
-    lanes = ('agents/driver.md', 'agents/driver--sol.md', 'references/writer.md')
+    lanes = ('agents/driver.md', 'references/driver.md', 'references/writer.md')
     skill = ship / 'skills/ship/SKILL.md'
 
     def check_route(self, heading, clauses):
@@ -143,9 +143,11 @@ class ScopedDecisionRouteTests(unittest.TestCase):
             with self.subTest(path=path):
                 expected = 'owner-decisions.md#scoped-owner-event-verification'
                 text = path.read_text()
-                if path.name == 'driver.md':
+                if path == self.ship / 'agents/driver.md':
                     text = section(text, '### Adaptation routes and refusals')
-                self.assertIn('](../agents/driver.md#adaptation-routes-and-refusals)' if path.name == 'driver--sol.md' else expected, text)
+                if path == self.ship / 'references/driver.md':
+                    expected = '](../agents/driver.md#adaptation-routes-and-refusals)'
+                self.assertIn(expected, text)
         for name in ('reviewer.md', 'panel-reviewer.md'):
             with self.subTest(reviewer=name):
                 text = (self.ship / 'references' / name).read_text()
