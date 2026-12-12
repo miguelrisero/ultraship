@@ -386,7 +386,7 @@ def resolves_to(root, named, row_file):
     ValueError covers a NUL byte and a lone surrogate; RuntimeError covers a link loop before Python 3.13.
     """
     try:
-        return (root / named).resolve(strict=True) == Path(row_file)
+        return (root / named).resolve(strict=True) == Path(row_file) and os.path.samefile(root / named, row_file)
     except (OSError, RuntimeError, ValueError):
         return False
 

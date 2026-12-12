@@ -1550,12 +1550,16 @@ class ToolTests(unittest.TestCase):
         shutil.copy(self.row, decoy / 'rows.toml')
         (self.root / 'linked').symlink_to(decoy)
         (self.root / 'alias').symlink_to('missing/../nested')
+        (self.root / 'l0').symlink_to('nested')
+        for depth in range(1, 41):
+            (self.root / ('l%d' % depth)).symlink_to('l%d' % (depth - 1))
         # In order: another file, a path from the row folder, a link to a copy, a path outside the repository,
         # two paths that reach the row file only without the normal-form check, a NUL byte, a non-string,
-        # a lone surrogate, and a link that reaches the row folder only through a missing folder.
+        # a lone surrogate, a link that reaches the row folder only through a missing folder, and a chain
+        # of 41 links that the system refuses to open.
         for row_file in ('subject.txt', 'rows.toml', 'linked/rows.toml', str(decoy / 'rows.toml'),
                          './nested/rows.toml', 'other/../nested/rows.toml', 'nested/rows.toml\0', 1,
-                         '\ud800', 'alias/rows.toml'):
+                         '\ud800', 'alias/rows.toml', 'l40/rows.toml'):
             for name, options in (('pair file', self.freeze_pairs([entry], row_file=row_file)),
                                   ('adapt packet', self.freeze_adapt([entry], row_file=row_file))):
                 with self.subTest(row_file=row_file, name=name):
