@@ -103,10 +103,12 @@ On exhaustion, keep the plan and dependent slices pending. Report the blocker to
 The superior has two options:
 
 - **Authorize one planning recovery per distinct resolved finding, with at most two recoveries per scope.**
-  Identify each finding by its underlying blocker. The same blocker counts as one finding regardless of label or reviewer.
-  Count all prior used authorizations toward both limits, including those under Ship `1.22.24`.
   Before authorization, the superior must record the finding and the frozen amended plan SHA256 in the planning recovery record.
-  Cite evidence there showing how the frozen amendment resolves the blocker.
+  Describe the underlying failed condition in stable terms. Cite evidence for the condition and how the frozen amendment resolves it.
+  Before authorization, compare the condition with every used recovery record for the scope.
+  For Ship `1.22.24`, use the recorded blocker and resolution. Count all used recoveries toward both limits.
+  The same blocker counts as one finding regardless of label, reviewer, or plan digest.
+  Two used recoveries exhaust the scope even for a new finding.
   The authorization covers any required refutation followed by one fresh independent confirmation.
   Bind the authorization to the scope, amended plan SHA256, repository SHA, and evidence manifest SHA256 in the run record.
   Mark the authorization used in the separate planning recovery record before the first planning recovery dispatch.
