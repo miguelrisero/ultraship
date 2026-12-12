@@ -1,6 +1,6 @@
 # Agent roster
 
-Dispatch the scoped name. Leave the Agent `model` field unset. On an unavailable agent, dispatch the next entry in the chain and record it on the run board. A Sol seat that sends no message and starts no tool call for 10 minutes, with no tool call still running, is unavailable: stop it and dispatch the next entry in its chain. If all admitted writer or planner seats are unavailable, retain the task as pending and report the missing seat. A panel with a missing seat and no fallback is incomplete.
+Dispatch the scoped name. Leave the Agent `model` field unset. On an unavailable agent, dispatch the next entry in the chain and record it on the run board. An Astra or Sol seat that sends no message and starts no tool call for 10 minutes, with no tool call still running, is unavailable: stop it and dispatch the next entry in its chain. If all admitted writer or planner seats are unavailable, retain the task as pending and report the missing seat. A panel with a missing seat and no fallback is incomplete.
 
 ## Peak-window rule
 
@@ -8,24 +8,28 @@ Use the UTC time at dispatch. The peak window starts at 08:00Z and ends before 2
 
 | Role | In window | Outside window | Last fallback |
 |---|---|---|---|
-| Writer | `writer--sol`, `writer--opus` | `writer--opus`, `writer--sol` | [Neon writer](neon-seat.md#writer) |
-| Slice and verification reviewer | `reviewer--sol`, `reviewer--opus` | `reviewer--opus`, `reviewer--sol` | `reviewer--sonnet` |
-| Deep review and simplify | `reviewer--sol`, `reviewer--opus`, `reviewer--sonnet` | `reviewer--opus`, `reviewer--sonnet` | — |
-| Triage | `triage--sol`, `triage--opus` | `triage--opus`, `triage--sol` | `reviewer--sonnet` |
-| Planner (normal, important, and P0) | `planner--sol`, `planner--opus` | `planner--opus`, `planner--sol` | [Neon planner](neon-seat.md#roles) |
+| Writer | `writer--astra`, `writer--opus` | `writer--opus`, `writer--astra` | [Neon writer](neon-seat.md#writer) |
+| Slice and verification reviewer | `reviewer--astra`, `reviewer--opus` | `reviewer--opus`, `reviewer--astra` | `reviewer--sonnet` |
+| Deep review and simplify | `reviewer--astra`, `reviewer--opus`, `reviewer--sonnet` | `reviewer--opus`, `reviewer--sonnet` | — |
+| Triage | `triage--astra`, `triage--opus` | `triage--opus`, `triage--astra` | `reviewer--sonnet` |
+| Planner (normal, important, and P0) | `planner--astra`, `planner--opus` | `planner--opus`, `planner--astra` | [Neon planner](neon-seat.md#roles) |
 | Researcher | `researcher--luna`, `researcher--opus` | `researcher--opus`, `researcher--luna` | `researcher--sonnet` |
-| Driver | `ship:driver`, `driver--sol` | `ship:driver`, `driver--sol` | — |
+| Driver | `ship:driver`, `driver--astra` | `ship:driver`, `driver--astra` | — |
 | Chief | Launch with `claude-opus-5-5` | Launch with `claude-opus-5-5` | — |
-| Completion-gate review (exact pushed head before merge) | `reviewer--opus`, `reviewer--sol` | `reviewer--opus`, `reviewer--sol` | `reviewer--sonnet` |
+| Completion-gate review (exact pushed head before merge) | `reviewer--opus`, `reviewer--astra` | `reviewer--opus`, `reviewer--astra` | `reviewer--sonnet` |
 
 Give every triage seat, including `reviewer--sonnet`, the [Babysit triage contract](../../babysit/SKILL.md#one-round) with per-item dispositions.
-Use `reviewer--sol` for the completion-gate review only when `reviewer--opus` is unavailable.
-Use `driver--sol` only when `ship:driver` is unavailable.
+Resolve each seat's model from its agent definition. When you take a slice, verification, or completion-gate reviewer, or a billing and authorization verifier, from its chain, skip a seat whose resolved model is a contributor model that the [commit record](pipeline.md#commit-record) on the run board binds to a commit in the reviewed range. Keep the chain order for the eligible seats.
+Take the billing and authorization verifier from the chain `verifier--opus`, `verifier--astra`, `verifier--sonnet`. Hold the verification when a commit that the lane added to the reviewed range has a missing attribution in the commit record, or when no eligible registered verifier remains. Resume it when the commit record attributes every such commit and an eligible registered verifier is available.
+Use `reviewer--astra` for the completion-gate review only when `reviewer--opus` is unavailable or ineligible.
+Use `reviewer--luna` as the last fallback for both [important planning](pipeline.md#important-planning) rounds, after the refutation chain and after the verification reviewer chain.
+Use `driver--astra` only when `ship:driver` is unavailable.
 Use `planner--fable52`, `writer--fable52`, or `reviewer--fable52` only when the owner names Fable for that lane or brief.
+Use `driver--sol`, `planner--sol`, `reviewer--sol`, `triage--sol`, or `writer--sol` only when the owner names Sol for that lane or brief.
 Start batch work (benchmarks, mutation batteries, eval cells) only from 20:00Z to before 07:00Z, unless it blocks an owner topic due today.
 
 Try each seat once per attempt. Start a rework attempt with the chain for its dispatch time.
-If an owner-selected Fable seat is unavailable, use the applicable chain. Use the panel fallback below when Fable fills a panel seat.
+If an owner-selected Fable or Sol seat is unavailable, use the applicable chain. Use the panel fallback below when Fable fills a panel seat.
 
 ## Seat details
 
@@ -33,28 +37,33 @@ If an owner-selected Fable seat is unavailable, use the applicable chain. Use th
 |---|---|---|---|---|
 | `ship:planner--fable52` | `claude-fable-5-2` | xhigh | Planning | — |
 | `ship:planner--opus` | `claude-opus-5-5` | xhigh | Planning | — |
-| `ship:planner--sol` | `gpt-6.2-sol` | xhigh | Planning | — |
+| `ship:planner--astra` | `gpt-6.3-astra` | high | Planning | — |
+| `ship:planner--sol` | `gpt-6.2-sol` | xhigh | Planning when the owner names Sol | — |
 | `ship:writer--opus` | `claude-opus-5-5` | xhigh | Code | — |
-| `ship:writer--sol` | `gpt-6.2-sol` | xhigh | Code | — |
+| `ship:writer--astra` | `gpt-6.3-astra` | high | Code | — |
+| `ship:writer--sol` | `gpt-6.2-sol` | xhigh | Code when the owner names Sol | — |
 | `ship:writer--fable52` | `claude-fable-5-2` | high | Code | — |
 | `ship:driver` | `claude-opus-5-5` | xhigh | Lane ship tail | — |
-| `ship:driver--sol` | `gpt-6.2-sol` | xhigh | Driver fallback only | — |
-| `ship:reviewer--opus` | `claude-opus-5-5` | xhigh | Review, including the completion gate; light and high panels | `reviewer--sol`, then `reviewer--sonnet` |
-| `ship:reviewer--sol` | `gpt-6.2-sol` | xhigh | Review | `reviewer--sonnet` |
+| `ship:driver--astra` | `gpt-6.3-astra` | high | Driver fallback only | — |
+| `ship:driver--sol` | `gpt-6.2-sol` | xhigh | Driver when the owner names Sol | — |
+| `ship:reviewer--opus` | `claude-opus-5-5` | xhigh | Review, including the completion gate; light and high panels | `reviewer--astra`, then `reviewer--sonnet` |
+| `ship:reviewer--sol` | `gpt-6.2-sol` | xhigh | Review when the owner names Sol | `reviewer--sonnet` |
 | `ship:reviewer--opus-panel` | `claude-opus-5-5` | xhigh | Design and final panels (required seat) | `reviewer--astra` |
 | `ship:reviewer--fable52` | `claude-fable-5-2` | xhigh | Review or panel seat | `reviewer--opus-panel` |
-| `ship:reviewer--astra` | `gpt-6.2-astra` | xhigh | Plan refutation and all panels | `reviewer--sol`, then `reviewer--sonnet` |
-| `ship:reviewer--luna` | `gpt-6-luna` | medium | All panels | `reviewer--sonnet` |
+| `ship:reviewer--astra` | `gpt-6.3-astra` | high | Review, plan refutation, and all panels | `reviewer--sonnet` |
+| `ship:reviewer--luna` | `gpt-6-luna` | medium | All panels; last fallback for both important planning rounds | `reviewer--sonnet` |
 | `ship:reviewer--sonnet` | `claude-sonnet-5-5` | high | Review | — |
 | `ship:triage--opus` | `claude-opus-5-5` | xhigh | Babysit triage | — |
-| `ship:triage--sol` | `gpt-6.2-sol` | xhigh | Babysit triage | — |
+| `ship:triage--astra` | `gpt-6.3-astra` | high | Babysit triage | — |
+| `ship:triage--sol` | `gpt-6.2-sol` | xhigh | Babysit triage when the owner names Sol | — |
 | `ship:researcher--opus` | `claude-opus-5-5` | xhigh | Research | — |
 | `ship:researcher--luna` | `gpt-6-luna` | medium | Research | — |
 | `ship:researcher--sonnet` | `claude-sonnet-5-5` | high | Research | — |
-| `ship:verifier--opus` | `claude-opus-5-5` | xhigh | Billing and authorization | `verifier--astra` |
-| `ship:verifier--astra` | `gpt-6.2-astra` | xhigh | Billing and authorization | — |
+| `ship:verifier--opus` | `claude-opus-5-5` | xhigh | Billing and authorization | `verifier--astra`, then `verifier--sonnet` |
+| `ship:verifier--astra` | `gpt-6.3-astra` | high | Billing and authorization | `verifier--sonnet` |
+| `ship:verifier--sonnet` | `claude-sonnet-5-5` | high | Billing and authorization | — |
 
-Use `reviewer--astra` for plan refutation. Apply its fallback chain from the table if the seat is unavailable.
+Use `reviewer--astra` for plan refutation. Apply its fallback chain from the table if the seat is unavailable or the [important planning](pipeline.md#important-planning) seat rules skip it, for example when `planner--astra` wrote the plan.
 Opus agents never run at effort max. Keep the [Neon seat limits](neon-seat.md).
 
 ## Panel seats

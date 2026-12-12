@@ -9,11 +9,11 @@ Chief reports on transitions and deadlines. Chief tracks each ticket until the c
 ```
 
 Apply the [chief session model check](skills/run/SKILL.md#chief) before chief work. Chief needs the `ship` plugin.
-Upgrade Chief to `1.8.9` and Ship to `1.15.58` together before using these routes.
+Upgrade Chief and Ship together, from the same marketplace release, before using these routes.
 Start a fresh session with both plugins loaded.
 
 Use the [Ship roster rule](../ship/skills/ship/references/roster.md#peak-window-rule) for planning, code, research, and lane drivers.
-Drivers run `/ship:ship light` for the lane. Billing and authorization verification uses `ship:verifier--opus`.
+Drivers run `/ship:ship light` for the lane. Billing and authorization verification uses the Ship roster verifier chain, which starts with `ship:verifier--opus`.
 
 - Lanes: no cap; when cap risk is flagged, the recovery rules apply ([`skills/run/SKILL.md`](skills/run/SKILL.md)).
 - Board and recovery: [`skills/run/references/state.md`](skills/run/references/state.md).

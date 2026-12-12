@@ -110,6 +110,7 @@ The review gives zero authority for implementation or publication.
 Start every writer brief with `You may always` and `Only the owner` from the loaded writer definition. Keep the exact brief scope and its prohibitions.
 Copy the [flaky guard lock rule](ci-and-locks.md#flaky-guard-lock) into every writer brief that can run the flaky-pattern guard.
 Apply [Loaded instructions and refusals](owner-decisions.md#loaded-instructions-and-refusals).
+Keep the [commit record](#commit-record) for every writer you dispatch and every commit the lane adds.
 
 For each slice, in order:
 
@@ -117,6 +118,24 @@ For each slice, in order:
 2. Confirm the tests pass on the writer's head. When the brief bans local test execution, the writer runs no tests and CI or the coordinator's gated run proves them instead.
 3. Dispatch a slice reviewer from the [roster rule](roster.md#peak-window-rule) on the diff at that SHA.
 4. Send real P0 and P1 findings to the slice's writer under the [writer continuation rule](../SKILL.md#roles). Commit the fixed slice.
+
+### Commit record
+
+Keep one commit record on the run board for the lane. It covers every commit that the lane adds to the branch, from writers, the Neon writer and the driver. Ship and Chief read this same record.
+
+1. At each writer dispatch, record the dispatched seat, its agent ID, and its resolved model from the seat's agent definition. A continued writer keeps its entry.
+2. Bind each lane-added commit SHA to the resolved model of every contributor of content in that commit:
+   - A dispatched writer: the model of its dispatch entry.
+   - A [Neon writer](neon-seat.md#writer) run: `gemini-4-neon-xhigh`. Add the driver's model when the driver also changes content in that commit.
+   - The driver: its own resolved model for every commit in which it adds or changes content.
+   - A merge with conflict resolution or other original content: the model of each contributor of that content.
+3. Record a commit as integration-only, with no model, only with proof that it adds no content. Proof is one of these tree ID matches:
+   - The commit's tree ID equals the tree ID of its first parent.
+   - The commit merges the base branch cleanly: its tree ID equals the tree ID of a clean automatic merge of its parents.
+4. Bind the commit SHAs before you dispatch any review or verification of those commits.
+
+A lane-added commit with no entry, or with an entry whose attribution or proof is not verified, has a missing attribution.
+The [roster rule](roster.md#peak-window-rule) and Chief verification read this record to skip a reviewer or verifier with a contributor's model.
 
 ## 4. High panel
 
@@ -148,6 +167,7 @@ Apply the [writer brief rules](#3-slices) to every writer dispatched here.
    Fetch `main` from `origin`. Record the fetched commit SHA before the merge and tests.
    Merge that commit into the feature branch. Match it to the sole `MERGE_HEAD` during conflict resolution.
    Resolve conflicts and rerun the affected tests that the brief admits.
+   Add the merge commit to the [commit record](#commit-record).
    Require an empty `refs/replace` namespace when collecting evidence.
 2. Record the feature head SHA and the fetched base SHA used for that head. Reuse the recorded base if this round needs no merge.
    If the branch has no base record, use step 1 to establish one and run the applicable checks.

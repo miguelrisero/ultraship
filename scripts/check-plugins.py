@@ -8,7 +8,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = {
-    'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-luna',
+    'gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-luna',
     'claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5',
     'inherit',
 }
@@ -59,6 +59,8 @@ def inspect_text(text, path):
             errors.append('opus agents run at xhigh, never max')
         if fields.get('model') == 'gpt-6.2-sol' and fields.get('effort') != 'xhigh':
             errors.append('gpt-6.2-sol agents require explicit xhigh effort')
+        if fields.get('model') == 'gpt-6.3-astra' and fields.get('effort') != 'high':
+            errors.append('gpt-6.3-astra agents require explicit high effort')
         if fields['name'].startswith('writer--') and 'Agent' not in fields.get('disallowedTools', ''):
             errors.append('writers must disallow Agent')
     if '${SKILL_DIR}' in text:
@@ -147,6 +149,11 @@ def self_test():
     assert not inspect_text(sol.replace('model:', 'effort: xhigh\nmodel:'), Path('agents/test.md'))
     for effort in EFFORTS - {'xhigh'}:
         assert inspect_text(sol.replace('model:', f'effort: {effort}\nmodel:'), Path('agents/test.md')) == ['gpt-6.2-sol agents require explicit xhigh effort']
+    astra = text.replace('gpt-6.2-astra', 'gpt-6.3-astra')
+    assert inspect_text(astra, Path('agents/test.md')) == ['gpt-6.3-astra agents require explicit high effort']
+    assert not inspect_text(astra.replace('model:', 'effort: high\nmodel:'), Path('agents/test.md'))
+    for effort in EFFORTS - {'high'}:
+        assert inspect_text(astra.replace('model:', f'effort: {effort}\nmodel:'), Path('agents/test.md')) == ['gpt-6.3-astra agents require explicit high effort']
     assert inspect_text('prefix\n' + text, Path('SKILL.md'))
     assert frontmatter('---\nname: test\ndescription: >\n  A narrow\n  trigger.\n---\n')['description'] == 'A narrow trigger.'
     assert version_error('1.0.1', '1.0.0')

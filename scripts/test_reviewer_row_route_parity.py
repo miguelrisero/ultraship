@@ -17,9 +17,10 @@ def body(name):
 class AgentBodyTests(unittest.TestCase):
     def test_agent_families_use_their_shared_reference(self):
         for reference, agents in (
-            ('writer', ('writer--sol', 'writer--opus', 'writer--fable52')),
-            ('triage', ('triage--sol', 'triage--opus')),
-            ('reviewer', ('reviewer--sol', 'reviewer--opus', 'reviewer--astra')),
+            ('writer', ('writer--astra', 'writer--sol', 'writer--opus', 'writer--fable52')),
+            ('triage', ('triage--astra', 'triage--sol', 'triage--opus')),
+            ('reviewer', ('reviewer--astra', 'reviewer--sol', 'reviewer--opus')),
+            ('planner', ('planner--astra', 'planner--sol', 'planner--opus', 'planner--fable52')),
             ('panel-reviewer', ('reviewer--luna', 'reviewer--fable52', 'reviewer--opus-panel')),
         ):
             with self.subTest(reference=reference):
@@ -36,7 +37,22 @@ class AgentBodyTests(unittest.TestCase):
     def test_astra_keeps_read_only_tools_and_effort(self):
         fields = checks.frontmatter((AGENTS / 'reviewer--astra.md').read_text())
         self.assertEqual(fields['tools'], 'Read, Grep, Glob, LSP, WebFetch, WebSearch')
-        self.assertEqual(fields['effort'], 'xhigh')
+        self.assertEqual(fields['effort'], 'high')
+        for role in ('driver', 'planner', 'reviewer', 'triage', 'verifier', 'writer'):
+            with self.subTest(role=role):
+                seat = f'{role}--astra'
+                fields = checks.frontmatter((AGENTS / (seat + '.md')).read_text())
+                self.assertTrue(fields['name'].startswith(role + '--'))
+                self.assertEqual((fields['name'], fields['model'], fields['effort']), (seat, 'gpt-6.3-astra', 'high'))
+                if role in ('reviewer', 'triage', 'verifier'):
+                    self.assertEqual(fields['tools'], 'Read, Grep, Glob, LSP, WebFetch, WebSearch')
+                if role == 'planner':
+                    self.assertEqual(fields['tools'], checks.frontmatter((AGENTS / 'planner--opus.md').read_text())['tools'])
+                if role == 'writer':
+                    self.assertEqual(fields['disallowedTools'], 'Agent')
+                if role == 'driver':
+                    self.assertNotIn('tools', fields)
+                    self.assertEqual(body('driver--astra.md'), body('driver--sol.md'))
 
 
 if __name__ == '__main__':
