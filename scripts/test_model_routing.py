@@ -218,6 +218,31 @@ class ImportantPlanningContractTests(unittest.TestCase):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, rule)
 
+    def test_owner_decision_resumes_only_ordinary_review_once_per_scope(self):
+        rule = self.gate.partition('**Owner-decision resumption.**')[2].partition('\n\n')[0]
+        for requirement in (
+            'Resume ordinary review once per existing planning scope, even after all three allowances run out.',
+            'Require a verified owner decision that resolves the sole blocking finding.',
+            '[verification and replay rules](owner-decisions.md#consume-and-finish)',
+            'Freeze the event ID, event hash and blocking finding. '
+            'Bind them to the scope, frozen plan SHA256, repository SHA and evidence manifest SHA256.',
+            "Apply the assigned driver's sole custody and handoff rules below to the claim and dispatch.",
+            "Before the first dispatch, the driver claims the resumption in the scope's authoritative planning recovery record "
+            'as one indivisible step:\n'
+            'Verify eligibility, sole custody, all bindings and zero prior resumptions for this scope.\n'
+            'Only if all checks pass, record the bound use there. Otherwise hold dispatch.',
+            'Recheck all bindings before each dispatch, verdict acceptance and dependent work.',
+            'Preserve the use across failure, handoff, session recovery and scope renaming.',
+            'Leave automatic rework, planning recovery and test-only allowances unchanged.',
+            'The event opens review only. Require both ordinary independent rounds to qualify before dependent work. '
+            'Keep every separate action and scope gate.',
+            'Exclude raw owner-event material from reviewer briefs and readable files unless it qualifies as '
+            'authorized frozen plan evidence above.',
+            'Keep refutation findings and dispositions out of confirmation even then.',
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertIn(requirement, rule)
+
     def test_test_only_confirmation_requires_a_verified_amendment_and_a_separate_claim(self):
         rule = self.gate.partition('**Test-only confirmation.**')[2].partition('On exhaustion,')[0]
         for requirement in (
@@ -256,9 +281,9 @@ class ImportantPlanningContractTests(unittest.TestCase):
         self.assertRegex(self.gate, r'(?s)Allow one automatic rework attempt per planning scope after the initial attempt\..*'
                                     r'Persist the automatic rework count in the run record before starting the automatic attempt\..*'
                                     r'On exhaustion, keep the plan and dependent slices pending '
-                                    r'unless test-only confirmation qualifies and passes\.')
-        self.assertIn('Apply this limit to every return to planning or refutation except superior-authorized planning recovery '
-                      'and test-only confirmation below.', self.gate)
+                                    r'unless test-only confirmation or owner-decision resumption qualifies and passes\.')
+        self.assertIn('Apply this limit to every return to planning or refutation except superior-authorized planning recovery, '
+                      'owner-decision resumption and test-only confirmation below.', self.gate)
         self.assertIn("Record each amendment author's model in the run record. "
                       'Treat each as a plan author for both review rounds', self.gate)
         recovery = self.gate.partition('On exhaustion,')[2]

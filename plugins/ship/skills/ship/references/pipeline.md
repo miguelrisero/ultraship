@@ -106,10 +106,23 @@ Keep unresolved material contradictions pending regardless of severity, even aft
 Dispatch dependent work only after both rounds qualify, all material contradictions clear, and every separate action gate passes.
 
 Allow one automatic rework attempt per planning scope after the initial attempt.
-Apply this limit to every return to planning or refutation except superior-authorized planning recovery and test-only confirmation below.
+Apply this limit to every return to planning or refutation except superior-authorized planning recovery, owner-decision resumption and test-only confirmation below.
 This includes returns after a failed confirmation or an evidence change.
 Persist the automatic rework count in the run record before starting the automatic attempt.
 Repeat both rounds for every plan or evidence change after confirmation except the verified test-only amendment below.
+
+**Owner-decision resumption.** Resume ordinary review once per existing planning scope, even after all three allowances run out.
+Require a verified owner decision that resolves the sole blocking finding. Apply the [verification and replay rules](owner-decisions.md#consume-and-finish).
+Freeze the event ID, event hash and blocking finding. Bind them to the scope, frozen plan SHA256, repository SHA and evidence manifest SHA256.
+Apply the assigned driver's sole custody and handoff rules below to the claim and dispatch.
+Before the first dispatch, the driver claims the resumption in the scope's authoritative planning recovery record as one indivisible step:
+Verify eligibility, sole custody, all bindings and zero prior resumptions for this scope.
+Only if all checks pass, record the bound use there. Otherwise hold dispatch.
+Recheck all bindings before each dispatch, verdict acceptance and dependent work.
+Preserve the use across failure, handoff, session recovery and scope renaming. Leave automatic rework, planning recovery and test-only allowances unchanged.
+The event opens review only. Require both ordinary independent rounds to qualify before dependent work. Keep every separate action and scope gate.
+Exclude raw owner-event material from reviewer briefs and readable files unless it qualifies as authorized frozen plan evidence above.
+Keep refutation findings and dispositions out of confirmation even then.
 
 **Test-only confirmation.** Allow one fresh independent confirmation per scope only when both rounds would otherwise repeat.
 This option remains available after exhaustion of the automatic attempt and both planning recoveries. It neither consumes nor resets those allowances.
@@ -135,7 +148,7 @@ This option remains available after exhaustion of the automatic attempt and both
    Count the baseline refutation only with the verified diff. Require a passing confirmation for the exact amended plan.
    Hold dispatch and dependent work on failure, stale evidence, uncertain custody or an unverified claim. Keep every separate action gate.
 
-On exhaustion, keep the plan and dependent slices pending unless test-only confirmation qualifies and passes. Report the blocker to the superior.
+On exhaustion, keep the plan and dependent slices pending unless test-only confirmation or owner-decision resumption qualifies and passes. Report the blocker to the superior.
 The superior has two options for ordinary recovery:
 
 - **Authorize one planning recovery per distinct resolved finding, with at most two recoveries per scope.**
