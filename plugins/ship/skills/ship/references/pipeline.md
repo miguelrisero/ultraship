@@ -1,6 +1,6 @@
 # Ship pipeline
 
-Light mode runs steps 1, 3, 5, 7, 9, 10, and 12.
+See [Arguments](../SKILL.md#arguments).
 Apply the [important planning gate](#important-planning) in either mode when its scope applies.
 In either mode, before build, state the CI cost of each CI check, gate or pinned file the work adds, as the [planner's return list](../../../references/planner.md) defines it.
 Remove each addition with no failure that only it catches. Do this before the plan freezes, or before step 3 in light mode.

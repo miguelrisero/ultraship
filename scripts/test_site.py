@@ -254,7 +254,13 @@ class RouteTests(unittest.TestCase):
                         definition = (SHIP / 'references/driver.md').read_text()
                     self.assertIn('ship:ship', definition)
                     self.assertIn('inline with the lane contract', definition)
-                    self.assertIn('Refuse dispatch without the bound site record and digest.', definition)
+                    if mode == 'driver':
+                        self.assertIn('See [Run the lane](../references/driver.md#run-the-lane).', definition)
+                        definition = (SHIP / 'references/driver.md').read_text()
+                    lane = definition.split('## Run the lane\n', 1)[1].split('\n## ', 1)[0]
+                    self.assertIn('Apply the [site binding](../skills/ship/references/owner-decisions.md#site-binding) '
+                                  'through inline Ship.', lane)
+                    self.assertIn('Refuse dispatch without the bound site record and digest.', lane)
                 elif skill == 'ship':
                     self.assertIn('Skip discovery for help and goal printing.', text)
                 elif skill == 'panel':

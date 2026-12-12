@@ -147,18 +147,21 @@ class ExplicitFeaturePushTests(unittest.TestCase):
         self.assertIn("python3 -m unittest discover -s scripts -p 'test_*.py' -v", workflow)
 
     def test_both_drivers_use_the_shared_preflight_without_writer_authority(self):
+        pipeline = (ROOT / 'plugins/ship/skills/ship/references/pipeline.md').read_text()
+        push = pipeline.split('## 9. Push and PR\n', 1)[1].split('\n## ', 1)[0]
         for name in ('agents/driver.md', 'references/driver.md'):
             with self.subTest(driver=name):
                 text = (ROOT / 'plugins/ship' / name).read_text()
-                for requirement in (
-                    'Before every authorized feature push',
-                    '../skills/ship/references/pipeline.md#9-push-and-pr',
-                    'resolved destination preflight',
-                    'including retries and later pushes',
-                    'Writers prepare evidence only',
-                    'writers retain zero push authority, including push dry-runs',
-                ):
-                    self.assertIn(requirement, text)
+                self.assertIn('See [9. Push and PR](../skills/ship/references/pipeline.md#9-push-and-pr).', text)
+        for requirement in (
+            'Before every authorized feature push',
+            'resolved destination preflight',
+            'including retries and later pushes',
+            'Writers prepare repository, branch, and command evidence only',
+            'the authorized driver executes the preflight and push',
+            'writers retain zero push authority, including push dry-runs',
+        ):
+            self.assertIn(requirement, push)
         text = (ROOT / 'plugins/ship/references/writer.md').read_text()
         self.assertIn('Never push, run `/merge` or `gh pr merge`, deploy, publish, or release.', text)
 
