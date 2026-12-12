@@ -259,7 +259,7 @@ class ImportantPlanningContractTests(unittest.TestCase):
         self.assertNotIn('Two used recoveries exhaust planning recovery for the scope even for a new finding.', self.gate)
 
     def test_narrow_scope(self):
-        self.assertIn('**Narrow the scope.**', self.gate)
+        self.assertIn('**Narrow the scope.** Start a new planning scope only when the superior removes the blocked work and its dependent slices.', self.gate)
 
     def test_design_panel_routing(self):
         self.assertIn('Run `ship:panel design` on the frozen plan', self.ordinary)
