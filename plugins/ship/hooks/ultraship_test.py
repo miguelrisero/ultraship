@@ -261,7 +261,7 @@ class ShipPackagingTests(unittest.TestCase):
         marketplace = json.loads((ship.parents[1] / '.claude-plugin/marketplace.json').read_text())
         entry, = [item for item in marketplace['plugins'] if item['name'] == 'ship']
         self.assertEqual(manifest['version'], entry['version'])
-        self.assertEqual(manifest['version'], '1.23.4')
+        self.assertEqual(manifest['version'], '1.23.5')
         self.assertEqual((marketplace['name'], manifest['name'], entry['source']),
                          ('ultraship', 'ship', './plugins/ship'))
         self.assertEqual(manifest['repository'], 'https://github.com/miguelrisero/ultraship')
@@ -1814,7 +1814,7 @@ class OwnerDataGuardTests(unittest.TestCase):
                 with self.subTest(command=command, caller=caller):
                     self.assertNotEqual(self.decision(command, cwd, caller).get('permissionDecision'), 'deny')
 
-    broken_writes = ('echo x > {p}', 'truncate -s 0 {p}', 'mv {p} /tmp/x', 'rm {p}')
+    broken_writes = ('echo x > {p}', 'truncate -s 0 {p}', 'mv {p} /tmp/x', 'mv a {p}', 'rm {p}')
 
     def assert_parse_failure(self, target, expected, cwd=None):
         for form in self.broken_writes:
@@ -1827,12 +1827,23 @@ class OwnerDataGuardTests(unittest.TestCase):
     def test_cache_only_parse_failure(self):
         for home in ('~', '$HOME', '${HOME}', self.home):
             self.assert_parse_failure(f'{home}/.claude/plugins/cache/x', None)
-        self.assert_parse_failure('.claude/plugins/cache/x', None, self.home)
+        self.assert_parse_failure('.claude/plugins/cache/x', self.rule, self.home)
         self.assert_parse_failure(f'{self.home}/.claude/plugins/cache', None)
         self.assert_parse_failure(f'`{self.home}/.claude/plugins/cache/x`', None)
         self.assert_parse_failure(f'`{self.home}/.claude/plugins/cache/x`.', None)
         self.assert_parse_failure('~/.claude/plugins/cache/`echo x`', self.rule)
         self.assert_parse_failure('~/.claude/plugins/cache/x; cat "$HOME/.claude/plugins/cache/y"', None)
+
+    def test_parse_failure_from_inside_cache(self):
+        cache = self.home / '.claude/plugins/cache'
+        cwd = cache / 'work'
+        cwd.mkdir(parents=True)
+        project = self.home / '.claude/projects/x'
+        for target in (f'--target-directory={project}', f'--output={project}', f'-o{project}',
+                       '~root/.claude/projects/x', '~-/.claude/projects/x', '~+/.claude/projects/x',
+                       '.claude/plugins/cache/x'):
+            self.assert_parse_failure(target, self.rule, cwd)
+        self.assert_parse_failure(f'--file={cache}/x', None, cwd)
 
     def test_other_config_parse_failure(self):
         cache = self.home / '.claude/plugins/cache'

@@ -1263,6 +1263,7 @@ def owner_data_cache_only(command, cwd):
         if not owner_data_mentioned(word):
             continue
         word = re.sub(r'^[A-Za-z_]\w*=', '', word)
+        word = re.sub(r'^-{1,2}[A-Za-z][\w-]*=', '', word)
         if word and word[0] in "'\"" and word.endswith(word[0]):
             word = word[1:-1]
         # A complete literal between backticks has its own boundaries, including next to punctuation.
@@ -1276,10 +1277,8 @@ def owner_data_cache_only(command, cwd):
             word = os.path.join(home, rest)
         if re.search(r'''[\s'"`\\$*?\[\]{}]''', word) or '..' in word.split('/'):
             return False
-        if not os.path.isabs(word):
-            if not cwd or re.search(r'\b(?:cd|pushd)\b', command):
-                return False
-            word = os.path.join(cwd, word)
+        if not word.startswith('/'):
+            return False
         if any(not (path + '/').startswith(cache + '/') for path in (os.path.abspath(word), os.path.realpath(word))):
             return False
         found = True
