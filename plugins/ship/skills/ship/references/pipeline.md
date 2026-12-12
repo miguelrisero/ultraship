@@ -82,14 +82,16 @@ Use a new agent for each replacement. Require each verdict to name the reviewed 
 
 **Pass rule.** Pass the exact final plan only with zero P0 and zero P1 findings and a recorded disposition for each P2 and P3 finding.
 Use the [shared reviewer severity scale](../../../references/panel-reviewer.md). Record each disposition on the run board as fixed, ticketed, or a named follow-up.
-An implementation requirement is a finding that asks only for code or test results that cannot exist before implementation.
+An implementation requirement is a confirmation finding that asks only for code or test results that cannot exist before implementation.
 It qualifies only when the final plan already names the slice and check that produce them. The confirmer verifies each classification.
+Keep each unverified classification at its reported severity.
 A confirmed implementation requirement does not count toward the pass thresholds.
 Record each implementation requirement verbatim on the run board. Carry it into each dependent slice brief and the [completion-gate](../SKILL.md#completion-gate) review brief.
 The completion-gate review reports each requirement as met or unmet. Each unmet or unreported requirement is a P1 finding at that head.
 
 Recompute the plan, manifest, and snapshot digests before each review or dependent dispatch and before accepting each verdict.
 Keep the plan and dependent work pending on missing, unreadable, or mismatched evidence or plan digests.
+Keep them pending when a verdict's reviewed repository SHA, plan SHA256, or manifest SHA256 differs from the frozen identity.
 Keep them pending on a missing, incomplete, or stale round, or on an unresolved material contradiction.
 
 **Rework rule.** Give each blocking finding one fix round. Amend and freeze the plan.
