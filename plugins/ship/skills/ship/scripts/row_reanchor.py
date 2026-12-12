@@ -380,29 +380,33 @@ def frozen_bytes(path, digest, name):
     return data
 
 
-def frozen_rows(path, digest, row_file, row_id, name):
+def frozen_rows(path, digest, row_file, root, row_id, name):
+    """The packet names the row file by the `--row-file` path or by a repository-relative path to the same real file."""
     value = json.loads(frozen_bytes(path, digest, name).decode('utf-8'),
                        object_pairs_hook=lambda pairs: unique_keys(pairs, name))
-    require(isinstance(value, dict) and value.get('row_file') == row_file and isinstance(value.get('rows'), list),
+    named = value.get('row_file') if isinstance(value, dict) else None
+    require(isinstance(value, dict) and isinstance(value.get('rows'), list)
+            and (named == row_file or isinstance(named, str) and repository_path(named) and '\0' not in named
+                 and os.path.realpath(root / named) == os.path.realpath(row_file)),
             name + ' must name this row file')
     return value, [entry for entry in value['rows'] if isinstance(entry, dict) and entry.get('id') == row_id]
 
 
-def exact_pair(path, digest, row_file, row_id):
+def exact_pair(path, digest, row_file, root, row_id):
     """Read the frozen head pair for one row."""
-    _, entries = frozen_rows(path, digest, row_file, row_id, 'pair file')
+    _, entries = frozen_rows(path, digest, row_file, root, row_id, 'pair file')
     require(len(entries) == 1 and entries[0].keys() == {'id', 'old', 'new'}
             and isinstance(entries[0]['old'], str) and isinstance(entries[0]['new'], str),
             'pair file must hold one id, old and new entry for the row')
     return entries[0]['old'], entries[0]['new']
 
 
-def adapt_packet(path, digest, row_file, row_id):
+def adapt_packet(path, digest, row_file, root, row_id):
     """Read the CoC-approved fields for one row and verify the frozen decision and the optional frozen review.
 
     The optional `head` (the decided head) and `tests` (the designated test files) let the decision outlive main merges.
     """
-    value, entries = frozen_rows(path, digest, row_file, row_id, 'adapt packet')
+    value, entries = frozen_rows(path, digest, row_file, root, row_id, 'adapt packet')
     decision, review = value.get('decision'), value.get('review')
     require(value.keys() - {'review', 'head', 'tests'} == {'row_file', 'decision', 'rows'}
             and ('head' in value) == ('tests' in value)
@@ -675,7 +679,7 @@ def run(args):
         restored_text = blob('read restoration row blob', restoration, relative).decode('utf-8')
         restoration_fields = {'restoration': restoration, 'restoration_parent': restoration_parent,
                               **restoration_check(base_text, start_text, restored_text, args.row_id)}
-    adapt = None if adapt_digest is None else adapt_packet(args.adapt, adapt_digest, args.row_file, args.row_id)
+    adapt = None if adapt_digest is None else adapt_packet(args.adapt, adapt_digest, args.row_file, root, args.row_id)
     written = ('old', 'new') if adapt is None else tuple(adapt[0])
     base_values, base_fields, base_extent = row_statements(base_text, args.row_id, adapt is not None)
     head_values, head_fields, _ = row_statements(text, args.row_id, adapt is not None)
@@ -698,7 +702,7 @@ def run(args):
     digest = getattr(args, 'pairs_sha256', None)
     require((getattr(args, 'pairs', None) is None) == (digest is None), 'pair file and its SHA-256 go together')
     if adapt is None:
-        pair = None if digest is None else exact_pair(args.pairs, digest, args.row_file, args.row_id)
+        pair = None if digest is None else exact_pair(args.pairs, digest, args.row_file, root, args.row_id)
         old, new, count = derive(base_values['old'], base_values['new'], base, head, pair)
         values, expect, unchanged = {'old': old, 'new': new}, head_values.get('expect', 1), True
     else:
