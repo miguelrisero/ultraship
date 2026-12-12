@@ -53,7 +53,7 @@ def valid_record(record):
                     for org in orgs)
             and record['merge.method'] in ('ready', 'queue')
             and all(isinstance(record[k], str) and re.fullmatch(r'(?!-)[A-Za-z0-9@._:/+=-]{0,512}', record[k])
-                    and not re.search(r'://[^/]*@', record[k]) for k in ('review.bot', 'tracker')))
+                    and not re.search(r'//[^/]*@', record[k]) for k in ('review.bot', 'tracker')))
 
 
 def require_binding(bound, candidate):

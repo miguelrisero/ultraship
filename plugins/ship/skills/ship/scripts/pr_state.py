@@ -59,6 +59,7 @@ query PrState($owner: String!, $repo: String!, $number: Int!) {
       baseRefOid
       mergeable
       mergeStateStatus
+      reviewDecision
       mergedAt
       mergeCommit { oid }
       timelineItems(itemTypes: [READY_FOR_REVIEW_EVENT], last: 1) {
@@ -249,7 +250,7 @@ def normalize(pr, source, polled_at, rate_limit):
     return {
         'source': source, 'polled_at': polled_at, 'url': pr['url'], 'number': pr['number'], 'state': pr['state'],
         'isDraft': pr['isDraft'], 'headRefOid': pr['headRefOid'], 'baseRefName': pr['baseRefName'],
-        'baseRefOid': pr.get('baseRefOid'),
+        'baseRefOid': pr.get('baseRefOid'), 'reviewDecision': pr.get('reviewDecision'),
         'mergeable': pr['mergeable'], 'mergeStateStatus': pr['mergeStateStatus'], 'mergedAt': pr['mergedAt'],
         'mergeCommitOid': (pr['mergeCommit'] or {}).get('oid'),
         'readyAt': ready[-1]['createdAt'] if ready else None,
@@ -956,6 +957,9 @@ def ready(board_path):
     """Return the maintainer handoff or raise ReadError (4/75). See pr-state.md for the board and live inputs."""
     try:
         site = load_site()
+    except Exception:
+        raise ReadError(HARD, 'Hold: cannot load the site reader') from None
+    try:
         board = json.loads(Path(board_path).read_text(encoding='utf-8'), object_pairs_hook=site.unique_fields)
         if board.keys() != {'binding', 'repository', 'url', 'number', 'head', 'base', 'required', 'facts', 'blocker'}:
             raise ReadError(HARD, 'Hold: incomplete or unknown board fields')
@@ -981,7 +985,8 @@ def ready(board_path):
         column = ('MERGEABLE', 'CONFLICTING', 'UNKNOWN').index(live['mergeable'])
         outcome = MERGE_STATES[live['mergeStateStatus']][column]
         if not (outcome == 'accept' and board['blocker'] == 'none'
-                or outcome == 'approval' and board['blocker'] == 'maintainer-approval'):
+                or outcome == 'approval' and board['blocker'] == 'maintainer-approval'
+                and live['reviewDecision'] == 'REVIEW_REQUIRED'):
             raise ReadError(HARD, 'Hold: verify mergeability and the sole blocker')
         site.require_binding(bound, site.discover())
         return f'pull request ready\n{reference}\n{board["head"]}\nThe customer maintainer merges this pull request.'
@@ -1104,7 +1109,7 @@ def main(argv):
             and re.fullmatch(r'[0-9]+(\.[0-9]+)?', argv[-1])):
         argv, since = argv[:-2], float(argv[-1])
     try:
-        if argv[1:2] == ['ready'] and len(argv) == 3:
+        if argv[1:2] == ['ready'] and len(argv) == 3 and not argv[2].startswith('--'):
             print(ready(argv[2]))
         elif (argv[1:2] == ['snapshot'] and len(argv) in (3, 5)
                 and (len(argv) == 3 or argv[3] == '--cache-since' and re.fullmatch(r'[0-9]+(\.[0-9]+)?', argv[4]))):

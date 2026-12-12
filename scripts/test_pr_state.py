@@ -306,6 +306,8 @@ class PrStateTests(unittest.TestCase):
         answer = copy.deepcopy(RECORDED)
         pr = answer['data']['repository']['pullRequest']
         pr.update(isDraft=False, mergeable='MERGEABLE', mergeStateStatus=status)
+        if status == 'BLOCKED':
+            pr['reviewDecision'] = 'REVIEW_REQUIRED'
         return board, answer
 
     def run_ready(self, board, answer, *, candidate=None, expect=4):
@@ -342,6 +344,33 @@ class PrStateTests(unittest.TestCase):
         for status, blocker in (('CLEAN', 'maintainer-approval'), ('BLOCKED', 'none'), ('BLOCKED', 'unknown')):
             board, answer = self.ready_case(status)
             self.run_ready(dict(board, blocker=blocker), answer)
+
+    def test_ready_requires_live_confirmation_of_the_approval_blocker(self):
+        board, answer = self.ready_case('BLOCKED')
+        self.run_ready(board, answer, expect=0)
+        self.assertIn('reviewDecision', pr_state.QUERY.split())
+        pr = answer['data']['repository']['pullRequest']
+        del pr['reviewDecision']
+        self.run_ready(board, answer).assert_not_called()
+        for decision in (None, 'APPROVED', 'CHANGES_REQUESTED', 'unknown'):
+            with self.subTest(decision=decision):
+                pr['reviewDecision'] = decision
+                self.run_ready(board, answer).assert_not_called()
+
+    def test_ready_holds_on_unexpected_site_loader_failure(self):
+        with patch.object(pr_state, 'load_site', side_effect=RuntimeError('private diagnostic')):
+            self.assertEqual(self.run_main('ready', 'board.json'),
+                             (4, '', 'pr_state.py: Hold: cannot load the site reader\n'))
+        self.assertEqual(self.gh_calls(), [])
+
+    def test_ready_refuses_cache_options_before_loading_the_board(self):
+        with patch.object(pr_state, 'ready') as ready:
+            for args in (('--cache-since',), ('--cache-since=0',), ('board.json', '--cache-since', '0')):
+                with self.subTest(args=args):
+                    code, out, err = self.run_main('ready', *args)
+                    self.assertEqual((code, out), (64, ''))
+                    self.assertIn('usage:', err)
+            ready.assert_not_called()
 
     def test_ready_requires_each_board_condition_at_the_pushed_head_even_for_approval(self):
         board, answer = self.ready_case('BLOCKED')

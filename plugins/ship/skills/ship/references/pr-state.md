@@ -57,7 +57,9 @@ Only `integration`, `planning`, `protected_review` and `browser` permit `result:
 The URL, number, head and base must match. The PR must be open, outside draft, with empty merge fields and zero unresolved threads.
 The live rollup must succeed. Required reports must match the verified set and pass the existing success or skip rule.
 `MERGE_STATES` in `pr_state.py` defines every pair. Only `MERGEABLE` with `CLEAN` or verified approval-only `BLOCKED` qualifies.
+For `BLOCKED`, the board must identify `maintainer-approval` as the sole blocker. The live GitHub response must also report `reviewDecision=REVIEW_REQUIRED`.
 The command repeats the bundled site discovery immediately before handoff and checks the entire binding.
+A failure to load the site reader holds completion. `ready` refuses `--cache-since` with exit 64.
 
 - Exit 0 prints exactly four lines: `pull request ready`, the URL, H and `The customer maintainer merges this pull request.`
 - Exits 4, 75 and 64 keep stdout empty and hold completion. See [exit codes](#exit-codes). Hold on any other failure or missing evidence.

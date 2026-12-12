@@ -155,6 +155,7 @@ class SiteTests(unittest.TestCase):
         for field in ('review.bot', 'tracker'):
             with self.subTest(field=field):
                 for value in ('https://user@example.invalid/path', 'custom://@example.invalid',
+                              '//user@example.invalid/path', '//@example.invalid',
                               'https://example.invalid/link/second://user@example.invalid'):
                     self.stub(record={**RECORD, field: value})
                     self.command(hold=True)
