@@ -2,7 +2,8 @@
 
 The callback receives a Bash event, the plugin root, session grants and skill grants.
 It must return allow, ask or deny without executing the event. Never use user settings.
-The offline plugin suite checks the grants and hook separately.
+The offline plugin suite checks the grants, hook and decision matrix with local fixtures.
+Stub decisions exercise this rehearsal without providing native admission evidence.
 """
 import importlib.util
 from pathlib import Path

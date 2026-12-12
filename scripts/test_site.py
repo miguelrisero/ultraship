@@ -150,6 +150,18 @@ class SiteTests(unittest.TestCase):
                 self.stub(record={**RECORD, key: value})
                 self.command(hold=True)
 
+    def test_userinfo_in_a_service_authority_holds_but_path_and_handle_at_signs_pass(self):
+        self.fixed.touch()
+        for field in ('review.bot', 'tracker'):
+            with self.subTest(field=field):
+                for value in ('https://user@example.invalid/path', 'custom://@example.invalid',
+                              'https://example.invalid/link/second://user@example.invalid'):
+                    self.stub(record={**RECORD, field: value})
+                    self.command(hold=True)
+                for value in ('@bot', 'https://example.invalid/@bot', 'https://example.invalid'):
+                    self.stub(record={**RECORD, field: value})
+                    self.assertEqual(self.command()['site'][field], value)
+
     def test_source_disappearing_during_discovery_holds(self):
         self.fixed.touch()
         self.stub()
@@ -184,6 +196,7 @@ class SiteTests(unittest.TestCase):
                         site.require_binding(old, new)
 
     def test_driver_refuses_incomplete_or_stale_customer_brief(self):
+        self.assertIn('Copy the saved `site` and `site_sha256` fields verbatim into every brief.', POLICY)
         self.assertIn('Refuse dispatch if either field is missing or differs.', POLICY)
         self.assertIn('initial, verification, replacement and recovery brief', POLICY)
         self.assertIn('Helpers consume these fields as data and never run C.', POLICY)
@@ -261,6 +274,36 @@ class RouteTests(unittest.TestCase):
                     with self.subTest(skill=skill, mode=mode, command=command), redirect_stdout(io.StringIO()) as out:
                         hook.guarded_pre(admission.event(agent, command))
                         self.assertEqual(out.getvalue(), '')
+
+    def rehearse(self, fault=None):
+        calls = []
+
+        def evaluate(event, *, plugin_root, session_grants, skill_grants):
+            self.assertEqual(plugin_root, str(SHIP))
+            command = event['tool_input']['command']
+            self.assertEqual(event, admission.event(event['agent_type'], command))
+            broad = 'Bash' in session_grants or 'Bash' in skill_grants
+            calls.append((broad, command))
+            if fault and (broad, command) == fault[:2]:
+                return fault[2]
+            return 'allow' if broad or f'Bash({command})' in skill_grants else 'ask'
+
+        with redirect_stdout(io.StringIO()):
+            code = admission.main(evaluate)
+        self.assertCountEqual(calls, [(broad, command) for broad in [True] * 7 + [False] * 8
+                                      for command in admission.PROBES])
+        return code
+
+    def test_rehearsal_permits_only_command_c_on_review_and_panel(self):
+        self.assertEqual(self.rehearse(), 0)
+
+    def test_rehearsal_fails_on_narrowed_or_widened_admission_and_unknown_decisions(self):
+        for broad in (True, False):
+            for command in admission.PROBES:
+                mistakes = ('ask', 'deny') if broad or command == admission.COMMAND else ('allow',)
+                for decision in (*mistakes, 'unknown'):
+                    with self.subTest(broad=broad, command=command, decision=decision):
+                        self.assertEqual(self.rehearse((broad, command, decision)), 1)
 
     def test_native_rehearsal_fails_closed_without_evaluator(self):
         with redirect_stderr(io.StringIO()) as err:

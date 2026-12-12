@@ -41,7 +41,8 @@ Customer activation requires the Installer pull request with `site`, the install
 
 ## Helper standing request
 
-Copy the [site binding](#site-binding) verbatim into every initial, verification, replacement and recovery brief, including fallbacks and continuations.
+Copy the saved `site` and `site_sha256` fields verbatim into every brief.
+Apply this rule to each initial, verification, replacement and recovery brief, including fallbacks and continuations.
 Helpers consume these fields as data and never run C. Keep the same fields through any further delegation.
 Before dispatch, compare the brief's `site` and `site_sha256` with the saved object, as `require_binding(bound, candidate)` in `scripts/site.py` specifies.
 Refuse dispatch if either field is missing or differs. This includes every customer-lane brief.
