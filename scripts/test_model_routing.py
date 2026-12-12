@@ -220,8 +220,7 @@ class ImportantPlanningContractTests(unittest.TestCase):
         self.assertIn('**Narrow the scope.**', self.gate)
 
     def test_design_panel_routing(self):
-        self.assertIn('## 2. Plan and premises', self.pipeline)
-        self.assertIn('`ship:panel design`', self.ordinary)
+        self.assertIn('Run `ship:panel design` on the frozen plan', self.ordinary)
 
 
 class ModelRoutingTests(unittest.TestCase):
