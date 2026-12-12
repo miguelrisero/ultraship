@@ -1091,6 +1091,21 @@ class ModelRoutingTests(unittest.TestCase):
                 text = f'---\nname: test\ndescription: Routing contract.\nmodel: {model}\n{effort_field}---\n'
                 self.assertEqual(checks.inspect_text(text, Path('agents/test.md')), errors)
 
+    def test_quoted_model_key_rejects_retired_astra(self):
+        for quote in ('"', "'"):
+            with self.subTest(quote=quote):
+                text = f'---\nname: test\ndescription: Routing contract.\n{quote}model{quote}: gpt-6.2-astra\n---\n'
+                self.assertEqual(checks.inspect_text(text, Path('agents/test.md')),
+                                 ['unsupported model: gpt-6.2-astra'])
+
+    def test_quoted_model_key_accepts_current_astra_at_high(self):
+        for quote in ('"', "'"):
+            with self.subTest(quote=quote):
+                text = f'---\nname: test\ndescription: Routing contract.\n{quote}model{quote} : gpt-6.3-astra\n'
+                self.assertEqual(checks.inspect_text(text + 'effort: high\n---\n', Path('agents/test.md')), [])
+                self.assertEqual(checks.inspect_text(text + '---\n', Path('agents/test.md')),
+                                 ['gpt-6.3-astra agents require explicit high effort'])
+
     def test_fable52_seats_pin_fable_and_keep_base_tool_limits(self):
         for seat, base, effort in (('planner--fable52', 'planner--sol', 'xhigh'),
                                    ('writer--fable52', 'writer--sol', 'high'),

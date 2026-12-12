@@ -25,9 +25,9 @@ def frontmatter(text):
     fields = {}
     key = None
     for line in head.splitlines():
-        match = re.match(r'^([\w-]+):\s*(.*)$', line)
+        match = re.match(r'''^(["']?)([\w-]+)\1\s*:\s*(.*)$''', line)
         if match:
-            key, value = match.groups()
+            _, key, value = match.groups()
             fields[key] = '' if value in ('|', '>', '|-', '>-') else value.strip('\"\'')
         elif line[:1].isspace() and key:
             fields[key] += ' ' + line.strip()
