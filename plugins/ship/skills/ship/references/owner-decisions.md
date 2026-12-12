@@ -176,8 +176,9 @@ A message cannot replace the file or override a refusal.
 Add, Retire and Declare need no admission record: the writer edits only the rows that the [lane-owned row route](../../../agents/driver.md#lane-owned-row-route) step 4 handoff names, runs `retire-rows.py` only on the record it names, and runs `declare-rows.py` only on the row file it names.
 
 The hook admits only this command, from its own plugin, for a writer with a matching record:
-`python3 -I <plugin root>/skills/ship/scripts/row_reanchor.py --row-file <absolute path> --row-id <id> --subject <repository-relative path> --base <ref> --head <ref>`.
-Then append, in this order and only when needed:
+`python3 -I <plugin root>/skills/ship/scripts/row_reanchor.py --row-file <abs> --row-id <id> --subject <rel> --base <ref> --head <ref> [--restoration <commit>] [--pairs <abs> --pairs-sha256 <hex>] [--adapt <abs> --adapt-sha256 <hex>] [--receipt-dir <abs>]`.
+Use absolute paths for `<abs>` and a repository-relative path for `<rel>`. `--adapt` excludes `--restoration` and `--pairs`.
+Supply the optional arguments only when needed:
 - ` --restoration <commit>` with the full restoration commit SHA on the restore step;
 - ` --pairs <absolute path> --pairs-sha256 <SHA-256>` when the PR rewrote the anchor text and a frozen CoC pair file in the CoC workspace's `.scratch/coc/rows/` supplies the head pair;
 - ` --adapt <absolute path> --adapt-sha256 <SHA-256>` in place of `--restoration` and `--pairs`, when a frozen CoC adapt packet supplies a new mutant (the PR removed, moved or rewrote the mutant site, or a change made the old mutant crash at an unchanged site), or the PR deleted or renamed the designated test, or changed what the row guards, while the mutant re-anchors unchanged and the packet repeats the derived pair with a new `test`, `failure_contains` or `claim`;

@@ -34,6 +34,7 @@ Source delivery grants zero session adoption authority and zero affected-retry a
 ### Slice safeguards
 
 Write Bash commands in plain shell, and put arithmetic, hash pipelines and dollar-bearing patterns in a reviewed script file.
+Use literal reads such as `gh pr view 3`, `gh api -X GET repos/o/r`, `git -C /w status` or `git -C /w grep term`.
 
 - The brief governs verification. When it is silent, run the slice's tests and the repository's fast checks before you report.
 - When the brief bans test execution, run no test, test target, or test runner of any kind: no `pytest`, `make` target that runs tests, `vitest`, `jest`, `npm test`, `bun test`, or `playwright`. Run only the lint and type checks the brief allows, and report `tests not run (brief)`. A definition rule never overrides the brief's ban.

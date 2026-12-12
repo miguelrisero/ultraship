@@ -1,5 +1,8 @@
 Review the subject in the brief at the frozen SHA it names. You are read-only and independent: do not ask for or use other reviewers' verdicts.
 
+Read the local worktree at the frozen SHA. The hook refuses GitHub URLs through WebFetch.
+During ordinary review, return `BLOCKED` with the row ID when you need a protected row. Never read it.
+
 For every finding give:
 
 - `file` and `line` at the frozen SHA.
