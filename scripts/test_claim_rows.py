@@ -106,41 +106,83 @@ class ClaimRowsTests(unittest.TestCase):
         git('merge', '--no-commit', '-s', 'ours', 'main')
         return commit
 
+    def assert_missing_main_row(self, row_id, bases=None):
+        if bases is None:
+            bases = [self.git('-C', str(self.repo), 'rev-parse', 'main')]
+        prefixes = ','.join(base[:12] for base in bases)
+        result = self.assert_refused('', f'{ROWS}#{row_id}')
+        self.assertEqual(result.stdout, f'refused: {ROWS}#{row_id} from the main merge base {prefixes} is missing at the head\n')
+
     def test_merge_accepts_row_in_another_file(self):
         commit = self.start_merge(row_table('B'))
         other = self.repo / OTHER
-        other.write_text(other.read_text() + row_table('A'))
-        commit(row_table('B'), 'move A to another rows file')
+        other.write_text(other.read_text() + row_table('B'))
+        commit(row_table('A'), 'move B to another rows file')
         self.assert_passes('', 'claims=0 rows=0 legacy=0')
 
     def test_merge_refuses_dropped_hand_run_from_main(self):
         commit = self.start_merge('\n[[hand_run]]\nid = "B"\n')
         commit(row_table('A'), 'drop hand_run B')
-        self.assert_refused('', f'merge {self.head[:12]}: {ROWS}#B from a merge parent is missing at the head')
+        self.assert_missing_main_row('B')
 
     def test_merge_keeps_both_parents_rows_at_the_head(self):
         commit = self.start_merge(row_table('B'))
         commit(row_table('A') + row_table('B'), 'keep both rows')
-        merge = self.head[:12]
         self.assert_passes('', 'claims=0 rows=0 legacy=0')
-        for kept, missing in (('A', 'B'), ('B', 'A')):
-            commit(row_table(kept), f'drop {missing}')
-            result = self.assert_refused('', f'{ROWS}#{missing}')
-            self.assertEqual(result.stdout, f'refused: merge {merge}: {ROWS}#{missing} from a merge parent is missing at the head\n')
+        commit(row_table('A'), 'drop B')
+        self.assert_missing_main_row('B')
+        commit(row_table('B'), 'restore B and drop A')
+        self.assert_passes('', 'claims=0 rows=0 legacy=0')
         commit(row_table('A') + '\n[[retired]]\nid = "B"\n', 'retire B')
+        self.assert_passes('', 'claims=0 rows=0 legacy=0')
+
+    def test_rows_main_deleted_before_a_later_main_merge_pass(self):
+        commit = self.start_merge(row_table('B'))
+        commit(row_table('A') + row_table('B'), 'merge main into lane')
+        self.git('-C', str(self.repo), 'checkout', '-q', 'main')
+        commit('', 'main deletes B')
+        self.git('-C', str(self.repo), 'update-ref', 'refs/remotes/origin/main', self.head)
+        self.git('-C', str(self.repo), 'checkout', '-q', 'lane')
+        self.git('-C', str(self.repo), 'merge', '--no-commit', '-s', 'ours', 'main')
+        commit(row_table('A'), 'merge main deletion into lane')
         self.assert_passes('', 'claims=0 rows=0 legacy=0')
 
     def test_nested_main_merge_refuses_row_dropped_before_feature_merge(self):
         base = self.head
         commit = self.start_merge(row_table('B'))
         commit(row_table('A') + row_table('B'), 'merge main into feature')
-        nested = self.head[:12]
         commit(row_table('A'), 'drop B before merging feature')
         self.git('-C', str(self.repo), 'branch', '-m', 'feature')
         self.git('-C', str(self.repo), 'checkout', '-qb', 'lane', base)
         self.git('-C', str(self.repo), 'merge', '--no-ff', '-qm', 'merge feature', 'feature')
         self.head = self.git('-C', str(self.repo), 'rev-parse', 'HEAD')
-        self.assert_refused('', f'merge {nested}: {ROWS}#B from a merge parent is missing at the head')
+        self.assert_missing_main_row('B')
+
+    def test_criss_cross_merge_bases_keep_rows_from_every_base(self):
+        def git(*args):
+            return self.git('-C', str(self.repo), *args)
+
+        path = self.repo / ROWS
+        base = path.read_text()
+        git('branch', '-M', 'main')
+        path.write_text(base + row_table('X'))
+        git('commit', '-qam', 'main adds X')
+        git('checkout', '-qb', 'side', self.head)
+        path.write_text(base + row_table('Y'))
+        git('commit', '-qam', 'side adds Y')
+
+        git('checkout', '-qb', 'lane')
+        git('merge', '-s', 'ours', '-qm', 'keep Y and drop X', 'main')
+        self.head = git('rev-parse', 'HEAD')
+        git('checkout', '-q', 'main')
+        git('merge', '--no-commit', '-s', 'ours', 'side')
+        path.write_text(base + row_table('X') + row_table('Y'))
+        git('commit', '-qam', 'keep X and Y')
+        git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+
+        bases = git('merge-base', '--all', 'refs/remotes/origin/main', self.head).splitlines()
+        self.assertEqual(len(bases), 2)
+        self.assert_missing_main_row('X', bases)
 
     def test_missing_origin_main_is_an_error(self):
         self.git('-C', str(self.repo), 'update-ref', '-d', 'refs/remotes/origin/main')
