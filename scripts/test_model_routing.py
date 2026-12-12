@@ -189,17 +189,52 @@ class ImportantPlanningContractTests(unittest.TestCase):
             'Keep the plan pending if either round is missing, blocked, incomplete, or stale',
             'Keep unresolved material contradictions pending',
             'Mark planning passed on the board only after both rounds qualify',
-            'Repeat both rounds if the plan or its evidence changes after confirmation',
+            'Repeat both rounds for every plan or evidence change after confirmation except the verified test-only amendment below.',
         ):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, self.plan)
 
+    def test_test_only_confirmation_requires_a_verified_amendment_and_a_separate_claim(self):
+        rule = self.gate.partition('**Test-only confirmation.**')[2].partition('On exhaustion,')[0]
+        for requirement in (
+            'Allow one fresh independent confirmation per scope only when both rounds would otherwise repeat.',
+            'This option remains available after exhaustion of the automatic attempt and both planning recoveries. '
+            'It neither consumes nor resets those allowances.',
+            'Require a qualifying refutation of the frozen baseline plan and no open material non-test finding.',
+            'Match the repository SHA, evidence manifest SHA256 and every snapshot digest to that refutation.',
+            'Freeze the amended plan and the full diff from that baseline before review.',
+            'Have an independent reviewer check the full frozen diff against the named reviewer requests.',
+            'Accept only additions of requested test controls inside the existing test section. Require coverage of every request.',
+            'Preserve all existing tests, premises, falsifiers, design, scope, constraints, acceptance checks and authority.',
+            'Apply the author and model exclusions above to all reviewers, including the baseline refuter. '
+            'The eligible refuter may review the diff.',
+            'Record the qualifying baseline refutation and passing diff review together in the planning recovery record.',
+            'Bind them to the scope, baseline and amended plan SHA256s, verified diff SHA256 and named requests.',
+            'Include the repository SHA and evidence manifest SHA256. '
+            'Recheck all bound identities before dispatch, verdict acceptance and dependent work.',
+            "Apply the assigned driver's sole custody and handoff rules below to this separate claim and dispatch.",
+            'Before confirmation dispatch, the assigned driver performs one indivisible step:\n'
+            '   Verify eligibility, sole custody and zero prior test-only uses in the scope\'s authoritative planning recovery record.\n'
+            '   Only if all checks pass, mark the bound test-only claim as used in that same record.\n'
+            '   Preserve that used entry across failure, handoff and session recovery.',
+            'Follow the confirmation rules above with a fresh independent agent. '
+            'Exclude the diff reviewer and the models of the refuter and diff reviewer.',
+            'Give the confirmer only the frozen amended plan, permitted evidence and required brief rules.',
+            'Exclude the diff, requests and all earlier review material from the brief and readable files.',
+            'Count the baseline refutation only with the verified diff. Require a passing confirmation for the exact amended plan.',
+            'Hold dispatch and dependent work on failure, stale evidence, uncertain custody or an unverified claim. '
+            'Keep every separate action gate.',
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertIn(requirement, rule)
+
     def test_rework_stops_after_one_additional_attempt(self):
         self.assertRegex(self.gate, r'(?s)Allow one automatic rework attempt per planning scope after the initial attempt\..*'
                                     r'Persist the automatic rework count in the run record before starting the automatic attempt\..*'
-                                    r'On exhaustion, keep the plan and dependent slices pending')
-        self.assertIn('Apply this limit to every return to planning or refutation outside a superior-authorized planning recovery',
-                      self.gate)
+                                    r'On exhaustion, keep the plan and dependent slices pending '
+                                    r'unless test-only confirmation qualifies and passes\.')
+        self.assertIn('Apply this limit to every return to planning or refutation except superior-authorized planning recovery '
+                      'and test-only confirmation below.', self.gate)
         self.assertIn("Record each amendment author's model in the run record. "
                       'Treat each as a plan author for both review rounds', self.gate)
         recovery = self.gate.partition('On exhaustion,')[2]
@@ -211,7 +246,7 @@ class ImportantPlanningContractTests(unittest.TestCase):
             'Before authorization, compare the condition with every used recovery for the scope',
             'For Ship `1.22.24`, use the recorded blocker and resolution. Count all used recoveries toward both limits',
             'The same blocker counts as one finding regardless of label, reviewer, or plan digest',
-            'Two used recoveries exhaust the scope even for a new finding',
+            'Two used recoveries exhaust planning recovery for the scope even for a new finding',
             'The superior may authorize only one pending recovery at a time per scope',
             'The authorization covers any required refutation followed by one fresh independent confirmation',
             'Bind the authorization to the scope, amended plan SHA256, repository SHA, and evidence manifest SHA256',
@@ -231,7 +266,7 @@ class ImportantPlanningContractTests(unittest.TestCase):
             'Apply the normal planning gates to the narrower scope',
             'If removed work returns, use its original scope record',
             "Preserve each scope's rework count and planning recovery record across handoff and session recovery",
-            'Renaming a scope resets neither limit',
+            'Renaming a scope resets none of the three limits',
             'The review and any retry grant zero authority for implementation or publication',
             'only after both rounds qualify. Keep dependent slices pending until then',
         ):
