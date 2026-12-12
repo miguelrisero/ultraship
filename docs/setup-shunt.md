@@ -7,16 +7,18 @@ The other models reach Claude Code through [Better Shunt](https://github.com/mig
 | Model ID | Provider | Path |
 |---|---|---|
 | `claude-opus-5-5`, `claude-fable-5-2`, `claude-sonnet-5-5` | Anthropic | shunt passthrough |
-| `gpt-6.2-sol`, `gpt-6-luna`, `gpt-6.2-astra` | ChatGPT login (Codex) | shunt `responses` adapter |
+| `gpt-6.2-sol`, `gpt-6-luna`, `gpt-6.3-astra` | ChatGPT login (Codex) | shunt `responses` adapter |
 
-The `ship` Astra seats use `gpt-6.3-astra`. It needs the [Astra 6.3 opt-in](#astra-63-opt-in); the stock setup in this guide has no route for it.
+The `ship` Astra seats use `gpt-6.3-astra`.
+Check the [Astra 6.3 prerequisites](#prerequisites-for-astra-63) before you configure the Astra route.
 
 shunt selects the route from the `model` field of each request.
 It sends an unmapped `claude-*` ID to Anthropic with the credential of the caller.
 
 An automated installer can do all of these steps.
 DevPod's `ai-routing enable` is one example.
-This guide gives the manual procedure.
+On a managed host, use the [host manager's procedure](#opt-in-on-a-managed-host).
+On a host you manage, use the manual procedure below.
 
 ## Prerequisites
 
@@ -108,9 +110,9 @@ base_url = "https://chatgpt.com/backend-api"
 auth = "chatgpt_oauth"
 
 [[routes]]
-model = "gpt-6.2-astra"
+model = "gpt-6.3-astra"
 provider = "codex"
-upstream_model = "gpt-6.2-astra"
+upstream_model = "gpt-6.3-astra"
 
 [[routes]]
 model = "gpt-6.2-sol"
@@ -151,7 +153,7 @@ Use these IDs in the Claude Code picker:
 | `claude-opus-5-5[1m]` | Claude Opus 5.5 (1M) |
 | `claude-sonnet-5-5[1m]` | Claude Sonnet 5.5 (1M) |
 | `haiku` | Claude Haiku (200k) |
-| `gpt-6.2-astra[1m]` | GPT-6.2 Astra (1M) |
+| `gpt-6.3-astra[1m]` | GPT-6.3 Astra |
 | `gpt-6.2-sol[1m]` | GPT-6.2 Sol (1M) |
 | `gpt-6-luna[1m]` | GPT-6 Luna (1M) |
 
@@ -213,13 +215,13 @@ Run shunt under a supervisor for daily use, for example a systemd user unit or l
          { "model": "claude-opus-5-5[1m]", "label": "Claude Opus 5.5 (1M)" },
          { "model": "claude-sonnet-5-5[1m]", "label": "Claude Sonnet 5.5 (1M)" },
          { "model": "haiku", "label": "Claude Haiku (200k)" },
-         { "model": "gpt-6.2-astra[1m]", "label": "GPT-6.2 Astra (1M)" },
+         { "model": "gpt-6.3-astra[1m]", "label": "GPT-6.3 Astra" },
          { "model": "gpt-6.2-sol[1m]", "label": "GPT-6.2 Sol (1M)" },
          { "model": "gpt-6-luna[1m]", "label": "GPT-6 Luna (1M)" }
        ]
      },
      "modelSettings": {
-       "gpt-6.2-astra": { "effortLevel": "high" },
+       "gpt-6.3-astra": { "effortLevel": "high" },
        "gpt-6.2-sol": { "effortLevel": "xhigh" },
        "gpt-6-luna": { "effortLevel": "high" }
      }
@@ -259,7 +261,7 @@ Do not give a per-call `model` override.
 2. Send one request per routed model:
 
    ```bash
-   for m in gpt-6.2-astra gpt-6.2-sol gpt-6-luna; do printf '%s: ' "$m"; curl -s -D - -o /dev/null -X POST http://127.0.0.1:3001/v1/messages -H 'anthropic-version: 2023-06-01' -H 'content-type: application/json' -d "{\"model\":\"$m\",\"max_tokens\":16,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}" | grep -iE '^(HTTP|x-gateway-upstream)' | tr -d '\r' | tr '\n' ' '; echo; done
+   for m in gpt-6.3-astra gpt-6.2-sol gpt-6-luna; do printf '%s: ' "$m"; curl -s -D - -o /dev/null -X POST http://127.0.0.1:3001/v1/messages -H 'anthropic-version: 2023-06-01' -H 'content-type: application/json' -d "{\"model\":\"$m\",\"max_tokens\":16,\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}" | grep -iE '^(HTTP|x-gateway-upstream)' | tr -d '\r' | tr '\n' ' '; echo; done
    ```
 
    Each line must show HTTP status 200 and an `x-gateway-upstream` header.
@@ -279,7 +281,7 @@ Do not give a per-call `model` override.
 5. Show the model that Claude Code resolved:
 
    ```bash
-   claude -p --model 'gpt-6.2-astra[1m]' --output-format stream-json --verbose 'Reply with the word ok.' | grep -o '"resolvedModel":"[^"]*"' | head -1
+   claude -p --model 'gpt-6.3-astra[1m]' --output-format stream-json --verbose 'Reply with the word ok.' | grep -o '"resolvedModel":"[^"]*"' | head -1
    ```
 
 6. Open Claude Code and run `/model`. Every entry from `modelPicker.options` must appear.
@@ -287,7 +289,7 @@ Do not give a per-call `model` override.
 ## Astra 6.3 opt-in
 
 The `ship` Astra seats (`driver--astra`, `planner--astra`, `reviewer--astra`, `triage--astra`, `verifier--astra` and `writer--astra`) pin `gpt-6.3-astra` at effort `high`.
-The stock setup in this guide has no route for `gpt-6.3-astra`. On a host without the route, shunt sends the request to Anthropic, the Astra seat is unavailable, and Ship dispatches the next seat in its [roster chain](../plugins/ship/skills/ship/references/roster.md#peak-window-rule).
+On a host without the Astra route, Ship dispatches the next available seat in its [roster chain](../plugins/ship/skills/ship/references/roster.md#peak-window-rule).
 
 ### Prerequisites for Astra 6.3
 
@@ -298,9 +300,9 @@ The stock setup in this guide has no route for `gpt-6.3-astra`. On a host withou
 
 The host manager owns the Shunt build, the routes and the Claude Code settings on a managed host.
 
-1. Ask the host manager to turn on `gpt-6.3-astra` through the manager's own route.
+1. Ask the host manager to configure `gpt-6.3-astra` as the only Astra route.
 2. Do not edit `shunt.toml`, `settings.json` or the shunt binary by hand on a managed host.
-3. Keep the stock routes and the saved model defaults in place.
+3. Keep the routes and saved defaults for the other models.
 4. Run the manager's synthetic probe procedure. Use only a synthetic prompt, with no customer data and no secrets.
 
 On a host that you manage yourself, add the route only on a compatible build, and collect the same evidence.

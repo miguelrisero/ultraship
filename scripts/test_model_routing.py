@@ -1061,7 +1061,6 @@ class ModelRoutingTests(unittest.TestCase):
             ('gpt-6.2-sol', 'xhigh', []),
             ('gpt-6.2-sol', None, ['gpt-6.2-sol agents require explicit xhigh effort']),
             ('gpt-6.1-sol', 'high', ['unsupported model: gpt-6.1-sol']),
-            ('gpt-6-astra', None, ['unsupported model: gpt-6-astra']),
             ('kimi-k3', None, ['unsupported model: kimi-k3']),
             ('unknown-model', 'xhigh', ['unsupported model: unknown-model']),
         )
@@ -1079,11 +1078,13 @@ class ModelRoutingTests(unittest.TestCase):
                 text = f'---\nname: test\ndescription: Routing contract.\nmodel: {model}\n{effort_field}---\n'
                 self.assertEqual(checks.inspect_text(text, Path('agents/test.md')), errors)
 
-    def test_astra_validator_requires_explicit_high_and_keeps_the_legacy_record(self):
+    def test_astra_validator_requires_explicit_high_and_rejects_retired_models(self):
         error = ['gpt-6.3-astra agents require explicit high effort']
         cases = (('gpt-6.3-astra', 'high', []), ('gpt-6.3-astra', None, error))
         cases += tuple(('gpt-6.3-astra', effort, error) for effort in ('low', 'medium', 'xhigh', 'max'))
-        cases += (('gpt-6.2-astra', None, []), ('gpt-6.2-astra', 'xhigh', []))
+        retired_models = [f'gpt-{version}-astra' for version in ('6', '6.0', '6.1', '6.2')]
+        cases += tuple((model, effort, [f'unsupported model: {model}'])
+                       for model in retired_models for effort in (None, 'high', 'xhigh'))
         for model, effort, errors in cases:
             with self.subTest(model=model, effort=effort):
                 effort_field = '' if effort is None else f'effort: {effort}\n'

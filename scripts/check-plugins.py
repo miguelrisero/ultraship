@@ -8,7 +8,7 @@ import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = {
-    'gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-luna',
+    'gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6-luna',
     'claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5',
     'inherit',
 }
@@ -135,23 +135,23 @@ def check(base=None):
 
 
 def self_test():
-    text = '---\nname: test\ndescription: Short trigger.\nmodel: gpt-6.2-astra\n---\n'
+    astra = '---\nname: test\ndescription: Short trigger.\nmodel: gpt-6.3-astra\n---\n'
+    text = astra.replace('model:', 'effort: high\nmodel:')
     assert inspect_text(text, Path('agents/test.md')) == []
     assert inspect_text(text.replace('Short trigger.', 'x' * 501), Path('SKILL.md'))
-    assert inspect_text(text.replace('gpt-6.2-astra', 'unknown-model'), Path('agents/test.md'))
-    assert inspect_text(text.replace('model:', 'effort: huge\nmodel:'), Path('agents/test.md'))
+    assert inspect_text(text.replace('gpt-6.3-astra', 'unknown-model'), Path('agents/test.md'))
+    assert 'unsupported effort: huge' in inspect_text(text.replace('effort: high', 'effort: huge'), Path('agents/test.md'))
     assert inspect_text(text.replace('name: test', 'name: writer--x'), Path('agents/test.md'))
-    assert inspect_text(text.replace('gpt-6.2-astra', 'claude-opus-5-5').replace('model:', 'effort: max\nmodel:'), Path('agents/test.md'))
-    assert not inspect_text(text.replace('gpt-6.2-astra', 'claude-opus-5-5').replace('model:', 'effort: xhigh\nmodel:'), Path('agents/test.md'))
+    opus = text.replace('gpt-6.3-astra', 'claude-opus-5-5')
+    assert inspect_text(opus.replace('effort: high', 'effort: max'), Path('agents/test.md'))
+    assert not inspect_text(opus.replace('effort: high', 'effort: xhigh'), Path('agents/test.md'))
     assert not inspect_text(text.replace('name: test', 'name: writer--x\ndisallowedTools: Agent'), Path('agents/test.md'))
-    sol = text.replace('gpt-6.2-astra', 'gpt-6.2-sol')
+    sol = astra.replace('gpt-6.3-astra', 'gpt-6.2-sol')
     assert inspect_text(sol, Path('agents/test.md')) == ['gpt-6.2-sol agents require explicit xhigh effort']
     assert not inspect_text(sol.replace('model:', 'effort: xhigh\nmodel:'), Path('agents/test.md'))
     for effort in EFFORTS - {'xhigh'}:
         assert inspect_text(sol.replace('model:', f'effort: {effort}\nmodel:'), Path('agents/test.md')) == ['gpt-6.2-sol agents require explicit xhigh effort']
-    astra = text.replace('gpt-6.2-astra', 'gpt-6.3-astra')
     assert inspect_text(astra, Path('agents/test.md')) == ['gpt-6.3-astra agents require explicit high effort']
-    assert not inspect_text(astra.replace('model:', 'effort: high\nmodel:'), Path('agents/test.md'))
     for effort in EFFORTS - {'high'}:
         assert inspect_text(astra.replace('model:', f'effort: {effort}\nmodel:'), Path('agents/test.md')) == ['gpt-6.3-astra agents require explicit high effort']
     assert inspect_text('prefix\n' + text, Path('SKILL.md'))
