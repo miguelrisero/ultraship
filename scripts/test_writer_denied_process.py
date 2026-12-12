@@ -58,9 +58,9 @@ class WriterDeniedProcessTests(unittest.TestCase):
             'A compliant retry never bypasses a hook, uses a different credential, or edits a guard.'
         )
         agents = [path for path in sorted((ROOT / 'plugins/ship/agents').glob('*.md'))
-                  if not path.name.startswith(('writer--', 'driver', 'reviewer--', 'planner--', 'researcher--', 'triage--'))]
+                  if not path.name.startswith(('writer--', 'driver', 'reviewer--', 'planner--', 'researcher--', 'triage--', 'verifier--'))]
         references = [ROOT / 'plugins/ship/references' / name
-                      for name in ('panel-reviewer.md', 'planner.md', 'researcher.md', 'triage.md')]
+                      for name in ('panel-reviewer.md', 'planner.md', 'researcher.md', 'triage.md', 'verifier.md')]
         for path in agents + references:
             with self.subTest(file=path.name):
                 text = path.read_text(encoding='utf-8')
