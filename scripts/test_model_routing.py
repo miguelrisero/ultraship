@@ -220,20 +220,29 @@ class ImportantPlanningContractTests(unittest.TestCase):
 
     def test_confirmation_carries_only_verified_implementation_requirements_to_exact_head_review(self):
         rule = self.gate.partition('**Passing confirmation.**')[2].partition('\n\n')[0]
+        self.assertNotIn(
+            "The finding must accept the plan's design and named acceptance check and identify no defect in the plan.",
+            rule,
+        )
         for requirement in (
             'Apply this rule to normal, recovery, and test-only confirmation. Include owner-decision resumption.',
             'An implementation-gate finding asks solely for implementation code or test results '
             'that cannot exist before implementation.',
             'The frozen final plan must already name the slice and acceptance check that will produce that evidence.',
-            "The finding must accept the plan's design and named acceptance check and identify no defect in the plan.",
             'A finding that calls the plan, its approach or its named check wrong or insufficient remains a plan finding '
             'at its reported severity.',
             'This applies even when the finding also asks for results.',
-            'Keep missing planned tests, missing acceptance checks, and design, premise, scope or evidence issues '
+            'Keep missing planned tests, missing acceptance checks, and design, premise, scope or plan evidence issues '
             'as plan findings at their reported severity.',
             'Use the test-only route for missing planned test controls.',
             'Require the independent confirmer to verify each classification against the exact final plan. '
             'Use a fresh eligible seat if unavailable.',
+            'The classification check reviews the same final plan SHA256 once. '
+            'It is not a rework attempt, recovery, resumption, or test-only confirmation '
+            'and leaves every allowance and count unchanged.',
+            'The confirmer judges each finding by its substance. Before confirming an implementation-gate finding, '
+            "the confirmer verifies it identifies no defect in the plan's design, premises, scope, plan evidence, "
+            'or named check.',
             'Only confirmed implementation-gate findings become implementation requirements. '
             'Apply the thresholds below to all remaining plan findings.',
             'Record each requirement verbatim on the run board, bound to the scope and final plan SHA256.',
