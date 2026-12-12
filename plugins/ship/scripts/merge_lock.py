@@ -1,27 +1,7 @@
 #!/usr/bin/env python3
 """Merge one pull request to a busy main through one host merge lock per repository.
 
-Usage: python3 merge_lock.py <PR number> --repo <owner/repo> [-- <extra gh pr merge flags, e.g. --admin>]
-       python3 merge_lock.py <PR number> --repo <owner/repo> --check-version [--head <SHA>]
-
-When main requires green checks on an up-to-date branch, each merge makes the running final CI run of the next PR
-stale. Every merge on this host therefore waits for green CI at its head outside the lock, then takes a ticket and
-waits for its turn: runs take the lock in arrival order. On its turn a run reads the PR again and merges an up-to-date
-green head with `--match-head-commit` at once; a PR behind its base is updated and keeps the turn through CI at the
-new head. After each update the run prints `pr diff unchanged: yes|no (<source>)` and `main touched a PR file: yes|no
-(<paths>)`, from git patch-id in a checkout of the repository in the cwd, else from GraphQL. A changed PR diff or a
-touched PR file ends the turn unmerged and without a rejoin ticket, so the lane reviews the overlap and runs
-merge_lock.py again. A run that reached the front and ends by a signal, or by a Stop that leaves its PR able to merge
-soon, leaves its ticket as a rejoin ticket up to REJOIN after the PR's first such stop, and a new run of the same PR
-adopts it, so a re-review keeps the PR's place. `<lock>.holder` names the run that holds the lock: that run removes it
-on release, and a waiter reads a holder whose pid is gone as stale. The host config names the repositories and their
-required checks:
-`${SHIP_MERGE_LOCK_CONFIG:-${XDG_STATE_HOME:-$HOME/.local/state}/ship/merge-lock}`, one line per repository,
-`<owner>/<repo> [required-check-name ...]`, with blank lines and `#` comments allowed.
-
-Before each merge, every plugin the PR changes must carry a `plugin.json` and `marketplace.json` version above its base
-branch's, so two PRs never ship the same plugin version. `--check-version` runs only that check: it prints the refusal
-and exits 3, or prints `version check: pass`; the Ship hook runs it before a direct `gh pr merge`.
+See ../README.md#merge-lock-for-a-busy-main for setup, commands and queue behavior.
 """
 import argparse
 import contextlib
