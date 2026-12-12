@@ -131,8 +131,21 @@ class NativePeerRoutingTests(unittest.TestCase):
         for name in ('plugins/ship/skills/ship/SKILL.md', 'plugins/chief/skills/run/SKILL.md'):
             with self.subTest(path=name):
                 text = (ROOT / name).read_text()
-                self.assertIn('Send `/merge` within 30 minutes after all applicable pre-command gates pass.', text)
+                start = 'For methods other than `merge.method=ready`, send' if name.startswith('plugins/ship/') else 'Send'
+                self.assertIn(f'{start} `/merge` within 30 minutes after all applicable pre-command gates pass.', text)
                 self.assertIn("Keep the repository's merge rules and queue holds.", text)
+
+    def test_ready_method_stops_at_handoff_before_merge_command_and_wait(self):
+        skill = (ROOT / 'plugins/ship/skills/ship/SKILL.md').read_text()
+        permissions = skill.split('## You may always\n', 1)[1].split('\n## ', 1)[0]
+        self.assertIn('\n5. For `merge.method=ready`, send no `/merge`. Stop at the [maintainer handoff]', permissions)
+        proof = skill.split('## Proof after merge\n', 1)[1].split('\n## ', 1)[0].splitlines()
+        self.assertIn('- For methods other than `merge.method=ready`, send `/merge` within 30 minutes after all '
+                      "applicable pre-command gates pass. Keep the repository's merge rules and queue holds.", proof)
+        self.assertIn('- For methods other than `merge.method=ready`, wait for the merge with one background '
+                      "`GH_WAIT_TIMEOUT=<the repository's documented merge-queue bound, else 3600> gh-wait merged <PR>` "
+                      'from [CI reads](references/ci-and-locks.md#github-quota). On exit 124, take one snapshot '
+                      'of the PR and its queue, and handle a queue rejection then.', proof)
 
     def test_shared_owner_contract_keeps_event_verification_and_coc_custody(self):
         text = (ROOT / 'plugins/ship/skills/ship/references/owner-decisions.md').read_text()

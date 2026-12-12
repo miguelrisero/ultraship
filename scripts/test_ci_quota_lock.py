@@ -85,10 +85,15 @@ esac
             'keeps the list for one hour',
         ):
             self.assertIn(phrase, pr_state)
+        sources = pr_state.split('## Sources\n', 1)[1].split('\n## ', 1)[0]
+        self.assertIn('`snapshot` reads live GitHub', sources)
+        self.assertIn('`watch-checks.sh`, also through `gh-wait checks`: polls are live until one read succeeds, '
+                      "and every later poll passes the script's start time. A single snapshot (`<PR> 0 0`) is always live.", sources)
+        self.assertIn('`threads.sh`: always live.', sources)
         for phrase in (
             'GraphQL', '`pr_state.py`', '](pr-state.md)', '](pr-state.md#sources)',
             '](pr-state.md#host-wide-cache)', '](pr-state.md#required-contexts)',
-            'always read live GitHub', 'Waits read every 300 seconds',
+            'Waits read every 300 seconds',
             'gh run watch', 'check-runs loop', 'job polling',
             'repeated status comments', 'once per failure',
             'gh run view <run-id> --log-failed', '/mq/queue',

@@ -4,7 +4,6 @@
 
 `watch-checks.sh`, every `gh-wait` mode and Babysit's `threads.sh` read GitHub through `pr_state.py`, as [PR state snapshot](pr-state.md) defines. Its PR, required-context and deployment reads use GraphQL, so a host whose REST budget is spent still waits, gates and merges. Its run reads use REST with the kept ETag, and a 304 answer costs no quota.
 See [cache eligibility, freshness and bypass](pr-state.md#sources), [host-wide cache](pr-state.md#host-wide-cache) and [required contexts](pr-state.md#required-contexts).
-One-shot completion snapshots (`watch-checks.sh <PR> 0 0` and `threads.sh`) always read live GitHub.
 For `merge.method=ready`, finish all CI waits before [customer readiness](pr-state.md#customer-readiness).
 That one-shot decision calls `snapshot(reference)` without `since`. Never start `gh-wait merged` or post-merge waits in this mode.
 Waits read every 300 seconds, which limits the model tokens that each wake costs. Run one CI reader at a time during babysit, including Better Review reads and `watch-checks.sh`.

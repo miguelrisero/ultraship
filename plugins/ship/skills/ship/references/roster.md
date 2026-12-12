@@ -91,7 +91,7 @@ Opus agents never run at effort max. Keep the [Neon seat limits](neon-seat.md).
 
 ## Search order
 
-Reviewers, triage and verifiers skip this order. They use Grep and Glob on an exact canonical absolute path, and Read for files.
+See [Reviewer search rules](pipeline.md#reviewer-search-rules).
 
 Every other role searches in this order.
 
