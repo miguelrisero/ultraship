@@ -59,12 +59,34 @@ class WriterDeniedProcessTests(unittest.TestCase):
         )
         agents = [path for path in sorted((ROOT / 'plugins/ship/agents').glob('*.md'))
                   if not path.name.startswith(('writer--', 'driver', 'reviewer--', 'planner--', 'researcher--', 'triage--'))]
-        reviewers = [ROOT / 'plugins/ship/references' / name
-                     for name in ('reviewer.md', 'panel-reviewer.md', 'planner.md', 'researcher.md', 'triage.md')]
-        for path in agents + reviewers:
+        references = [ROOT / 'plugins/ship/references' / name
+                      for name in ('panel-reviewer.md', 'planner.md', 'researcher.md', 'triage.md')]
+        for path in agents + references:
             with self.subTest(file=path.name):
                 text = path.read_text(encoding='utf-8')
                 self.assertIn('Ask your coordinator for permission at any time. ' + rule, ' '.join(text.splitlines()))
+
+    def test_standard_reviewer_follows_the_shared_contract_before_its_own_rules(self):
+        references = ROOT / 'plugins/ship/references'
+        standard = (references / 'reviewer.md').read_text(encoding='utf-8')
+        panel = (references / 'panel-reviewer.md').read_text(encoding='utf-8')
+        large_result = ('When a result is saved to a file because it is large, never read that file; '
+                        'narrow the search instead.')
+        intro, rows = standard.split('## Protected row admission\n')
+        self.assertEqual(intro.strip(), (
+            'Read and follow ${CLAUDE_PLUGIN_ROOT}/references/panel-reviewer.md in full '
+            'before applying the instructions below.\n\n' + large_result
+        ))
+        admission, review = rows.split('## Lane-owned row review\n')
+        self.assertIn('Make no further protected reads.', admission)
+        self.assertIn("Read rows only under the driver's reviewer admission record.", review)
+        for rule in (large_result, '## Protected row admission', '## Lane-owned row review'):
+            self.assertNotIn(rule, panel)
+
+    def test_neon_panel_uses_the_shared_reviewer_contract(self):
+        neon = (ROOT / 'plugins/ship/skills/ship/references/neon-seat.md').read_text(encoding='utf-8')
+        self.assertIn('the severity scale and verdict words in the [reviewer contract]'
+                      '(../../../references/panel-reviewer.md)', neon)
 
     def test_active_lanes_apply_the_shared_refusal_rule(self):
         for name, rule in (
