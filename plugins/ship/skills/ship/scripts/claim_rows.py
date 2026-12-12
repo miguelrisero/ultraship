@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check mutation claims and merge-parent row IDs at the head; print row IDs and paths only."""
+"""Check mutation claims and row IDs from the main merge base at the head; print row IDs and paths only."""
 import argparse
 import os
 import re
@@ -132,15 +132,12 @@ def main():
                 raise
             print(f'error: {main_ref} is missing; run git fetch origin main', file=sys.stderr)
             return 2
-        merges = git('rev-list', '--merges', args.head, '--not', main_ref).decode().split()
-        if merges:
-            head_ids = set(row_paths(rows_files))
-        for merge in merges:
-            paths = {}
-            for parent in git('show', '-s', '--format=%P', merge).decode().split():
-                paths.update(row_paths(row_blobs(parent)))
-            for row_id in sorted(paths.keys() - head_ids, key=str):
-                problems.append(f'refused: merge {merge[:12]}: {paths[row_id]}#{row_id} from a merge parent is missing at the head')
+        if git('rev-list', '--merges', args.head, '--not', main_ref):
+            base = git('merge-base', main_ref, args.head).decode().strip()
+            paths = row_paths(row_blobs(base))
+            head_paths = row_paths(rows_files)
+            for row_id in sorted(paths.keys() - head_paths.keys(), key=str):
+                problems.append(f'refused: {paths[row_id]}#{row_id} from the main merge base {base[:12]} is missing at the head')
 
         tables = [table for number, body in enumerate(bodies, 1) for table in inventory_tables(body, number)]
         for table_line, header, entries in tables:

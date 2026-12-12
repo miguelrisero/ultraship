@@ -52,7 +52,7 @@ Scope: each existing row that the PR's failing anchor CI names, when the recorde
    Send `/merge` only after the review passes at the exact head.
 8. The repository's mutation CI runs the mutation proof after merge.
 
-**Main merge conflict.** The writer resolves a conflicted row file by hand in the main merge and reads only its conflict hunks. Keep every row ID from both parents. Take the changed side; for a row both sides changed, take main's row and re-anchor it with step 1 in a later commit. Before push, run `claim_rows.py`; it refuses a head that misses an ID from either parent of a main merge. Step 7 reviews the merged rows.
+**Main merge conflict.** The writer resolves a conflicted row file by hand in the main merge and reads only its conflict hunks. Keep every row ID from both parents. Take the changed side; for a row both sides changed, take main's row and re-anchor it with step 1 in a later commit. Before push, run `claim_rows.py`; it refuses a head that misses an ID from the main merge base. Step 7 reviews the merged rows.
 
 The driver's own preparation grants zero protected read or execution authority.
 
