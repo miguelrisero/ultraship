@@ -261,12 +261,12 @@ class ShipPackagingTests(unittest.TestCase):
         marketplace = json.loads((ship.parents[1] / '.claude-plugin/marketplace.json').read_text())
         entry, = [item for item in marketplace['plugins'] if item['name'] == 'ship']
         self.assertEqual(manifest['version'], entry['version'])
-        self.assertEqual(manifest['version'], '1.23.4')
+        self.assertEqual(manifest['version'], '1.24.0')
         self.assertEqual((marketplace['name'], manifest['name'], entry['source']),
                          ('ultraship', 'ship', './plugins/ship'))
         self.assertEqual(manifest['repository'], 'https://github.com/miguelrisero/ultraship')
         self.assertEqual(manifest['author'], marketplace['owner'])
-        self.assertEqual(manifest['license'], 'MIT')
+        self.assertEqual(manifest['license'], 'UNLICENSED')
         caches = {}
         for agent in (ship / 'agents').glob('*.md'):
             header = agent.read_text().split('---', 2)[1]

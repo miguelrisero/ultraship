@@ -1,0 +1,11 @@
+ultraship
+
+Copyright (c) 2026 Miguel Rasero
+
+Every release of ship up to and including 1.23.4, and of chief up to and
+including 1.9.13, was made available under the MIT License. These releases
+end at commit 90d4139ca15ad21ce15cec4a16c08d44481f9b2f. LICENSE-MIT holds
+the full MIT License text. Copies of those releases keep the rights that
+the MIT License grants.
+
+Later releases are available under the terms in LICENSE.

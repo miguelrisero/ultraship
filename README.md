@@ -65,4 +65,6 @@ Bump the plugin version in `plugin.json` and `.claude-plugin/marketplace.json` f
 
 ## License
 
-MIT
+Current releases are available under the terms in [LICENSE](LICENSE). The plugin manifests declare `UNLICENSED`: no use without an agreement under those terms.
+
+[NOTICE](NOTICE) names the last ship and chief releases under the MIT License. Those releases and every earlier one keep the MIT License in [LICENSE-MIT](LICENSE-MIT).

@@ -1,21 +1,31 @@
-MIT License
+# Patricia Coding, DevPod and plugins — licence terms
 
-Copyright (c) 2026 Miguel Rasero
+The licensor is the entity named in the customer's contract or licence key: BetterGroup Holding Inc or B Ventures, Unipessoal Lda. The contract or licence key identifies the customer, licensed products, covered releases, and usage limits. The contract governs if the two differ.
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+### 1. Ownership
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+The licensor and its suppliers reserve all rights in their proprietary software. The customer receives the use rights in Section 2.
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+### 2. Paid use
+
+After payment, the customer may install, run, and use the covered proprietary releases, subject to these terms. The contract or licence key states the permitted users, installations, uses, and licence term. The use grant is for an unlimited term by default. A fixed term or other timing in the contract or licence key governs when specified. The customer may make reasonable backup copies for recovery under the same terms.
+
+The order identifies any included updates, support, or hosted services and their duration. The use grant applies to the covered releases.
+
+### 3. Source and distribution rights
+
+This grant covers use of the proprietary software. The licensor reserves source access, modification, redistribution, sublicensing, and resale rights in that software. Mandatory rights under applicable law remain in force.
+
+### 4. Third-party and earlier releases
+
+Third-party material remains subject to its applicable licence. This agreement preserves rights that an earlier licence granted for a copy the customer lawfully received under that licence. Keep the applicable copyright, licence, attribution, and notice text with each distribution.
+
+### 5. Activation and customer data
+
+The software may verify the customer's entitlement against a signed local file. The online client attempts a refresh daily and allows seven days of grace for a failed refresh. An offline installation can import a signed file. The licensor provides a way for entitled customers to renew verification without buying the covered release again.
+
+If verification ends, the software keeps customer data readable and available for export. The software can suspend new agent starts while verification remains inactive. The customer retains ownership of its data.
+
+### 6. Material breach
+
+The licensor may end the grant for a material breach that the customer fails to remedy after written notice. The order defines the cure period. The customer's applicable data access and export rights survive termination.
