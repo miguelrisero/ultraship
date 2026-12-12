@@ -176,13 +176,16 @@ This option remains available after exhaustion of the automatic attempt and both
 On exhaustion, keep the plan and dependent slices pending unless test-only confirmation or owner-decision resumption qualifies and passes. Report the blocker to the superior.
 The superior has two options for ordinary recovery:
 
-- **Authorize one planning recovery per distinct resolved finding, with at most two recoveries per scope.**
+- **Authorize one planning recovery per distinct resolved finding. Limit ordinary superior authorizations to two per scope.**
   Before authorization, the superior must have the assigned driver record the finding and the frozen amended plan SHA256.
   Describe the underlying failed condition in stable terms. Cite evidence for the condition and how the frozen amendment resolves it.
   Before authorization, compare the condition with every used recovery for the scope.
   For Ship `1.22.24`, use the recorded blocker and resolution. Count all used recoveries toward both limits.
   The same blocker counts as one finding regardless of label, reviewer, or plan digest.
-  Two used recoveries exhaust planning recovery for the scope even for a new finding.
+  After two used recoveries, the CoC may authorize one further recovery at a time. In a standalone run, the user authorizes it.
+  For each further recovery, the frozen amendment must answer every open finding with a recorded disposition.
+  Keep the plan pending while any finding is unanswered.
+  Record the authorization message, its sender, and its time in the recovery record.
   The superior may authorize only one pending recovery at a time per scope.
   The authorization covers any required refutation followed by one fresh independent confirmation.
   Bind the authorization to the scope, amended plan SHA256, repository SHA, and evidence manifest SHA256.
