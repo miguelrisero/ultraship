@@ -20,6 +20,7 @@ class AgentBodyTests(unittest.TestCase):
             ('driver', ('driver--astra', 'driver--sol')),
             ('writer', ('writer--astra', 'writer--sol', 'writer--opus', 'writer--fable52')),
             ('triage', ('triage--astra', 'triage--sol', 'triage--opus')),
+            ('verifier', ('verifier--astra', 'verifier--opus', 'verifier--sonnet')),
             ('reviewer', ('reviewer--astra', 'reviewer--sol', 'reviewer--opus')),
             ('planner', ('planner--astra', 'planner--sol', 'planner--opus', 'planner--fable52')),
             ('panel-reviewer', ('reviewer--fable52', 'reviewer--opus-panel')),
