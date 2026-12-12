@@ -194,10 +194,23 @@ class ImportantPlanningContractTests(unittest.TestCase):
                 self.assertIn(requirement, self.plan)
 
     def test_rework_stops_after_one_additional_attempt(self):
-        self.assertRegex(self.gate, r'(?s)Allow one rework attempt after the initial attempt\..*'
+        self.assertRegex(self.gate, r'(?s)Allow one automatic rework attempt per planning scope after the initial attempt\..*'
                                     r'Persist the rework count.*'
                                     r'On exhaustion, keep the plan and dependent slices pending')
         self.assertIn('Apply this limit to every return to planning or refutation', self.gate)
+        recovery = self.gate.partition('On exhaustion,')[2]
+        for requirement in (
+            'The superior may narrow the scope or authorize one fresh independent confirmation per scope',
+            'Before authorizing confirmation, the superior must record how the frozen amendment resolves the blocker',
+            'Bind the authorization to the scope, amended plan SHA256, repository SHA, and evidence manifest SHA256',
+            'Mark the authorization used before the first recovery dispatch',
+            'Preserve that record across handoff and recovery',
+            'Repeat any required refutation before confirmation',
+            'The review and any retry grant zero authority for implementation or publication',
+            'only after both rounds qualify. Keep dependent slices pending until then',
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertIn(requirement, recovery)
 
     def test_design_panel_keeps_a_frozen_plan_on_both_routes(self):
         ordinary = self.plan.split('### Important planning\n', 1)[0]

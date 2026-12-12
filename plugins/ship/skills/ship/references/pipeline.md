@@ -92,18 +92,24 @@ Keep dependent work pending on missing, unreadable, or mismatched evidence.
 Keep the plan pending if either round is missing, blocked, incomplete, or stale.
 Keep unresolved material contradictions pending, even after a confirmation pass. Require a passing confirmation for the exact final plan.
 
-Allow one rework attempt after the initial attempt.
+Allow one automatic rework attempt per planning scope after the initial attempt.
 Apply this limit to every return to planning or refutation, including after a failed confirmation or an evidence change.
 Persist the rework count in the run record before any return to planning or refutation.
 Keep the count for the same planning scope across handoff and recovery.
-Repeat both rounds if the plan or its evidence changes after confirmation and the limit permits.
-On exhaustion, keep the plan and dependent slices pending. Report the unresolved issue and the next permitted action to the superior.
+Repeat both rounds if the plan or its evidence changes after confirmation. This requirement applies to automatic rework and authorized recovery.
+
+On exhaustion, keep the plan and dependent slices pending. Report the blocker to the superior.
+The superior may narrow the scope or authorize one fresh independent confirmation per scope.
+Before authorizing confirmation, the superior must record how the frozen amendment resolves the blocker.
+Bind the authorization to the scope, amended plan SHA256, repository SHA, and evidence manifest SHA256 in the run record.
+Mark the authorization used before the first recovery dispatch. Preserve that record across handoff and recovery.
+Repeat any required refutation before confirmation.
 Continue independent work. Route owner decisions through the [existing contract](owner-decisions.md) and preserve [execution admission](../SKILL.md#execution-admission).
 
 Record each `plan-refute` and `plan-confirm` result on the run board as it returns.
 Use the exact `agent-type@agent-id`, repository SHA, verdict, and frozen plan digest.
 Mark planning passed on the board only after both rounds qualify. Keep dependent slices pending until then.
-The review gives zero authority for implementation or publication.
+The review and any retry grant zero authority for implementation or publication.
 
 ## 3. Slices
 
