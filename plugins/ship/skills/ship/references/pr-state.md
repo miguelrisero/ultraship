@@ -140,13 +140,14 @@ A snapshot check with `isRequired: true` covers a required check that the cached
 | `polled_at` | UTC time of the read |
 | `url`, `number` | The PR |
 | `state` | `OPEN`, `CLOSED` or `MERGED` |
-| `isDraft`, `headRefOid`, `baseRefName`, `baseRefOid` | Draft flag, head SHA, base branch and PR base SHA |
+| `isDraft`, `headRefOid`, `baseRefName` | Draft flag, head SHA and base branch |
 | `mergeable`, `mergeStateStatus` | GitHub merge state, such as `CONFLICTING` or `DIRTY` |
 | `reviewDecision` | `REVIEW_REQUIRED`, `APPROVED`, `CHANGES_REQUESTED` or `null`. `ready` accepts `MERGEABLE` with `BLOCKED` only when `reviewDecision` is `REVIEW_REQUIRED`. |
 | `mergedAt`, `mergeCommitOid` | Merge time and merge commit, or `null` |
 | `readyAt` | Time of the latest ready-for-review event, or `null` when the PR was never a draft |
 | `rollupState` | Combined status of the head commit, or `null` when the head has no check |
 | `checks` | One entry for each check on the head commit |
+| `runSkips` | Each skipped check of an Actions run on the head commit, also one that a newer report hides in `checks` |
 | `suites` | One entry for each check suite on the head commit |
 | `threads` | One entry for each review thread |
 | `rateLimit` | GraphQL `cost`, `remaining` and `resetAt` of the read that made the answer |
@@ -160,18 +161,12 @@ Each `checks` entry has these fields:
 - `startedAt`: start time of a check run, or creation time of a commit status.
 - `link`: the details URL.
 - `runId`, `runCreatedAt`, `runEvent` and `workflow`: the Actions workflow run of a check run and its workflow name, or `null`.
-- `runPath`, `runRepo` and `runHead`: the workflow file location and the run's head SHA, when available.
-
-On a ready PR, draft-era skips can pass only for `pull_request` and `pull_request_target` runs.
-The caller and its local reusable workflows must match byte for byte at the run head and both base SHAs.
-A remote reusable workflow must use a full commit SHA.
-The checker caches one contents read per file and SHA for the duration of the wait.
-A skip must match a unique literal job name and have a condition that uses only inputs and literals.
-Each input must come from a literal caller value or a default independent of draft state.
-An unreadable file or cache, an expired read budget, or an unsupported condition keeps the run pending.
 
 The snapshot keeps the newest report of each check name of each workflow and event, as `gh pr checks` does.
 A report with no `startedAt` is queued, so it counts as the newest.
+
+On a ready PR, `watch-checks.sh` keeps the checks of a run pending when the run was created before `readyAt` and skipped a job.
+A run that starts while the PR is ready replaces it.
 
 Each `suites` entry has `status`, `conclusion`, and the `runId`, `runCreatedAt`, `runEvent` and `workflow` of its Actions workflow run, or `null`.
 A workflow run that fails at startup has a suite with conclusion `STARTUP_FAILURE` and no check.
