@@ -64,7 +64,7 @@ Hook state lives in `${XDG_STATE_HOME:-~/.local/state}/ultraship`. Each `pre` ca
 
 ## Merge lock for a busy main
 
-When main requires green checks on an up-to-date branch, a merge outside a queue makes the running final CI run of the next PR stale. List each such repository in the host config `${SHIP_MERGE_LOCK_CONFIG:-${XDG_STATE_HOME:-~/.local/state}/ship/merge-lock}`, one line each:
+When main requires an up-to-date branch, each merge invalidates the next PR's running CI checks. List one repository per line in `${SHIP_MERGE_LOCK_CONFIG:-${XDG_STATE_HOME:-$HOME/.local/state}/ship/merge-lock}` on the host. Name at least one required check per repository. The config accepts blank lines and `#` comments.
 
 ```text
 # <owner>/<repo> [required-check-name ...]
@@ -84,6 +84,16 @@ On its turn, the run reads the PR again. An up-to-date PR that is still green me
 It reads and updates the branch through GraphQL, whose budget is apart from the REST budget that other tools on the host spend. When GitHub refuses a call on the API rate limit, the run keeps any lock or ticket it holds while it waits by `gh-wait limit` for the reset (a minute for a secondary limit) plus a random 0-300 seconds, and continues; that wait does not count as CI time. It prints `merged <PR> <merge commit>`, or one line with the cause of a failure.
 
 Each lock is a file in `${XDG_STATE_HOME:-~/.local/state}/ship/merge-lock.d/`, and the holder is in `<lock>.holder`, which the run removes when it releases the lock; a wait line reads a holder whose pid is gone as an unknown run. Each waiting run keeps a ticket `<lock>.<arrival time in ns>-<pid>.ticket` there and holds a file lock on it for its whole life. A run removes its ticket when it ends, also on SIGTERM or SIGHUP, with one exception. A run that reached the front keeps its ticket as a rejoin ticket when a signal or an interrupt stops it, or when it stops while its PR stays open with no failed check, no conflict, no failed branch update, no version or merge refusal, and CI within 75 minutes. The rejoin ticket lasts until 20 minutes after the first such stop of the PR, across all its runs. A new run of the same PR adopts the rejoin ticket with its place, also from behind it in the queue, and the other runs wait for it until then. The OS releases the lock and the ticket lock when the run ends, also after a crash or a kill, and any run removes a ticket whose lock is free, except a rejoin ticket before its time ends. A stopped run keeps its ticket lock and its place; the wait line names it. A repository without a config line has no merge lock route; its direct merges keep the plugin version check.
+
+### Check plugin versions without merging
+
+For each plugin the PR changes, both `plugin.json` and `marketplace.json` must list a version above the one on the base branch. The Ship hook runs this check before a direct `gh pr merge`. For repositories in the config, `merge_lock.py` checks versions before merging.
+
+```bash
+python3 "${CLAUDE_PLUGIN_ROOT}/scripts/merge_lock.py" <PR number> --repo <owner/repo> --check-version [--head <SHA>]
+```
+
+`--check-version` runs only the version check. It reads the PR head by default. Use `--head <SHA>` to check a specific commit. The command prints `version check: pass` and exits 0 on success. On refusal, it prints the reason and exits 3. An error exits 1.
 
 ## Test
 
