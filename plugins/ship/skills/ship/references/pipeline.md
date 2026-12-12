@@ -103,7 +103,6 @@ Keep missing planned tests, missing acceptance checks, and design, premise, scop
 Use the test-only route for missing planned test controls.
 Require the independent confirmer to verify each classification against the exact final plan. Use a fresh eligible seat if unavailable.
 The classification check reviews the same final plan SHA256 once. It is not a rework attempt, recovery, resumption, or test-only confirmation and leaves every allowance and count unchanged.
-The confirmer judges each finding by its substance. Before confirming an implementation-gate finding, the confirmer verifies that the finding asks solely for implementation code or test results that cannot exist before implementation and that it identifies no defect in the plan's design, premises, scope, plan evidence, or named check.
 Only confirmed implementation-gate findings become implementation requirements. Apply the thresholds below to all remaining plan findings.
 Record each requirement verbatim on the run board, bound to the scope and final plan SHA256.
 Carry it into each dependent slice brief and the completion-gate review brief.
@@ -119,35 +118,31 @@ Record each P2 and P3 finding on the run board as fixed, ticketed, or assigned t
 Keep confirmation pending for any P0, P1, or missing disposition.
 If a fix changes any frozen identity, apply the review and rework rules below to the new identities.
 Keep unresolved material contradictions pending regardless of severity, even after a confirmation pass.
-Dispatch dependent work only after both rounds qualify, all material contradictions clear, and every separate action gate passes.
+Dispatch dependent work only after both rounds qualify, all material contradictions clear, and every separate action and scope gate passes.
 
-Allow one automatic rework attempt per planning scope after the initial attempt.
-Apply this limit to every return to planning or refutation except superior-authorized planning recovery, owner-decision resumption and test-only confirmation below.
-This includes returns after a failed confirmation or an evidence change.
-Persist the automatic rework count in the run record before starting the automatic attempt.
+Allow one automatic rework attempt per planning scope after the initial attempt. Persist the count in the run record before automatic rework.
+Count every return to planning or refutation, even after failed confirmation or an evidence change. Exempt only superior-authorized planning recovery, owner-decision resumption and test-only confirmation below.
 Repeat both rounds for every plan or evidence change after confirmation except the verified test-only amendment below.
+
+**Claim step.** The scope's assigned driver alone controls dispatch and the authoritative planning recovery record within the run record.
+Transfer sole custody of the record and dispatch together at handoff, without overlap.
+Each claim is one indivisible step under sole custody. The driver verifies eligibility, sole custody and every binding.
+Only if all checks pass, record the use with all bindings in the same record before dispatch.
+Hold dispatch and dependent work on any failure, stale evidence, uncertain custody or an unverified claim.
+Preserve the scope's rework count and recovery record across failure, handoff, session recovery and scope renaming. Keep every used entry, even on a mismatch.
+Recheck all bindings before each dispatch, verdict acceptance and dependent work. Keep the plan and dependent work pending on any mismatch.
 
 **Owner-decision resumption.** Resume ordinary review once per existing planning scope, even after all three allowances run out.
 Require a verified owner decision that resolves the sole blocking finding. Apply the [verification and replay rules](owner-decisions.md#consume-and-finish).
 Incorporate the verified owner decision into the resumed draft. Freeze that draft before claiming the resumption.
 Freeze the event ID, event hash and blocking finding. Bind them to the scope, frozen draft SHA256, repository SHA and evidence manifest SHA256.
-Apply the assigned driver's sole custody and handoff rules below to the claim and dispatch.
-Before refutation, the assigned driver claims the resumption in the scope's authoritative planning recovery record as one indivisible step:
-Verify eligibility, sole custody, all bindings and zero prior resumptions for this scope.
-Only if all checks pass, record the use with the frozen draft SHA256 and all other bindings. Otherwise hold dispatch.
-This use covers one ordinary refutation of that frozen draft and one confirmation of a qualifying final plan.
-After refutation, apply the ordinary refutation rules above to decide whether the frozen final plan qualifies for confirmation.
-If a later amendment requires fresh refutation, use only a route that the ordinary rework rules permit.
-Keep the plan pending if none applies. Preserve the used record and every ordinary limit.
-Never start a second owner-decision resumption or reset any count.
-Only if the plan qualifies, the assigned driver adds its exact final plan SHA256 once to the same used record.
-Do this under sole custody before confirmation dispatch. Preserve the draft binding.
+Before refutation, apply the claim step to the resumption. Verify zero prior resumptions for this scope during the claim.
+The event opens review only: one ordinary refutation of the frozen draft and one confirmation if the final plan qualifies under ordinary refutation rules.
+Under sole custody before confirmation dispatch, the driver adds the qualifying final plan SHA256 once to the same used record. Preserve the draft binding.
 Require the confirmation brief, verdict and each dependent dispatch to match that final plan SHA256.
-Recheck all bindings before each dispatch, verdict acceptance and dependent work. Keep the plan and dependent work pending on any mismatch.
-Preserve the use across failure, handoff, session recovery and scope renaming. Leave automatic rework, planning recovery and test-only allowances unchanged.
-The event opens review only. Require both ordinary independent rounds to qualify before dependent work. Keep every separate action and scope gate.
+If a later amendment requires fresh refutation, use only a route that the ordinary rework rules permit. Keep the plan pending if none applies.
+Never start a second owner-decision resumption or reset any count. Leave automatic rework, planning recovery and test-only allowances unchanged.
 Exclude raw owner-event material from reviewer briefs and readable files unless it qualifies as authorized frozen plan evidence above.
-Keep refutation findings and dispositions out of confirmation even then.
 
 **Test-only confirmation.** Allow one fresh independent confirmation per scope only when both rounds would otherwise repeat.
 This option remains available after exhaustion of the automatic attempt and both planning recoveries. It neither consumes nor resets those allowances.
@@ -161,17 +156,11 @@ This option remains available after exhaustion of the automatic attempt and both
    Apply the author and model exclusions above to all reviewers, including the baseline refuter. The eligible refuter may review the diff.
 3. Record the qualifying baseline refutation and passing diff review together in the planning recovery record.
    Bind them to the scope, baseline and amended plan SHA256s, verified diff SHA256 and named requests.
-   Include the repository SHA and evidence manifest SHA256. Recheck all bound identities before dispatch, verdict acceptance and dependent work.
-   Apply the assigned driver's sole custody and handoff rules below to this separate claim and dispatch.
-   Before confirmation dispatch, the assigned driver performs one indivisible step:
-   Verify eligibility, sole custody and zero prior test-only uses in the scope's authoritative planning recovery record.
-   Only if all checks pass, mark the bound test-only claim as used in that same record.
-   Preserve that used entry across failure, handoff and session recovery.
+   Include the repository SHA and evidence manifest SHA256. Count the baseline refutation only with the verified diff.
+   Before confirmation dispatch, apply the claim step separately to test-only confirmation. Verify zero prior test-only uses for this scope during the claim.
 4. Follow the confirmation rules above with a fresh independent agent. Exclude the diff reviewer and the models of the refuter and diff reviewer.
    Give the confirmer only the frozen amended plan, permitted evidence and required brief rules.
    Exclude the diff, requests and all earlier review material from the brief and readable files.
-   Count the baseline refutation only with the verified diff. Require a passing confirmation for the exact amended plan.
-   Hold dispatch and dependent work on failure, stale evidence, uncertain custody or an unverified claim. Keep every separate action gate.
 
 On exhaustion, keep the plan and dependent slices pending unless test-only confirmation or owner-decision resumption qualifies and passes. Report the blocker to the superior.
 The superior has two options for ordinary recovery:
@@ -184,39 +173,29 @@ The superior has two options for ordinary recovery:
   Apply the per-finding limit and the two-recovery limit only to ordinary superior authorizations.
   The same blocker counts as one finding regardless of label, reviewer, or plan digest.
   After two used recoveries, the CoC may authorize one further recovery at a time. In a standalone run, the user authorizes it.
-  For each further recovery, the frozen amendment must answer every open finding with a recorded disposition.
-  Keep the plan pending while any finding is unanswered.
-  A finding that a later review marks unanswered remains open and keeps the plan pending until another amendment answers it.
-  Record each authorization as `ordinary` or `further` in the recovery record.
-  Record the authorization message, its sender, and its time in the recovery record.
+  Keep the plan pending for any unanswered finding. If a later review marks one unanswered, keep it open until another amendment answers it.
+  Record each authorization's type (`ordinary` or `further`), message, sender and time in the recovery record.
   The superior may authorize only one pending recovery at a time per scope.
   The authorization covers any required refutation followed by one fresh independent confirmation.
   Bind each authorization to the scope, amended plan SHA256, repository SHA, and evidence manifest SHA256.
   For each further recovery, bind the authorization message, sender, and time to those same four values.
-  The scope's assigned driver alone controls the authoritative recovery record within the run record and dispatches recoveries.
-  Transfer sole custody of the record and dispatch together at handoff, without overlap.
-  Before the first dispatch, the driver claims the authorization once as an indivisible step:
-  Verify sole custody and confirm that the exact bound authorization is still the scope's sole pending authorization.
-  Verify the recorded authorization type and every binding against the exact frozen amendment.
-  Check that the type matches the scope's prior uses.
+  Before the first dispatch, apply the claim step once to the authorization. During the claim, verify the following:
+  Confirm that the exact bound authorization remains the scope's sole pending authorization.
+  Verify the recorded type and every binding against the exact frozen amendment. Match the type to the scope's prior uses.
   For an ordinary superior authorization, recheck both limits against all current uses in the recovery record.
   For a further recovery, verify authorization from the CoC or, in a standalone run, the user.
   For that recovery, verify that the frozen amendment answers every open finding with a recorded disposition.
-  Only if all checks pass, mark that authorization used in the same record before dispatch.
-  If any check fails or the driver cannot establish sole custody or the claim, hold dispatch and dependent work.
-  If any bound identity changes after dispatch, keep dependent work pending. Report the blocker to the superior.
-  Keep the authorization marked as used.
+  Report any change to a bound identity after dispatch to the superior as a blocker.
 - **Narrow the scope.** Start a new planning scope only when the superior removes the blocked work and its dependent slices.
   Preserve the old scope's rework count and planning recovery record. Apply the normal planning gates to the narrower scope.
   If removed work returns, use its original scope record.
 
-Preserve each scope's rework count and planning recovery record across handoff and session recovery.
 Renaming a scope resets none of the three limits.
 Continue independent work. Route owner decisions through the [existing contract](owner-decisions.md) and preserve [execution admission](../SKILL.md#execution-admission).
 
 Record each `plan-refute` and `plan-confirm` result on the run board as it returns.
 Use the exact `agent-type@agent-id`, repository SHA, verdict, and frozen plan digest.
-Mark planning passed on the board only after both rounds qualify. Keep dependent slices pending until then.
+Mark planning passed on the board only after both rounds qualify.
 The review and any retry grant zero authority for implementation or publication.
 
 ## 3. Slices

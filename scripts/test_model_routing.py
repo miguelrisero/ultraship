@@ -220,14 +220,22 @@ class ImportantPlanningContractTests(unittest.TestCase):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, rule)
 
+    def test_claim_step(self):
+        heading = '**Claim step.**'
+        self.assertEqual(self.gate.count(heading), 1)
+        claim = self.gate.partition(heading)[2].partition('\n\n')[0]
+        self.assertIn('Each claim is one indivisible step under sole custody. The driver verifies eligibility, sole custody and every binding.', claim)
+        self.assertIn('Only if all checks pass, record the use with all bindings in the same record before dispatch.', claim)
+        self.assertIn('Hold dispatch and dependent work on any failure, stale evidence, uncertain custody or an unverified claim.', claim)
+        self.assertIn('Recheck all bindings before each dispatch, verdict acceptance and dependent work.', claim)
+
     def test_owner_decision_resumption(self):
         rule = self.gate.partition('**Owner-decision resumption.**')[2].partition('\n\n')[0]
         self.assertIn('](owner-decisions.md#consume-and-finish)', rule)
         for requirement in (
             'Freeze the event ID, event hash and blocking finding. Bind them to the scope, frozen draft SHA256, repository SHA and evidence manifest SHA256.',
-            'Verify eligibility, sole custody, all bindings and zero prior resumptions for this scope.',
+            'Before refutation, apply the claim step to the resumption. Verify zero prior resumptions for this scope during the claim.',
             'Never start a second owner-decision resumption or reset any count.',
-            'Recheck all bindings before each dispatch, verdict acceptance and dependent work.',
         ):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, rule)
@@ -236,8 +244,8 @@ class ImportantPlanningContractTests(unittest.TestCase):
         rule = self.gate.partition('**Test-only confirmation.**')[2].partition('On exhaustion,')[0]
         for requirement in (
             'Bind them to the scope, baseline and amended plan SHA256s, verified diff SHA256 and named requests.',
-            'Recheck all bound identities before dispatch, verdict acceptance and dependent work.',
-            'zero prior test-only uses',
+            'Before confirmation dispatch, apply the claim step separately to test-only confirmation.',
+            'Verify zero prior test-only uses for this scope during the claim.',
         ):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, rule)
@@ -251,8 +259,7 @@ class ImportantPlanningContractTests(unittest.TestCase):
             'Bind each authorization to the scope, amended plan SHA256, repository SHA, and evidence manifest SHA256.',
             'For each further recovery, bind the authorization message, sender, and time to those same four values.',
             'For an ordinary superior authorization, recheck both limits against all current uses in the recovery record.',
-            'Only if all checks pass, mark that authorization used in the same record before dispatch.',
-            'If any check fails or the driver cannot establish sole custody or the claim, hold dispatch and dependent work.',
+            'Before the first dispatch, apply the claim step once to the authorization.',
         ):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, recovery)
