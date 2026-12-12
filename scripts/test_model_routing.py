@@ -198,6 +198,7 @@ class ImportantPlanningContractTests(unittest.TestCase):
         for requirement in (
             'Pass the exact final plan only with zero P0 and zero P1 findings and a recorded disposition for each P2 and P3 finding.',
             'The confirmer verifies each classification.',
+            'A confirmed implementation requirement does not count toward the pass thresholds.',
             'Each unmet or unreported requirement is a P1 finding at that head.',
         ):
             with self.subTest(requirement=requirement):
@@ -225,8 +226,12 @@ class ImportantPlanningContractTests(unittest.TestCase):
         rule = self.rework_rule()
         for requirement in (
             'Give each blocking finding one fix round. Amend and freeze the plan.',
+            'Apply step 2 to each amendment.',
+            'Treat findings with the same failed condition as one finding, whatever the label, reviewer, or plan digest.',
             'Have a refuter recheck the findings that the amendment answers. Then run a fresh confirmation of the new final plan.',
-            'Send a finding that blocks a second time, or a plan with no route left, to the superior: the CoC, or the user in a standalone run.',
+            'Send the superior (CoC or standalone user) a finding that blocks twice, '
+            'or a plan that needs a third rework round or has no route.',
+            'A fresh confirmation follows the decision.',
         ):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, rule)
@@ -250,7 +255,7 @@ class ImportantPlanningContractTests(unittest.TestCase):
     def test_superior_and_further_recovery(self):
         rule = self.rework_rule()
         for requirement in (
-            'The superior authorizes one more round, narrows the scope, or decides.',
+            'The superior authorizes one more round, narrows the scope, or decides the blocked question.',
             'Record the authorization sender, time, and plan SHA256 on the run board.',
         ):
             with self.subTest(requirement=requirement):
@@ -259,7 +264,8 @@ class ImportantPlanningContractTests(unittest.TestCase):
         self.assertNotIn('further recovery', self.gate)
 
     def test_narrow_scope(self):
-        self.assertIn('The superior authorizes one more round, narrows the scope, or decides.', self.rework_rule())
+        self.assertIn('The superior authorizes one more round, narrows the scope, or decides the blocked question.',
+                      self.rework_rule())
 
     def test_design_panel_routing(self):
         self.assertIn('Run `ship:panel design` on the frozen plan', self.ordinary)
