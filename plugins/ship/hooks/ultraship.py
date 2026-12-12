@@ -1247,7 +1247,7 @@ def owner_data_mentioned(command):
                      rf'|{re.escape(os.path.realpath(config))}', plain) is not None
 
 
-def owner_data_cache_only(command, cwd):
+def owner_data_cache_only(command):
     """For a failed parse or unresolved target, require a literal cache path for every config mention."""
     home = os.environ.get('HOME')
     plain = command.translate(str.maketrans('', '', "'\"\\"))
@@ -1458,7 +1458,7 @@ def owner_data_denial(command, cwd):
     # A `cd` inside the command moves every relative target and `$PWD` away from the event cwd.
     cd_inside = re.search(r'(?:^|[;&|({\n])\s*(?:cd|pushd)(?:\s|$)', command)
     pwd = None if cd_inside else cwd
-    mentioned = owner_data_mentioned(command) and not owner_data_cache_only(command, pwd)
+    mentioned = owner_data_mentioned(command) and not owner_data_cache_only(command)
     try:
         targets = list(writer_write_targets(command, owner=True))
         names = owner_data_names(command, pwd)
