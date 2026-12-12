@@ -25,10 +25,7 @@ state_py="${reader[1]}"
 
 err="$(mktemp)"
 skips="$(mktemp)"
-workflow_cache="$(mktemp)" || workflow_cache=
-cache_path="$workflow_cache"
-workflow_deadline=$((started + (timeout > 0 ? timeout : 45)))
-trap 'rm -f "$err" "$skips" ${workflow_cache:+"$workflow_cache"}' EXIT
+trap 'rm -f "$err" "$skips"' EXIT
 reason() {
   local line
   line="$(head -n 1 "$err")"
@@ -44,43 +41,26 @@ unignored() {
 }
 # Print the snapshot on stdin as one PR line (fields joined by \x1f, so an empty field keeps its place),
 # then one tab-separated line per check: bucket, name, link, isRequired, runId, runCreatedAt, draft-dependent skip.
-# The PR line includes the startup failure and unfinished run IDs, followed by the workflow cache status.
+# The PR line ends with two space-separated lists of run IDs: the check suites that failed at startup
+# ("?" for no run), and the unfinished check suites of a workflow run.
 table() {
   python3 -I -c '
 import json, runpy, sys
-from pathlib import Path
 s = json.load(sys.stdin)
 bad = set()
-cache_failed = False
 if not s["isDraft"] and s["readyAt"] and any(c["conclusion"] == "SKIPPED"
                                              for c in s.get("runSkips", s["checks"])):
-    state = runpy.run_path(sys.argv[1])
-    candidates = state["draft_skip_rows"](s)
-    if candidates and "runSkips" not in s:
-        # A snapshot from an older reader can hide a skip behind a newer report, so prove nothing from it.
-        bad = {str(c["runId"]) for c in candidates}
-    elif candidates:
-        cache_path = Path(sys.argv[2])
-        try:
-            if not sys.argv[2]:
-                raise OSError("workflow cache unavailable")
-            cached = cache_path.read_text()
-            cache = json.loads(cached) if cached else {}
-            bad = state["draft_skips"](s, candidates, cache, int(sys.argv[3]))
-            cache_path.write_text(json.dumps(cache))
-        except (OSError, ValueError, AttributeError, TypeError):
-            bad = {str(c["runId"]) for c in candidates}
-            cache_failed = True
+    # Every run that started while the PR was a draft and skipped a job is draft-dependent.
+    bad = {str(c["runId"]) for c in runpy.run_path(sys.argv[1])["draft_skip_rows"](s)}
 startup = " ".join(str(u["runId"] or "?") for u in s["suites"] if u["conclusion"] == "STARTUP_FAILURE")
 unfinished = " ".join(str(u["runId"]) for u in s["suites"] if u["runId"] and u["status"] != "COMPLETED")
 print("\x1f".join(["/".join(s["url"].split("/")[3:5]), s["baseRefName"], s["headRefOid"], str(s["isDraft"]).lower(),
-                   s["mergeable"] or "", s["mergeStateStatus"] or "", s["readyAt"] or "", startup, unfinished,
-                   "failed" if cache_failed else ""]))
+                   s["mergeable"] or "", s["mergeStateStatus"] or "", s["readyAt"] or "", startup, unfinished]))
 for c in s["checks"]:
     fields = ["" if c[k] is None else str(c[k])
               for k in ("bucket", "name", "link", "isRequired", "runId", "runCreatedAt")]
     print("\t".join(fields + ["True" if str(c["runId"]) in bad else ""]))
-' "$state_py" "$cache_path" "$workflow_deadline"
+' "$state_py"
 }
 
 good=
@@ -109,9 +89,8 @@ while :; do # bound: the start and remaining deadlines exit the loop
     good=1
     # After a good live read, later polls can use a server answer polled after this script started.
     cache=(--cache-since "$started")
-    IFS=$'\x1f' read -r repo base head draft mergeable merge_state ready startup unfinished cache_failed \
+    IFS=$'\x1f' read -r repo base head draft mergeable merge_state ready startup unfinished \
       <<<"$(head -n 1 <<<"$parsed")"
-    [ -z "$cache_failed" ] || cache_path=
     checks="$(tail -n +2 <<<"$parsed")"
     if [ "$mergeable" = CONFLICTING ] || [ "$merge_state" = DIRTY ]; then conflict="branch conflicts with $base"; fi
     # The required list comes from classic protection and branch rules, read once per run through a one-hour cache.
@@ -147,7 +126,7 @@ while :; do # bound: the start and remaining deadlines exit the loop
     fi
     # A PR can have been a draft, and some workflows start no run on ready_for_review. So on a ready PR, a green
     # row from an Actions run counts when the run was created at or after the latest ready_for_review event,
-    # or every skipped job has a draft-independent condition. A re-run keeps created_at and replays the draft payload.
+    # or skipped no job. A re-run keeps created_at and replays the draft payload.
     # On a base that requires no check, an unfinished workflow run can still add checks, so it holds the
     # wait unless all its visible checks are ignored, and a run that failed at startup reports no check, so its
     # check suite fails the wait.
