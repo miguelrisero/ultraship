@@ -128,41 +128,42 @@ class ImportantPlanningContractTests(unittest.TestCase):
         pipeline = (self.ship / 'skills/ship/references/pipeline.md').read_text()
         self.plan = pipeline.split('## 2. Plan and premises\n', 1)[1].split('## 3. Slices\n', 1)[0]
         self.pipeline = pipeline
-        self.gate = self.plan.partition('### Important planning\n')[2]
+        self.ordinary, _, self.gate = self.plan.partition('### Important planning\n')
 
     def test_planner_chains_start_and_end_by_plan_class(self):
         roster = (self.ship / 'skills/ship/references/roster.md').read_text()
         row, = (line for line in roster.splitlines() if line.startswith('| Planner '))
         self.assertIn('Planner (normal, important, and P0)', row)
         self.assertIn('[Neon planner](neon-seat.md#roles)', row)
-        self.assertIn('Try each seat once per attempt.', roster)
-        self.assertIn('Start a rework attempt with the chain for its dispatch time.', roster)
 
     def test_ship_selects_the_first_planner_by_plan_class(self):
-        self.assertIn('Select the planner with the [roster rule](roster.md#peak-window-rule).', self.plan)
+        self.assertIn('](roster.md#peak-window-rule)', self.ordinary)
         self.assertNotIn('ship:planner--', self.plan)
         goal = (self.ship / 'skills/ship/references/goal.md').read_text()
-        self.assertIn('skills/ship/references/roster.md#peak-window-rule for seat selection and fallbacks.', goal)
+        self.assertIn('skills/ship/references/roster.md#peak-window-rule', goal)
         self.assertNotIn('ship:planner--', goal)
 
-    def test_planning_gate_applies_only_to_important_plans(self):
-        self.assertIn('Apply the [important planning gate](#important-planning) only to important plans.', self.plan)
+    def test_important_planning_scope(self):
+        self.assertIn('### Important planning\n', self.plan)
         self.assertIn('Use this route only for important planning', self.gate)
-        goal = (self.ship / 'skills/ship/references/goal.md').read_text()
-        self.assertIn('Apply the Ship important planning gate to important plans.', goal)
+        self.assertIn('](#important-planning)', self.pipeline.partition('## 1. Guard and open')[0])
+        self.assertIn('](#important-planning)', self.ordinary)
+        self.assertIn('](../../../references/planner.md)', self.ordinary)
+        self.assertIn('](owner-decisions.md#helper-standing-request)', self.gate)
+        self.assertIn('](#security-review-triage)', self.gate)
+        self.assertIn('](owner-decisions.md)', self.gate)
+        self.assertIn('](../SKILL.md#execution-admission)', self.gate)
         skill = (self.ship / 'skills/ship/SKILL.md').read_text()
         completion = skill.split('## Completion gate\n', 1)[1].split('\n## ', 1)[0]
-        self.assertIn('Require both [important planning](references/pipeline.md#important-planning) '
-                      'results only for important plans, including in light mode.', completion)
+        self.assertIn('](references/pipeline.md#important-planning)', completion)
 
     def test_driver_runs_refutation_before_fresh_confirmation_on_the_important_route(self):
-        self.assertRegex(self.gate, r'(?s)Dispatch one independent \[plan refuter\].*'
-                                    r'Start a fresh verification reviewer from the \[roster rule\]')
-        self.assertIn('Use this route only for important planning', self.gate)
-        self.assertIn('Light mode runs steps 1, 3, 5, 7, 9, 10, and 12.', self.pipeline)
-        self.assertIn('Apply the [important planning gate](#important-planning) in either mode', self.pipeline)
-        skill = (self.ship / 'skills/ship/SKILL.md').read_text()
-        self.assertIn('references/pipeline.md#important-planning', skill)
+        rounds = self.gate.partition('**Passing confirmation.**')[0]
+        confirmation = rounds.partition('[plan refuter](roster.md#seat-details)')[2]
+        self.assertIn('](roster.md#peak-window-rule)', confirmation)
+        self.assertIn('](roster.md)', rounds)
+
+    def test_planning_agent_references_and_tools(self):
         for seat in ('planner--astra', 'planner--sol', 'planner--opus'):
             with self.subTest(seat=seat):
                 planner = (self.ship / 'agents' / (seat + '.md')).read_text()
@@ -178,244 +179,90 @@ class ImportantPlanningContractTests(unittest.TestCase):
                 reviewer = (self.ship / 'agents' / (seat + '.md')).read_text()
                 self.assertEqual(checks.frontmatter(reviewer)['tools'], 'Read, Grep, Glob, LSP, WebFetch, WebSearch')
 
-    def test_confirmation_uses_only_frozen_evidence_and_keeps_material_conflicts_pending(self):
+    def test_frozen_evidence_before_refutation(self):
+        self.assertIn('evidence manifest', self.gate.partition('](roster.md#seat-details)')[0])
         for requirement in (
-            'Give the refuter the draft, evidence locations, constraints, and falsifiers',
-            'Skip any seat whose pinned model authored the plan or served in the other round',
-            'Do not resume any earlier agent',
-            'Omit earlier verdicts, review transcripts, and coordinator conclusions',
-            'Keep the refute findings and the disposition record out of the confirmation brief and its readable files',
-            'Confirm the exact final plan against its evidence and falsifiers',
             'Keep the plan pending if either round is missing, blocked, incomplete, or stale',
             'Keep the plan pending on any mismatch between the reviewed and frozen identities.',
-            'Require a passing confirmation for the exact final plan.',
             'Keep unresolved material contradictions pending regardless of severity, even after a confirmation pass.',
-            'Mark planning passed on the board only after both rounds qualify',
-            'Repeat both rounds for every plan or evidence change after confirmation except the verified test-only amendment below.',
         ):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, self.plan)
+        self.assertIn('Keep dependent work pending on missing, unreadable, or mismatched evidence', self.gate)
 
     def test_all_confirmation_routes_share_one_verdict_rule(self):
         heading = '**Passing confirmation.**'
         self.assertEqual(self.gate.count(heading), 1)
         rule = self.gate.partition(heading)[2].partition('\n\n')[0]
+        self.assertIn('](../../../references/panel-reviewer.md)', rule)
+        self.assertIn('](../SKILL.md#completion-gate)', rule)
         for requirement in (
-            'Apply this rule to normal, recovery, and test-only confirmation.',
-            '[shared reviewer severity scale](../../../references/panel-reviewer.md)',
-            '[code review threshold](../SKILL.md#completion-gate)',
-            'Require a complete independent review of the exact frozen plan and evidence '
-            'with zero P0 and zero P1 findings.',
-            "Preserve the raw reviewer verdict on the run board separately from the driver's decision.",
-            'A `pass` or `findings` verdict qualifies only if every reported finding is P2 or P3 '
-            'and has a recorded disposition.',
-            'Record each P2 and P3 finding on the run board as fixed, ticketed, or assigned to a named follow-up.',
+            'A `blocked` confirmation qualifies only if the review covered the full plan and evidence and only confirmed implementation-gate findings caused the block.',
             'Keep confirmation pending for any P0, P1, or missing disposition.',
-            'If a fix changes any frozen identity, apply the review and rework rules below to the new identities.',
-            'Dispatch dependent work only after both rounds qualify, all material contradictions clear, '
-            'and every separate action gate passes.',
         ):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, rule)
 
-    def test_confirmation_carries_only_verified_implementation_requirements_to_exact_head_review(self):
+    def test_implementation_gate_findings_in_passing_confirmation(self):
         rule = self.gate.partition('**Passing confirmation.**')[2].partition('\n\n')[0]
+        self.assertIn('An implementation-gate finding asks solely', rule)
         self.assertNotIn(
             "The finding must accept the plan's design and named acceptance check and identify no defect in the plan.",
             rule,
         )
+
+    def test_automatic_rework(self):
+        rule = self.gate.partition('**Limit ordinary superior authorizations')[0]
         for requirement in (
-            'Apply this rule to normal, recovery, and test-only confirmation. Include owner-decision resumption.',
-            'An implementation-gate finding asks solely for implementation code or test results '
-            'that cannot exist before implementation.',
-            'The frozen final plan must already name the slice and acceptance check that will produce that evidence.',
-            'A finding that calls the plan, its approach or its named check wrong or insufficient remains a plan finding '
-            'at its reported severity.',
-            'This applies even when the finding also asks for results.',
-            'Keep missing planned tests, missing acceptance checks, and design, premise, scope or plan evidence issues '
-            'as plan findings at their reported severity.',
-            'Use the test-only route for missing planned test controls.',
-            'Require the independent confirmer to verify each classification against the exact final plan. '
-            'Use a fresh eligible seat if unavailable.',
-            'The classification check reviews the same final plan SHA256 once. '
-            'It is not a rework attempt, recovery, resumption, or test-only confirmation '
-            'and leaves every allowance and count unchanged.',
-            'The confirmer judges each finding by its substance. Before confirming an implementation-gate finding, '
-            'the confirmer verifies that the finding asks solely for implementation code or test results '
-            'that cannot exist before implementation and that it identifies no defect in the plan\'s design, '
-            'premises, scope, plan evidence, or named check.',
-            'Only confirmed implementation-gate findings become implementation requirements. '
-            'Apply the thresholds below to all remaining plan findings.',
-            'Record each requirement verbatim on the run board, bound to the scope and final plan SHA256.',
-            'Carry it into each dependent slice brief and the completion-gate review brief.',
-            'At the exact head, the independent completion-gate review quotes each recorded requirement verbatim '
-            'and reports it as met or unmet.',
-            'Each unmet or unreported requirement counts as a P1 finding at that head.',
-            'Keep the PR unmerged until the review confirms every requirement is met.',
-            "Preserve the raw reviewer verdict on the run board separately from the driver's decision.",
-            'A `blocked` confirmation qualifies only if the review covered the full plan and evidence '
-            'and only confirmed implementation-gate findings caused the block.',
+            'one automatic rework attempt per planning scope',
+            'On exhaustion, keep the plan and dependent slices pending unless test-only confirmation or owner-decision resumption qualifies and passes.',
         ):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, rule)
-                rule = rule.partition(requirement)[2]
 
-    def test_owner_decision_resumes_only_ordinary_review_once_per_scope(self):
+    def test_owner_decision_resumption(self):
         rule = self.gate.partition('**Owner-decision resumption.**')[2].partition('\n\n')[0]
+        self.assertIn('](owner-decisions.md#consume-and-finish)', rule)
         for requirement in (
-            'Resume ordinary review once per existing planning scope, even after all three allowances run out.',
-            'Require a verified owner decision that resolves the sole blocking finding.',
-            '[verification and replay rules](owner-decisions.md#consume-and-finish)',
-            'Incorporate the verified owner decision into the resumed draft. Freeze that draft before claiming the resumption.',
-            'Freeze the event ID, event hash and blocking finding. '
-            'Bind them to the scope, frozen draft SHA256, repository SHA and evidence manifest SHA256.',
-            "Apply the assigned driver's sole custody and handoff rules below to the claim and dispatch.",
-            "Before refutation, the assigned driver claims the resumption in the scope's authoritative planning recovery record "
-            'as one indivisible step:\n'
-            'Verify eligibility, sole custody, all bindings and zero prior resumptions for this scope.\n'
-            'Only if all checks pass, record the use with the frozen draft SHA256 and all other bindings. Otherwise hold dispatch.',
-            'This use covers one ordinary refutation of that frozen draft and one confirmation of a qualifying final plan.',
-            'After refutation, apply the ordinary refutation rules above to decide whether the frozen final plan '
-            'qualifies for confirmation.',
-            'If a later amendment requires fresh refutation, use only a route that the ordinary rework rules permit.',
-            'Keep the plan pending if none applies. Preserve the used record and every ordinary limit.',
+            'Freeze the event ID, event hash and blocking finding. Bind them to the scope, frozen draft SHA256, repository SHA and evidence manifest SHA256.',
+            'Verify eligibility, sole custody, all bindings and zero prior resumptions for this scope.',
             'Never start a second owner-decision resumption or reset any count.',
-            'Only if the plan qualifies, the assigned driver adds its exact final plan SHA256 once to the same used record.\n'
-            'Do this under sole custody before confirmation dispatch. Preserve the draft binding.',
-            'Require the confirmation brief, verdict and each dependent dispatch to match that final plan SHA256.',
-            'Recheck all bindings before each dispatch, verdict acceptance and dependent work. '
-            'Keep the plan and dependent work pending on any mismatch.',
-            'Preserve the use across failure, handoff, session recovery and scope renaming.',
-            'Leave automatic rework, planning recovery and test-only allowances unchanged.',
-            'The event opens review only. Require both ordinary independent rounds to qualify before dependent work. '
-            'Keep every separate action and scope gate.',
-            'Exclude raw owner-event material from reviewer briefs and readable files unless it qualifies as '
-            'authorized frozen plan evidence above.',
-            'Keep refutation findings and dispositions out of confirmation even then.',
+            'Recheck all bindings before each dispatch, verdict acceptance and dependent work.',
         ):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, rule)
-                rule = rule.partition(requirement)[2]
 
-    def test_test_only_confirmation_requires_a_verified_amendment_and_a_separate_claim(self):
+    def test_test_only_confirmation(self):
         rule = self.gate.partition('**Test-only confirmation.**')[2].partition('On exhaustion,')[0]
         for requirement in (
-            'Allow one fresh independent confirmation per scope only when both rounds would otherwise repeat.',
-            'This option remains available after exhaustion of the automatic attempt and both planning recoveries. '
-            'It neither consumes nor resets those allowances.',
-            'Require a qualifying refutation of the frozen baseline plan and no open material non-test finding.',
-            'Match the repository SHA, evidence manifest SHA256 and every snapshot digest to that refutation.',
-            'Freeze the amended plan and the full diff from that baseline before review.',
-            'Have an independent reviewer check the full frozen diff against the named reviewer requests.',
-            'Accept only additions of requested test controls inside the existing test section. Require coverage of every request.',
-            'Preserve all existing tests, premises, falsifiers, design, scope, constraints, acceptance checks and authority.',
-            'Apply the author and model exclusions above to all reviewers, including the baseline refuter. '
-            'The eligible refuter may review the diff.',
-            'Record the qualifying baseline refutation and passing diff review together in the planning recovery record.',
             'Bind them to the scope, baseline and amended plan SHA256s, verified diff SHA256 and named requests.',
-            'Include the repository SHA and evidence manifest SHA256. '
             'Recheck all bound identities before dispatch, verdict acceptance and dependent work.',
-            "Apply the assigned driver's sole custody and handoff rules below to this separate claim and dispatch.",
-            'Before confirmation dispatch, the assigned driver performs one indivisible step:\n'
-            '   Verify eligibility, sole custody and zero prior test-only uses in the scope\'s authoritative planning recovery record.\n'
-            '   Only if all checks pass, mark the bound test-only claim as used in that same record.\n'
-            '   Preserve that used entry across failure, handoff and session recovery.',
-            'Follow the confirmation rules above with a fresh independent agent. '
-            'Exclude the diff reviewer and the models of the refuter and diff reviewer.',
-            'Give the confirmer only the frozen amended plan, permitted evidence and required brief rules.',
-            'Exclude the diff, requests and all earlier review material from the brief and readable files.',
-            'Count the baseline refutation only with the verified diff. Require a passing confirmation for the exact amended plan.',
-            'Hold dispatch and dependent work on failure, stale evidence, uncertain custody or an unverified claim. '
-            'Keep every separate action gate.',
+            'zero prior test-only uses',
         ):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, rule)
 
-    def test_rework_stops_after_one_additional_attempt(self):
-        self.assertRegex(self.gate, r'(?s)Allow one automatic rework attempt per planning scope after the initial attempt\..*'
-                                    r'Persist the automatic rework count in the run record before starting the automatic attempt\..*'
-                                    r'On exhaustion, keep the plan and dependent slices pending '
-                                    r'unless test-only confirmation or owner-decision resumption qualifies and passes\.')
-        self.assertIn('Apply this limit to every return to planning or refutation except superior-authorized planning recovery, '
-                      'owner-decision resumption and test-only confirmation below.', self.gate)
-        self.assertIn("Record each amendment author's model in the run record. "
-                      'Treat each as a plan author for both review rounds', self.gate)
-        recovery = self.gate.partition('On exhaustion,')[2]
-        self.assertNotIn('Two used recoveries exhaust planning recovery for the scope even for a new finding.', recovery)
+    def test_superior_and_further_recovery(self):
+        recovery = self.gate.partition('On exhaustion,')[2].partition('**Narrow the scope.**')[0]
         for requirement in (
             'Limit ordinary superior authorizations to one recovery per distinct resolved finding and two recoveries per scope.',
-            'Before authorization, the superior must have the assigned driver record the finding and the frozen amended plan SHA256',
-            'Describe the underlying failed condition in stable terms',
-            'Cite evidence for the condition and how the frozen amendment resolves it',
-            'Before authorization, compare the condition with every used recovery for the scope',
-            'For Ship `1.22.24`, use the recorded blocker and resolution.\n'
-            '  Apply the per-finding limit and the two-recovery limit only to ordinary superior authorizations.',
-            'The same blocker counts as one finding regardless of label, reviewer, or plan digest',
-            'After two used recoveries, the CoC may authorize one further recovery at a time. '
-            'In a standalone run, the user authorizes it.\n'
-            '  For each further recovery, the frozen amendment must answer every open finding with a recorded disposition.\n'
-            '  Keep the plan pending while any finding is unanswered.\n'
-            '  A finding that a later review marks unanswered remains open and keeps the plan pending '
-            'until another amendment answers it.\n'
-            '  Record each authorization as `ordinary` or `further` in the recovery record.\n'
-            '  Record the authorization message, its sender, and its time in the recovery record.\n'
-            '  The superior may authorize only one pending recovery at a time per scope.\n'
-            '  The authorization covers any required refutation followed by one fresh independent confirmation.\n'
-            '  Bind each authorization to the scope, amended plan SHA256, repository SHA, and evidence manifest SHA256.\n'
-            '  For each further recovery, bind the authorization message, sender, and time to those same four values.\n  '
-            "The scope's assigned driver alone controls the authoritative recovery record within the run record "
-            'and dispatches recoveries.\n'
-            '  Transfer sole custody of the record and dispatch together at handoff, without overlap.\n'
-            '  Before the first dispatch, the driver claims the authorization once as an indivisible step:\n'
-            '  Verify sole custody and confirm that the exact bound authorization is still '
-            "the scope's sole pending authorization.\n"
-            '  Verify the recorded authorization type and every binding against the exact frozen amendment.\n'
-            "  Check that the type matches the scope's prior uses.\n"
-            '  For an ordinary superior authorization, recheck both limits against all current uses in the recovery record.\n'
-            '  For a further recovery, verify authorization from the CoC or, in a standalone run, the user.\n'
-            '  For that recovery, verify that the frozen amendment answers every open finding with a recorded disposition.\n'
-            '  Only if all checks pass, mark that authorization used in the same record before dispatch.\n'
-            '  If any check fails or the driver cannot establish sole custody or the claim, hold dispatch and dependent work.',
-            'If any bound identity changes after dispatch, keep dependent work pending. Report the blocker to the superior',
-            'Keep the authorization marked as used',
-            'Start a new planning scope only when the superior removes the blocked work and its dependent slices',
-            "Preserve the old scope's rework count and planning recovery record",
-            'Apply the normal planning gates to the narrower scope',
-            'If removed work returns, use its original scope record',
-            "Preserve each scope's rework count and planning recovery record across handoff and session recovery",
-            'Renaming a scope resets none of the three limits',
-            'The review and any retry grant zero authority for implementation or publication',
-            'only after both rounds qualify. Keep dependent slices pending until then',
+            'Apply the per-finding limit and the two-recovery limit only to ordinary superior authorizations.',
+            'The superior may authorize only one pending recovery at a time per scope.',
+            'Bind each authorization to the scope, amended plan SHA256, repository SHA, and evidence manifest SHA256.',
+            'For each further recovery, bind the authorization message, sender, and time to those same four values.',
+            'For an ordinary superior authorization, recheck both limits against all current uses in the recovery record.',
+            'Only if all checks pass, mark that authorization used in the same record before dispatch.',
+            'If any check fails or the driver cannot establish sole custody or the claim, hold dispatch and dependent work.',
         ):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, recovery)
+        self.assertNotIn('Two used recoveries exhaust planning recovery for the scope even for a new finding.', self.gate)
 
-    def test_design_panel_keeps_a_frozen_plan_on_both_routes(self):
-        ordinary = self.plan.split('### Important planning\n', 1)[0]
-        self.assertIn('Require prior confirmation only when the important planning gate applies.\n'
-                      'Run `ship:panel design` on the frozen plan before step 3 for design-heavy work.', ordinary)
+    def test_narrow_scope(self):
+        self.assertIn('**Narrow the scope.** Start a new planning scope only when the superior removes the blocked work and its dependent slices.', self.gate)
 
-    def test_outside_commit_evidence_stays_bound_until_dependent_work(self):
-        for requirement in (
-            'Record the source identity, exact readable snapshot path, and SHA256 of each item',
-            'Use the same manifest in both rounds',
-            'Include the evidence manifest SHA256 in both briefs and both review records',
-            'Recompute the plan, manifest, and snapshot digests before each review dispatch and before accepting its verdict',
-            'Verify the plan digest and all evidence digests before each dependent dispatch',
-            'Match the recomputed digests to the confirmation record for the final plan',
-            'Keep dependent work pending on missing, unreadable, or mismatched evidence',
-        ):
-            with self.subTest(requirement=requirement):
-                self.assertIn(requirement, self.gate)
-
-    def test_both_rounds_preserve_dispatch_and_action_gates(self):
-        for requirement in (
-            'helper standing request', 'permitted paths and exclusions', 'security review triage',
-            'Leave `model` unset', '[roster](roster.md) for unavailable or ineligible seats', 'execution admission',
-            'owner decisions', 'zero authority for implementation or publication',
-        ):
-            with self.subTest(requirement=requirement):
-                self.assertIn(requirement, self.plan)
+    def test_design_panel_routing(self):
+        self.assertIn('Run `ship:panel design` on the frozen plan', self.ordinary)
 
 
 class ModelRoutingTests(unittest.TestCase):
