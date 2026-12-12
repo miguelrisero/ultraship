@@ -133,11 +133,15 @@ def main():
             print(f'error: {main_ref} is missing; run git fetch origin main', file=sys.stderr)
             return 2
         if git('rev-list', '--merges', args.head, '--not', main_ref):
-            base = git('merge-base', main_ref, args.head).decode().strip()
-            paths = row_paths(row_blobs(base))
+            bases = git('merge-base', '--all', main_ref, args.head).decode().splitlines()
+            paths = {}
+            for base in bases:
+                for row_id, path in row_paths(row_blobs(base)).items():
+                    paths.setdefault(row_id, path)
+            prefixes = ','.join(base[:12] for base in bases)
             head_paths = row_paths(rows_files)
             for row_id in sorted(paths.keys() - head_paths.keys(), key=str):
-                problems.append(f'refused: {paths[row_id]}#{row_id} from the main merge base {base[:12]} is missing at the head')
+                problems.append(f'refused: {paths[row_id]}#{row_id} from the main merge base {prefixes} is missing at the head')
 
         tables = [table for number, body in enumerate(bodies, 1) for table in inventory_tables(body, number)]
         for table_line, header, entries in tables:
