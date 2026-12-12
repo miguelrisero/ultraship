@@ -112,10 +112,11 @@ The superior has two options:
   The superior may authorize only one pending recovery at a time per scope in the existing run record.
   The authorization covers any required refutation followed by one fresh independent confirmation.
   Bind the authorization to the scope, amended plan SHA256, repository SHA, and evidence manifest SHA256 in the run record.
-  Before the first dispatch, recheck both limits against the scope's current used records.
-  If either limit fails, block dispatch and keep dependent work pending.
-  Otherwise, mark the authorization used in the separate planning recovery record before dispatch.
-  Perform the recheck and marking as one indivisible step.
+  Before the first dispatch, perform the checks and mark the authorization used as one indivisible step:
+  Verify that the exact bound authorization is still the scope's sole pending authorization.
+  Recheck both limits against the scope's current used records.
+  If any check fails, block dispatch and keep dependent work pending.
+  Otherwise, mark that authorization used in the separate planning recovery record before dispatch.
   If any bound identity changes after dispatch, keep dependent work pending. Report the blocker to the superior.
   Keep the authorization marked as used in the run record.
 - **Narrow the scope.** Start a new planning scope only when the superior removes the blocked work and its dependent slices.

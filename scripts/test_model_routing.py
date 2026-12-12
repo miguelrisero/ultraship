@@ -215,10 +215,11 @@ class ImportantPlanningContractTests(unittest.TestCase):
             'The superior may authorize only one pending recovery at a time per scope in the existing run record',
             'The authorization covers any required refutation followed by one fresh independent confirmation',
             'Bind the authorization to the scope, amended plan SHA256, repository SHA, and evidence manifest SHA256',
-            "Before the first dispatch, recheck both limits against the scope's current used records.\n"
-            '  If either limit fails, block dispatch and keep dependent work pending.\n'
-            '  Otherwise, mark the authorization used in the separate planning recovery record before dispatch.\n'
-            '  Perform the recheck and marking as one indivisible step.',
+            'Before the first dispatch, perform the checks and mark the authorization used as one indivisible step:\n'
+            "  Verify that the exact bound authorization is still the scope's sole pending authorization.\n"
+            "  Recheck both limits against the scope's current used records.\n"
+            '  If any check fails, block dispatch and keep dependent work pending.\n'
+            '  Otherwise, mark that authorization used in the separate planning recovery record before dispatch.',
             'If any bound identity changes after dispatch, keep dependent work pending. Report the blocker to the superior',
             'Keep the authorization marked as used in the run record',
             'Start a new planning scope only when the superior removes the blocked work and its dependent slices',
