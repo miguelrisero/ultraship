@@ -1106,6 +1106,32 @@ class ModelRoutingTests(unittest.TestCase):
                 self.assertEqual(checks.inspect_text(text + '---\n', Path('agents/test.md')),
                                  ['gpt-6.3-astra agents require explicit high effort'])
 
+    def test_escaped_model_key_rejects_retired_astra(self):
+        backslash = '\\'
+        for key in (r'"mo\x64el"', f'"m{backslash}u006fdel"', r'"\U0000006dodel"'):
+            with self.subTest(key=key):
+                text = f'---\nname: test\ndescription: Routing contract.\n{key}: gpt-6.2-astra\n---\n'
+                self.assertEqual(checks.inspect_text(text, Path('agents/test.md')),
+                                 ['unsupported model: gpt-6.2-astra'])
+
+    def test_astra_validator_accepts_scalar_quotes_comments_and_trailing_space(self):
+        for model, effort in (
+            ('"model": \'gpt-6.3-astra\' # primary', 'effort: high # required'),
+            (r''' 'model': "gpt-6.3-\x61stra"'''.lstrip(), '"effort": \'high\''),
+            ('model: "gpt-6.3-astra"  ', 'effort: \'high\'\t '),
+            ('model: gpt-6.3-astra\t# primary', 'effort: high  '),
+        ):
+            with self.subTest(model=model, effort=effort):
+                text = f'---\nname: test\ndescription: Routing contract.\n{model}\n{effort}\n---\n'
+                self.assertEqual(checks.inspect_text(text, Path('agents/test.md')), [])
+
+    def test_frontmatter_preserves_quotes_and_hashes_inside_scalars(self):
+        text = "---\n'agent''s hint': 'Keep ''this'' # text' # comment\nargument-hint: foo#bar # comment\n---\n"
+        self.assertEqual(checks.frontmatter(text), {
+            "agent's hint": "Keep 'this' # text",
+            'argument-hint': 'foo#bar',
+        })
+
     def test_fable52_seats_pin_fable_and_keep_base_tool_limits(self):
         for seat, base, effort in (('planner--fable52', 'planner--sol', 'xhigh'),
                                    ('writer--fable52', 'writer--sol', 'high'),

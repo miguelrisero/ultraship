@@ -4,6 +4,7 @@ import argparse
 import json
 from pathlib import Path
 import re
+from string import hexdigits
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -15,23 +16,81 @@ MODELS = {
 EFFORTS = {'low', 'medium', 'high', 'xhigh', 'max'}
 
 
+# YAML 1.2 double-quoted escapes.
+YAML_ESCAPES = {
+    '0': '\0', 'a': '\a', 'b': '\b', 't': '\t', '\t': '\t', 'n': '\n',
+    'v': '\v', 'f': '\f', 'r': '\r', 'e': '\x1b', ' ': ' ', '"': '"',
+    '/': '/', '\\': '\\', 'N': '\x85', '_': '\xa0', 'L': chr(0x2028), 'P': chr(0x2029),
+}
+
+
+def read_scalar(text, *, key=False):
+    """Return a single-line YAML scalar and its unconsumed suffix."""
+    quote = text[:1]
+    if quote not in ('"', "'"):
+        for i, char in enumerate(text):
+            if key and char == ':' and text[i + 1:i + 2] in ('', ' ', '\t'):
+                return text[:i].rstrip(' \t'), text[i:]
+            if char == '#' and (i == 0 or text[i - 1] in ' \t'):
+                return text[:i].rstrip(' \t'), ''
+        return text.rstrip(' \t'), ''
+
+    parts = []
+    i = 1
+    while i < len(text):
+        char = text[i]
+        i += 1
+        if char == quote:
+            if quote != "'" or text[i:i + 1] != quote:
+                return ''.join(parts), text[i:]
+            i += 1
+        elif quote == '"' and char == '\\':
+            escape = text[i:i + 1]
+            i += 1
+            width = {'x': 2, 'u': 4, 'U': 8}.get(escape)
+            if width:
+                digits = text[i:i + width]
+                if len(digits) != width or any(digit not in hexdigits for digit in digits):
+                    raise ValueError('invalid YAML hexadecimal escape')
+                char = chr(int(digits, 16))
+                i += width
+            elif escape in YAML_ESCAPES:
+                char = YAML_ESCAPES[escape]
+            else:
+                raise ValueError('invalid YAML escape')
+        parts.append(char)
+    raise ValueError('unterminated quoted scalar')
+
+
 def frontmatter(text):
     """Read top-level scalar fields; CLI validation owns full YAML validation."""
     if not text.startswith('---\n'):
         raise ValueError('frontmatter must start on line 1')
-    head, sep, _ = text[4:].partition('\n---')
-    if not sep:
-        raise ValueError('frontmatter closing fence missing')
     fields = {}
     key = None
-    for line in head.splitlines():
-        match = re.match(r'''^(["']?)([\w-]+)\1\s*:\s*(.*)$''', line)
-        if match:
-            _, key, value = match.groups()
-            fields[key] = '' if value in ('|', '>', '|-', '>-') else value.strip('\"\'')
-        elif line[:1].isspace() and key:
-            fields[key] += ' ' + line.strip()
-    return {key: value.strip() for key, value in fields.items()}
+    for line in text[4:].split('\n'):
+        if line.rstrip(' \t') == '---':
+            return fields
+        if not line.strip():
+            continue
+        if line.startswith((' ', '\t')):
+            if key:
+                fields[key] = (fields[key] + ' ' + line.strip()).strip()
+            continue
+        if line.startswith('#'):
+            continue
+        key, rest = read_scalar(line, key=True)
+        rest = rest.lstrip(' \t')
+        if not key or not rest.startswith(':'):
+            raise ValueError('expected a frontmatter key followed by a colon')
+        raw_value = rest[1:].lstrip(' \t')
+        value, suffix = read_scalar(raw_value)
+        tail = suffix.lstrip(' \t')
+        if tail and (tail == suffix or not tail.startswith('#')):
+            raise ValueError('unexpected text after a quoted scalar')
+        block = raw_value[:1] in ('|', '>') and value in ('|', '>', '|-', '>-')
+        fields[key] = '' if block else value
+    raise ValueError('frontmatter closing fence missing')
 
 
 def inspect_text(text, path):
