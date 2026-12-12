@@ -130,13 +130,24 @@ class ClaimRowsTests(unittest.TestCase):
         commit(row_table('A') + '\n[[retired]]\nid = "B"\n', 'retire B')
         self.assert_passes('', 'claims=0 rows=0 legacy=0')
 
-    def test_missing_origin_main_preserves_claims_result(self):
+    def test_nested_main_merge_refuses_row_dropped_before_feature_merge(self):
+        base = self.head
+        commit = self.start_merge(row_table('B'))
+        commit(row_table('A') + row_table('B'), 'merge main into feature')
+        nested = self.head[:12]
+        commit(row_table('A'), 'drop B before merging feature')
+        self.git('-C', str(self.repo), 'branch', '-m', 'feature')
+        self.git('-C', str(self.repo), 'checkout', '-qb', 'lane', base)
+        self.git('-C', str(self.repo), 'merge', '--no-ff', '-qm', 'merge feature', 'feature')
+        self.head = self.git('-C', str(self.repo), 'rev-parse', 'HEAD')
+        self.assert_refused('', f'merge {nested}: {ROWS}#B from a merge parent is missing at the head')
+
+    def test_missing_origin_main_is_an_error(self):
         self.git('-C', str(self.repo), 'update-ref', '-d', 'refs/remotes/origin/main')
-        advisory = 'advisory: merge row check skipped because refs/remotes/origin/main is missing'
-        valid = self.assert_passes(table(claim('current', f'`{ROWS}#10`')), 'claims=1 rows=1 legacy=0')
-        invalid = self.assert_refused(table(claim('current', f'`{ROWS}#7`')), f'{ROWS}#7: not a [[row]]')
-        for result in (valid, invalid):
-            self.assertEqual(result.stdout.splitlines()[:-1], [advisory])
+        result = self.run_script(table(claim('current', f'`{ROWS}#10`')))
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(result.stderr, 'error: refs/remotes/origin/main is missing; run git fetch origin main\n')
+        self.assertEqual(result.stdout, '')
 
     def test_live_rows_pass(self):
         body = 'Intro text.\n\n' + table(claim('current', f'`{ROWS}#10`'),

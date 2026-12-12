@@ -130,9 +130,10 @@ def main():
         except subprocess.CalledProcessError as error:
             if error.returncode != 1:
                 raise
-            print(f'advisory: merge row check skipped because {main_ref} is missing')
+            print(f'error: {main_ref} is missing; run git fetch origin main', file=sys.stderr)
+            return 2
         else:
-            merges = git('rev-list', '--merges', '--first-parent', args.head, '--not', main_ref).decode().split()
+            merges = git('rev-list', '--merges', args.head, '--not', main_ref).decode().split()
             if merges:
                 head_ids = set(row_paths(rows_files))
             for merge in merges:
