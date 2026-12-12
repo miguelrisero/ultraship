@@ -3030,6 +3030,26 @@ def row_reanchor_gate(data, command):
                  'every protected row path and the ship state folder.')
 
 
+def row_conflict_gate(data, command):
+    """Admit only the exact row conflict command: `apply` for a ship writer; `list` also for a driver or the main session."""
+    tool = str(Path(__file__).resolve().parents[1] / 'skills/ship/scripts/row_conflict.py')
+    path = r'/[A-Za-z0-9_./:@+,-]+'
+    exact = re.fullmatch(re.escape('python3 -I ' + tool) + r' (?:(list)(?: ' + path + r')+|(apply) ' + path
+                         + r' [0-9a-f]{64}(?: --hunk [1-9][0-9]*=(?:ours|theirs|both))*)', command)
+    if not exact or not all(protected_row_path(word) for word in command.split(' ')[4:] if word.startswith('/')):
+        deny('Row conflict gate: a command that names row_conflict must be one literal invocation, `python3 -I ' + tool
+             + ' list <abs row file>...` or `python3 -I ' + tool + ' apply <abs row file> <file_sha256> --hunk '
+             '<n>=ours|theirs|both ...`, with canonical absolute tests/mutation paths and one row file per apply. '
+             'To stage, test or read the resolver, name its folder or run unittest discover.')
+    step = exact[1] or exact[2]
+    agent_type = data.get('agent_type') or ''
+    writer = agent_type.startswith('ship:writer--')
+    if not (writer or step == 'list' and (not agent_type or re.fullmatch(r'ship:driver(?:--.+)?', agent_type))):
+        deny('Row conflict gate: `apply` runs only in a ship writer seat (`ship:writer--*`); `list` also runs for a '
+             'ship driver and the main session. Reviewers, planners, triage, verifiers, researchers and other agents '
+             f'do not run `{step}`. Report the conflict to the driver, who briefs a writer with a commit grant.')
+
+
 def writer_row_merge_denial(command, cwd):
     """Check Git metadata for a whole-file resolution without exposing row text."""
     # shortcut: the trigger sees literal paths in shell text; upgrade to argv enforcement for computed paths.
@@ -3148,6 +3168,9 @@ def checks(data):
         trigger = command.translate(str.maketrans('', '', "'\"\\")).casefold()
         if '--row-file' in trigger or '--row-id' in trigger or 'row_reanchor' in trigger and '--row-' in trigger:
             row_reanchor_gate(data, command)
+        # A variable or substitution can build the step word, so any text that names the resolver takes the gate.
+        if 'row_conflict' in trigger:
+            row_conflict_gate(data, command)
     if role(data, 'writer'):
         if tool in ('mcp__bettercoding__create_input', 'mcp__bettercoding__update_input',
                     'mcp__bettercoding__set_input_status'):

@@ -2003,5 +2003,103 @@ class HookTests(unittest.TestCase):
                 self.assertIn('Only the driver and the main session', self.reason)
 
 
+class RowConflictHookTests(unittest.TestCase):
+    """The complete `ultraship.py pre` hook on Claude Code PreToolUse payloads for the row conflict commands."""
+
+    def setUp(self):
+        self.root = Path(os.path.realpath(self.enterContext(tempfile.TemporaryDirectory())))
+        self.repo = self.root / 'repo'
+        self.row = self.repo / 'tests/mutation/rows.toml'
+        self.row.parent.mkdir(parents=True)
+        self.row.write_text('synthetic')
+        tool = 'python3 -I ' + str(ROOT / 'plugins/ship/skills/ship/scripts/row_conflict.py')
+        self.tool = tool
+        self.list = f'{tool} list {self.row}'
+        self.apply = f'{tool} apply {self.row} {"a" * 64} --hunk 1=both --hunk 2=ours'
+        self.exact = 'Row conflict gate: a command that names row_conflict must be one literal invocation'
+
+    def decision(self, command, agent_type):
+        payload = {'session_id': 'session-1', 'transcript_path': str(self.root / 'session-1.jsonl'),
+                   'cwd': str(self.repo), 'permission_mode': 'default', 'hook_event_name': 'PreToolUse',
+                   'tool_name': 'Bash', 'tool_input': {'command': command, 'description': 'Resolve row conflicts'},
+                   'tool_use_id': 'toolu_1'}
+        if agent_type is not None:
+            payload.update(agent_id='agent-1', agent_type=agent_type)
+        done = subprocess.run([sys.executable, '-I', str(ROOT / 'plugins/ship/hooks/ultraship.py'), 'pre'],
+                              input=json.dumps(payload), text=True, capture_output=True, check=True, timeout=20,
+                              env={**os.environ, 'XDG_STATE_HOME': str(self.root / 'state')}, cwd=self.repo)
+        output = json.loads(done.stdout)['hookSpecificOutput'] if done.stdout else {}
+        return output.get('permissionDecision') == 'deny', output.get('permissionDecisionReason', '')
+
+    def assert_admitted(self, command, agent_type):
+        denied, reason = self.decision(command, agent_type)
+        self.assertFalse(denied, reason)
+
+    def assert_refused(self, command, agent_type, text):
+        denied, reason = self.decision(command, agent_type)
+        self.assertTrue(denied)
+        self.assertIn(text, reason)
+
+    def test_writer_runs_list_and_apply(self):
+        for command in (self.list, self.apply, f'{self.list} {self.row.with_name("other.toml")}',
+                        self.apply.replace(' --hunk 1=both --hunk 2=ours', ''),
+                        self.apply.replace('1=both', '12=theirs')):
+            with self.subTest(command=command):
+                self.assert_admitted(command, 'ship:writer--sol')
+
+    def test_driver_and_main_session_run_list_only(self):
+        for caller in ('ship:driver--sol', 'ship:driver', '', None):
+            with self.subTest(caller=caller):
+                self.assert_admitted(self.list, caller)
+                self.assert_refused(self.apply, caller, 'runs only in a ship writer seat')
+
+    def test_other_roles_are_refused_for_both_steps(self):
+        for caller in ('ship:reviewer--sol', 'ship:planner--opus', 'ship:triage--sol', 'ship:verifier--opus',
+                       'ship:researcher--luna', 'writer--sol', 'other:writer--sol', 'ship:writer', 'ship:driverx'):
+            for command in (self.list, self.apply):
+                with self.subTest(caller=caller, command=command.split()[3]):
+                    self.assert_refused(command, caller, 'Reviewers, planners, triage, verifiers, researchers')
+
+    def test_every_role_needs_the_exact_form(self):
+        tool = str(ROOT / 'plugins/ship/skills/ship/scripts/row_conflict.py')
+        for command in (self.apply.replace(' -I ', ' '), self.apply.replace(tool, '/copy/row_conflict.py'),
+                        self.apply + ' && true', self.apply + '\n', 'X=1 ' + self.apply,
+                        self.apply.replace('1=both', '1="both"'), self.apply.replace('1=both', '1=mine'),
+                        self.apply.replace(str(self.row), 'tests/mutation/rows.toml'),
+                        self.apply.replace(str(self.row), str(self.root / 'repo/rows.toml')),
+                        self.apply.replace(str(self.row), str(self.repo / 'tests/../tests/mutation/rows.toml')),
+                        self.apply.replace('a' * 64, 'a' * 63), self.list.replace(' list ', ' "list" '),
+                        self.list.replace(' list ', '  list '), self.list.replace('list', 'LIST'),
+                        f'{self.apply} {self.row.with_name("other.toml")} {"b" * 64}'):
+            for caller in ('ship:writer--sol', 'ship:driver--sol', None, 'ship:reviewer--sol'):
+                with self.subTest(command=command, caller=caller):
+                    self.assert_refused(command, caller, self.exact)
+
+    def test_a_built_step_or_a_wrapper_is_refused(self):
+        rest = self.apply.removeprefix(self.tool + ' apply ')
+        for command in (f'S=apply; {self.tool} $S {rest}', f'S=apply; {self.tool} "$S" {rest}',
+                        f'{self.tool} $(printf apply) {rest}', f"sh -c '{self.apply}'", f'bash -c "{self.apply}"',
+                        f"sh -c '{self.list}'", f'eval "{self.apply}"',
+                        self.apply.replace('row_conflict', "row_con''flict")):
+            for caller in ('ship:writer--sol', 'ship:driver--sol'):
+                with self.subTest(command=command, caller=caller):
+                    self.assert_refused(command, caller, self.exact)
+
+    def test_commands_that_name_the_resolver_file_are_refused(self):
+        for command in ('git add -- plugins/ship/skills/ship/scripts/row_conflict.py scripts/test_row_conflict.py',
+                        'python3 -m unittest discover -s scripts -p test_row_conflict.py',
+                        'grep -n apply plugins/ship/skills/ship/scripts/row_conflict.py'):
+            for caller in ('ship:writer--sol', 'ship:reviewer--sol', None):
+                with self.subTest(command=command, caller=caller):
+                    self.assert_refused(command, caller, self.exact)
+
+    def test_commands_that_name_the_folder_keep_their_decision(self):
+        for command in ('git add -- plugins/ship/skills/ship/scripts scripts',
+                        "python3 -m unittest discover -s scripts -p 'test_*.py'"):
+            for caller in ('ship:writer--sol', 'ship:reviewer--sol', None):
+                with self.subTest(command=command, caller=caller):
+                    self.assert_admitted(command, caller)
+
+
 if __name__ == '__main__':
     unittest.main()
