@@ -232,6 +232,7 @@ class ImportantPlanningContractTests(unittest.TestCase):
             'Allow one automatic rework attempt per planning scope after the initial attempt.',
             'Count every return to planning or refutation as an attempt, '
             'also after a failed confirmation or an evidence change.',
+            'Record the count on the run board before automatic rework.',
             'In each rework attempt, amend and freeze the plan.',
             'Apply step 2 to the amendment.',
             'Have a refuter recheck the findings that the amendment answers. Then run a fresh confirmation of the new final plan.',
