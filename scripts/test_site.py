@@ -80,7 +80,8 @@ class SiteTests(unittest.TestCase):
         self.command(hold=True)
         self.stub(1)
         self.command(hold=True)
-        self.assertEqual(len(self.calls.read_text().splitlines()), 5)
+        self.assertEqual(self.calls.read_text().splitlines(),
+                         ['--root-owned --profile fixture site'] + ['--root-owned site'] * 5)
 
     def test_fleet_requires_confirmed_absence(self):
         os.environ['PATRICIA_PROFILE'] = ''
