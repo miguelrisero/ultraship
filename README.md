@@ -4,6 +4,8 @@ How I ship code with Claude Code: a model-pinned review pipeline (`ship`) and a 
 
 ## Install
 
+Use of ship 1.24.0, chief 1.10.0 and later releases needs an agreement under the terms in [LICENSE](LICENSE). Earlier releases keep the MIT License; see [NOTICE](NOTICE).
+
 ```text
 /plugin marketplace add miguelrisero/ultraship
 /plugin install ship@ultraship
