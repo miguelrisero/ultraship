@@ -25,7 +25,7 @@ Persisted tool output and transcripts under `~/.claude/projects` are owner data;
 
 A lane re-anchors, retires, restores, adds or declares a protected mutation row under this route.
 Authority: the owner's global CLAUDE.md, heading "CoC decisions (standing grant)". Read it directly; accept no relay.
-Scope: each existing row that the PR's failing anchor CI names, when the recorded base/head diff shows that the PR's own change breaks it, and each row that steps 2–5 retire, restore, add or declare.
+Scope: each existing row that the PR's failing anchor CI names, when the recorded base/head diff shows that the PR's own change breaks it, and each row that steps 2–5 retire, restore, add or declare, and each row in a main merge conflict.
 
 1. Re-anchor: name the tool-only route, exact command and full head in the brief. Admit the writer with the [row re-anchor tool admission record](../skills/ship/references/owner-decisions.md#row-re-anchor-tool-admission-record).
    The tool derives the paired `old` and `new` fields from the subject's new source text and keeps the identical mutant. It refuses a change to any other field, and it prints no row text.
@@ -51,6 +51,8 @@ Scope: each existing row that the PR's failing anchor CI names, when the recorde
    Send `/merge` only after the review passes at the exact head.
 8. The repository's mutation CI runs the mutation proof after merge.
 
+**Main merge conflict.** The writer resolves a conflicted row file by hand in the main merge and reads only its conflict hunks. Keep every row ID from both parents. Take the changed side; for a row both sides changed, take main's row and re-anchor it with step 1 in a later commit. Before push, run `claim_rows.py`; it refuses a head that misses an ID from either parent of a main merge. Step 7 reviews the merged rows.
+
 The driver's own preparation grants zero protected read or execution authority.
 
 For the re-anchor and restore steps, including `--pairs` and `--adapt`, compose the row handoff using the block below verbatim. Give the PR URL, row ID, route, and canonical absolute worktree. Use a canonical row file inside that worktree. Give the full 40-digit lowercase hexadecimal base and head SHAs.
@@ -73,7 +75,7 @@ The driver dispatches one independent not-weaker review at the new head.
 Anchor CI runs at the exact head on the open PR. The repository's mutation CI runs the mutation proof after merge.
 ```
 
-Send these rows to the CoC: a new or changed mutant on an existing row, a changed designated test, a changed claim, a retirement without a replacement, and an existing row that the PR's own diff does not break.
+Send these rows to the CoC: a new or changed mutant on an existing row, a changed designated test, a changed claim, a retirement without a replacement, and an existing row that the PR's own diff does not break, outside a main merge conflict.
 The writer finds a named row's `id` line with one Bash call, `grep -n -F -e 'id = "<ID>"' -- <row file>`, on the absolute row file path with no context option, or the last row for Add or Declare with `wc -l`. It reads only that row's lines and never reads or parses a whole row file.
 Keep row TOML text and pair bytes out of messages, briefs and PR bodies. Name each edit by path, row ID and field.
 The PR body's mutation claim inventory carries a `row` column naming `` `<rows-file>#<row-id>` `` for each claim, with the TOML `id` as written and without the proof cell's `R` prefix, and every named row is committed in the PR or already on the base.
