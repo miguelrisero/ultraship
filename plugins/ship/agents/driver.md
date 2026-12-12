@@ -52,7 +52,13 @@ Scope: each existing row that the PR's failing anchor CI names, when the recorde
    Send `/merge` only after the review passes at the exact head.
 8. The repository's mutation CI runs the mutation proof after merge.
 
-**Main merge conflict.** The writer resolves a conflicted row file by hand in the main merge and reads only its conflict hunks. Keep every row ID from both parents. Take the changed side; for a row both sides changed, take main's row and re-anchor it with step 1 in a later commit. Before push, run `claim_rows.py`; it refuses a head that misses an ID from the main merge base. Step 7 reviews the merged rows.
+**Main merge conflict.** The writer resolves each conflicted row file in the origin/main merge with the row conflict tool and reads no row text. The tool refuses a file that differs from Git's conflict output, and it prints counts, digests and row IDs only.
+- List: `python3 -I <plugin root>/skills/ship/scripts/row_conflict.py list <row file>...` prints the `file_sha256` of each file and, for each block, the row IDs on each side. The driver and the main session may also run `list`.
+- Choose one word per block: `ours`, `theirs` or `both`. `both` keeps the complete tables of both sides, with one copy of each identical table; it refuses a shared ID whose tables differ. Keep every row ID from both parents. For a row that both sides changed, choose `theirs` for main's row and re-anchor it with step 1 in a later commit.
+- Apply: `python3 -I <plugin root>/skills/ship/scripts/row_conflict.py apply <row file> <file_sha256> --hunk <n>=<word>...`, with one row file, digest and hunk list for each file. Only a writer seat runs `apply`. Then the writer runs `git add` on the row files and commits the merge.
+- A modify/delete conflict has no blocks: use one literal `git checkout <source> -- <path>` or `git rm -- <path>` from the repository root.
+- Before push, run `claim_rows.py`; it refuses a head that misses an ID from the main merge base.
+- Review inventory: the writer pastes every `apply` output line for each file into the PR body. The completion-gate brief carries `git diff --stat origin/main...HEAD` for every protected row file, with the `dropped_ids` and `changed_ids` lines. Step 7 reviews every row that differs from main at the exact head.
 
 The driver's own preparation grants zero protected read or execution authority.
 
