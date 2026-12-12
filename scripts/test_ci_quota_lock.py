@@ -79,12 +79,23 @@ esac
     def test_all_coordinators_carry_quota_and_lock_rules(self):
         reference = SHIP / 'skills/ship/references/ci-and-locks.md'
         text = reference.read_text()
+        pr_state = (SHIP / 'skills/ship/references/pr-state.md').read_text()
         for phrase in (
-            'GraphQL', '`pr_state.py`', '](pr-state.md)', 'BetterCoding server cache',
-            'Each wait reads live GitHub until one read succeeds',
-            'polled it after the wait started and at most 180 seconds ago',
-            'always read live GitHub',
-            'one-hour cache', 'PR_STATE_SOURCE=github', 'Waits read every 300 seconds',
+            'BetterCoding server cache', 'A wait passes its own start time as `<t>`',
+            'reads are live until one succeeds', 'polls are live until one read succeeds',
+            'A single snapshot (`<PR> 0 0`) is always live', '`threads.sh`: always live',
+            '`polled_at` is at or after `<t>`, at most 180 seconds old',
+            'polled at or after `<t>` and at most 60 seconds ago',
+            '`PR_STATE_SOURCE=github` skips the server cache, the [host-wide cache](#host-wide-cache) '
+            'and the required-context cache',
+            'classic protection', 'active rulesets', 'the rules a non-admin sees',
+            'keeps the list for one hour',
+        ):
+            self.assertIn(phrase, pr_state)
+        for phrase in (
+            'GraphQL', '`pr_state.py`', '](pr-state.md)', '](pr-state.md#sources)',
+            '](pr-state.md#host-wide-cache)', '](pr-state.md#required-contexts)',
+            'always read live GitHub', 'Waits read every 300 seconds',
             'gh run watch', 'check-runs loop', 'job polling',
             'repeated status comments', 'once per failure',
             'gh run view <run-id> --log-failed', '/mq/queue',

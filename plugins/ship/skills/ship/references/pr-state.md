@@ -83,7 +83,7 @@ The reader ignores a recorded reset more than 3700 seconds ahead, because a budg
 
 ## Required contexts
 
-`required` prints the union of the classic required status checks and the branch rules of a base branch.
+`required` prints the union of required status checks from classic protection, the base branch's active rulesets and the rules a non-admin sees.
 A 404 for an unprotected branch, or for a branch without required status checks, gives an empty classic set. Every other read error is a hard or temporary error.
 The reader keeps the list for one hour in `${XDG_STATE_HOME:-$HOME/.local/state}/ultraship/pr-state/required-<owner>-<repo>-<base>.json`. It writes a temporary file, then renames it.
 A snapshot check with `isRequired: true` covers a required check that the cached list does not name yet.
