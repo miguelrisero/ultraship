@@ -5,12 +5,19 @@
 Fetch the remote trunk when permitted. Resolve the default base with `git rev-parse --abbrev-ref origin/HEAD`.
 Populate an unset ref with `git remote set-head origin --auto` when permitted.
 If unavailable, probe `@{upstream}`, local `main`, then `HEAD~1`. Verify the base and record unavailable evidence.
-Use the committed range and `git diff HEAD` by default. Include relevant untracked files.
 
-For an explicit PR, use its actual base, head, and diff, even when closed or merged. Use `gh pr diff N --repo owner/repo` for `owner/repo#N`.
-For an explicit branch, compare its committed head with the resolved base. For a path, restrict both scopes to that path.
-Verify PR repository identity with `gh repo view --json nameWithOwner -q .nameWithOwner`.
-Apply the [scope and evidence checks](../SKILL.md#scope-and-evidence). Exclude lockfiles, minified bundles, and snapshots. Keep empty targets within scope.
+- Explicit PR: verify the repository with `gh repo view --json nameWithOwner -q .nameWithOwner`. Use the PR's actual base, head, and diff, even when closed or merged. Use `gh pr diff N --repo owner/repo` for `owner/repo#N`.
+- Explicit branch: compare its committed head with the resolved base.
+- Default: review the current branch's committed range and working tree (`git diff HEAD` plus relevant untracked files). For a path, restrict both scopes to that path.
+
+## Freeze the evidence
+
+Exclude generated and vendored content, lockfiles, minified bundles, and snapshots.
+Check command success and `git diff --stat` against the intended scope. A failed scope command blocks review. An empty scope permits an empty findings array without widening the target.
+Capture the base SHA, reviewed head SHA, working-tree diff, scoped paths, and applicable instructions.
+Include intent from commits and the PR body, CI configuration, and relevant history or prior feedback.
+For a remote target, supply file content from its reviewed SHA. Never verify remote hunks against unrelated local files.
+Record a scoped content fingerprint alongside HEAD, including staged, unstaged, and relevant untracked content.
 
 ## Coverage lenses
 
@@ -30,6 +37,6 @@ Paginate inline comments, conversation comments, and reviews for each prior PR.
 
 ## Independent verification
 
-Give each verifier the candidate and the [scoped evidence](../SKILL.md#scope-and-evidence). Apply the [findings contract](../SKILL.md#findings-contract).
+Give each verifier the candidate and the [frozen evidence](#freeze-the-evidence). Apply the [findings contract](../SKILL.md#findings-contract).
 Quote the defect line for `CONFIRMED` or the disproof for `REFUTED`. Refute issues outside touched or re-exposed behavior.
 Check the implementation and CI coverage directly. Intent, a suppression, or detection by another check does not disprove a defect.

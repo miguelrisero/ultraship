@@ -23,17 +23,8 @@ Return verified, actionable findings for the exact target at a frozen SHA. Defau
 
 ## Scope and evidence
 
+Before dispatch, follow [scope and coverage](references/review.md) to select the target and freeze the evidence.
 The coordinator resolves Git evidence and supplies it to read-only agents.
-Read [scope and coverage](references/review.md) before dispatch.
-
-1. Resolve the requested PR, branch, or path, or the current branch plus working tree when no target exists.
-2. Capture the base SHA, reviewed head SHA, working-tree diff, scoped paths, and applicable instructions.
-3. Include intent from commits and the PR body, CI configuration, and relevant history or prior feedback.
-4. Check command success and `git diff --stat` against the intended scope.
-
-Exclude generated and vendored content. A failed scope command is a blocked review; an empty scope permits an empty findings array.
-For a remote target, supply file content from its reviewed SHA. Never verify remote hunks against unrelated local files.
-Record a scoped content fingerprint alongside HEAD, including staged, unstaged, and relevant untracked content.
 
 ## Dispatch
 
