@@ -227,7 +227,7 @@ class ImportantPlanningContractTests(unittest.TestCase):
         self.assertIn('Each claim is one indivisible step under sole custody. The driver verifies eligibility, sole custody and every binding.', claim)
         self.assertIn('Only if all checks pass, record the use with all bindings in the same record before dispatch.', claim)
         self.assertIn('Hold dispatch and dependent work on any failure, stale evidence, uncertain custody or an unverified claim.', claim)
-        self.assertIn('Recheck all bindings before each dispatch, verdict acceptance and dependent work.', claim)
+        self.assertIn('After the claim, recheck all bindings, including any added later, before each dispatch, verdict acceptance and dependent work.', claim)
 
     def test_owner_decision_resumption(self):
         rule = self.gate.partition('**Owner-decision resumption.**')[2].partition('\n\n')[0]
@@ -260,6 +260,7 @@ class ImportantPlanningContractTests(unittest.TestCase):
             'For each further recovery, bind the authorization message, sender, and time to those same four values.',
             'For an ordinary superior authorization, recheck both limits against all current uses in the recovery record.',
             'Before the first dispatch, apply the claim step once to the authorization.',
+            'If a bound identity changes after dispatch, keep dependent work pending and the authorization marked as used.',
         ):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, recovery)

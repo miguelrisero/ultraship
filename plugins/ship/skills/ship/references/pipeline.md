@@ -130,7 +130,7 @@ Each claim is one indivisible step under sole custody. The driver verifies eligi
 Only if all checks pass, record the use with all bindings in the same record before dispatch.
 Hold dispatch and dependent work on any failure, stale evidence, uncertain custody or an unverified claim.
 Preserve the scope's rework count and recovery record across failure, handoff, session recovery and scope renaming. Keep every used entry, even on a mismatch.
-Recheck all bindings before each dispatch, verdict acceptance and dependent work. Keep the plan and dependent work pending on any mismatch.
+After the claim, recheck all bindings, including any added later, before each dispatch, verdict acceptance and dependent work. Keep the plan and dependent work pending on any mismatch.
 
 **Owner-decision resumption.** Resume ordinary review once per existing planning scope, even after all three allowances run out.
 Require a verified owner decision that resolves the sole blocking finding. Apply the [verification and replay rules](owner-decisions.md#consume-and-finish).
@@ -185,7 +185,7 @@ The superior has two options for ordinary recovery:
   For an ordinary superior authorization, recheck both limits against all current uses in the recovery record.
   For a further recovery, verify authorization from the CoC or, in a standalone run, the user.
   For that recovery, verify that the frozen amendment answers every open finding with a recorded disposition.
-  Report any change to a bound identity after dispatch to the superior as a blocker.
+  If a bound identity changes after dispatch, keep dependent work pending and the authorization marked as used. Report the blocker to the superior.
 - **Narrow the scope.** Start a new planning scope only when the superior removes the blocked work and its dependent slices.
   Preserve the old scope's rework count and planning recovery record. Apply the normal planning gates to the narrower scope.
   If removed work returns, use its original scope record.
