@@ -348,7 +348,8 @@ class ImportantPlanningContractTests(unittest.TestCase):
             'Describe the underlying failed condition in stable terms',
             'Cite evidence for the condition and how the frozen amendment resolves it',
             'Before authorization, compare the condition with every used recovery for the scope',
-            'For Ship `1.22.24`, use the recorded blocker and resolution. Count all used recoveries toward both limits',
+            'For Ship `1.22.24`, use the recorded blocker and resolution. Count all used recoveries toward the per-finding limit.\n'
+            '  Apply the two-recovery limit only to ordinary superior authorizations.',
             'The same blocker counts as one finding regardless of label, reviewer, or plan digest',
             'After two used recoveries, the CoC may authorize one further recovery at a time. '
             'In a standalone run, the user authorizes it.\n'
@@ -364,7 +365,9 @@ class ImportantPlanningContractTests(unittest.TestCase):
             '  Before the first dispatch, the driver claims the authorization once as an indivisible step:\n'
             '  Verify sole custody and confirm that the exact bound authorization is still '
             "the scope's sole pending authorization.\n"
-            '  Recheck both limits against all current uses in the recovery record.\n'
+            '  Recheck the limits that apply to this authorization against all current uses in the recovery record.\n'
+            '  For a further recovery, verify authorization from the CoC or, in a standalone run, the user.\n'
+            '  Verify that the frozen amendment answers every open finding with a recorded disposition for that further recovery.\n'
             '  Only if all checks pass, mark that authorization used in the same record before dispatch.\n'
             '  If any check fails or the driver cannot establish sole custody or the claim, hold dispatch and dependent work.',
             'If any bound identity changes after dispatch, keep dependent work pending. Report the blocker to the superior',
