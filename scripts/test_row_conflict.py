@@ -146,8 +146,8 @@ class Case(unittest.TestCase):
         return [path, digest(path)] + [word for number, choice in enumerate(choices, 1)
                                         for word in ('--hunk', f'{number}={choice}')]
 
-    def applied(self, *groups):
-        code, out = self.tool('apply', *itertools.chain.from_iterable(groups))
+    def applied(self, args):
+        code, out = self.tool('apply', *args)
         self.assertEqual(code, 0, out)
         return records(out)
 
@@ -294,8 +294,7 @@ class ApplyTests(Case):
     def test_t14_failed_replace_leaves_the_file_and_no_stage_file(self):
         path = self.t1()
         with patch.object(rc.os, 'replace', side_effect=OSError(SENTINEL)):
-            self.assert_refused(['apply', *self.apply_args(path, 'both')], 'write failed', 'written=no',
-                                run=self.in_process)
+            self.assert_refused(['apply', *self.apply_args(path, 'both')], 'write failed', run=self.in_process)
 
     def test_t15_two_raw_blocks_in_one_table_take_their_own_choices(self):
         files = {ROWS: (BASE, BASE + two_blocks('A'), BASE + two_blocks('B'))}
@@ -323,19 +322,22 @@ class ApplyTests(Case):
         self.applied(self.apply_args(path, 'both', 'both'))
         self.assertEqual(path.read_text(), BASE + table('A') + table('C') + table('B') + table('D'))
 
-    def test_b1_two_files_take_different_choices(self):
+    def test_b1_two_files_take_different_choices_in_two_calls(self):
         paths = self.conflict({ROWS: (BASE, BASE + table('A'), BASE + table('B')),
                                OTHER: (PROJECT, PROJECT + table('P'), PROJECT + table('Q'))})
-        first, second = self.applied(self.apply_args(paths[0], 'both'), self.apply_args(paths[1], 'ours'))
+        first, = self.applied(self.apply_args(paths[0], 'both'))
+        second, = self.applied(self.apply_args(paths[1], 'ours'))
         self.assertEqual((first['_blocks'][0]['kept_ids'], second['_blocks'][0]['dropped_ids']), ('A,B', 'Q'))
         self.assertEqual((paths[0].read_text(), paths[1].read_text()),
                          (BASE + table('A') + table('B'), PROJECT + table('P')))
 
-    def test_b2_apply_refuses_a_duplicate_id_across_files_in_one_call(self):
+    def test_b2_apply_takes_one_row_file(self):
         paths = self.conflict({ROWS: (BASE, BASE + table('A'), BASE + table('B')),
-                               OTHER: (PROJECT, PROJECT + table('P'), PROJECT + table('B'))})
-        self.assert_refused(['apply', *self.apply_args(paths[0], 'both'), *self.apply_args(paths[1], 'both')],
-                            'duplicate row id', 'ids=B')
+                               OTHER: (PROJECT, PROJECT + table('P'), PROJECT + table('Q'))})
+        for args in ([*self.apply_args(paths[0], 'both'), *self.apply_args(paths[1], 'both')],
+                     [*self.apply_args(paths[0]), *self.apply_args(paths[1], 'both')]):
+            with self.subTest(args=len(args)):
+                self.assert_refused(['apply', *args], 'invalid arguments')
 
     def test_c2_a_later_call_refuses_an_id_that_a_sibling_file_keeps(self):
         paths = self.conflict({ROWS: (BASE, BASE + table('K'), BASE + table('B')),
@@ -343,6 +345,37 @@ class ApplyTests(Case):
         self.applied(self.apply_args(paths[0], 'both'))  # the sibling still holds markers, so it is skipped
         self.assert_refused(['apply', *self.apply_args(paths[1], 'both')], 'duplicate row id', 'ids=K')
         self.applied(self.apply_args(paths[1], 'ours'))
+
+    def test_c2_the_sibling_scan_and_the_replace_run_under_the_folder_lock(self):
+        files = {ROWS: (BASE, BASE + table('K'), BASE + table('B')),
+                 OTHER: (PROJECT, PROJECT + table('P'), PROJECT + table('K'))}
+        lock, scan, replace, events = rc.folder_lock, rc.sibling_ids, os.replace, []
+
+        @contextlib.contextmanager
+        def after_another_call(folder):
+            with lock(folder):
+                events.append('lock')
+                if resolve_sibling:  # another call wrote the sibling just before this call took the lock
+                    paths[1].write_text(PROJECT + table('P') + table('K'))
+                yield
+                events.append('unlock')
+
+        def scanned(*args):
+            events.append('scan')
+            return scan(*args)
+
+        def replaced(source, target):
+            events.append('replace')
+            return replace(source, target)
+        with patch.object(rc, 'folder_lock', after_another_call), patch.object(rc, 'sibling_ids', scanned), \
+                patch.object(rc.os, 'replace', replaced):
+            resolve_sibling, paths = True, self.conflict(files)
+            self.assert_refused(['apply', *self.apply_args(paths[0], 'both')], 'duplicate row id', 'ids=K',
+                                run=self.in_process)
+            self.assertEqual(events, ['lock', 'scan'])
+            resolve_sibling, paths, events[:] = False, self.conflict(files), []
+            self.assertEqual(self.in_process('apply', *self.apply_args(paths[0], 'both'))[0], 0)
+            self.assertEqual(events, ['lock', 'scan', 'replace', 'unlock'])
 
     def test_a6_table_kind_transitions(self):
         for first, second in itertools.permutations(KINDS, 2):
@@ -462,7 +495,8 @@ class ProofTests(Case):
         for args in ([], ['list'], ['--help'], ['frob', path], ['list', 'tests/mutation/rows.toml'],
                      ['apply', path], ['apply', path, 'xyz'], ['apply', path, sha, '--hunk'],
                      ['apply', path, sha, '--hunk', '0=ours'], ['apply', path, sha, '--bogus', '1=ours'],
-                     ['apply', path, sha, '--hunk=1=ours']):
+                     ['apply', path, sha, '--hunk=1=ours'], ['apply', path, sha, path, sha],
+                     ['apply', path, sha, '--hunk', '1=both', path, sha]):
             with self.subTest(args=args):
                 self.assert_refused(args, 'invalid arguments')
         reason = 'row file must be an absolute canonical tests/mutation TOML file'
@@ -483,11 +517,68 @@ class ProofTests(Case):
             self.assert_refused(['list', path], 'internal error', run=self.in_process)
 
     def test_b3_unsafe_ids_never_print(self):
-        for unsafe in ('A,B', 'C=D', 'E F', '-G'):
+        for unsafe in ('A,B', 'C=D', 'E F', '-G', 7):
             with self.subTest(unsafe=unsafe):
-                path, = self.conflict({ROWS: (BASE, BASE + table(unsafe), BASE + table('B'))})
+                lane = BASE + table(unsafe).replace('"7"', '7')
+                path, = self.conflict({ROWS: (BASE, lane, BASE + table('B'))})
                 self.assert_refused(['list', path], 'unsafe row id')
-                self.assert_refused(['apply', *self.apply_args(path, 'both')], 'unsafe row id')
+                self.assert_refused(['apply', *self.apply_args(path, 'theirs')], 'unsafe row id')
+
+    def test_every_table_needs_an_id_on_both_sides(self):
+        for kind in KINDS:
+            missing = table('A', kind=kind).replace('id = "A"\n', '')
+            for side, files in (('ours', (BASE, BASE + missing, BASE + table('B'))),
+                                ('theirs', (BASE, BASE + table('A'), BASE + missing)),
+                                ('outside', (BASE + missing, BASE + missing + table('A'),
+                                             BASE + missing + table('B')))):
+                with self.subTest(kind=kind, side=side):
+                    path, = self.conflict({ROWS: files})
+                    self.assert_refused(['list', path], 'row without id')
+                    for choice in ('ours', 'theirs', 'both'):
+                        self.assert_refused(['apply', *self.apply_args(path, choice)], 'row without id')
+
+    def test_an_id_inside_a_string_never_prints(self):
+        value = f'"{SENTINEL} v"'
+
+        def text(first, second, third, fourth):
+            def filler(prefix, count):
+                return ''.join(f'{prefix}{number} = {value}\n' for number in range(count))
+            hidden = '[[row]]\nid = "LEAKED"\n' * 2  # string text that a mixed resolution exposes as two tables
+            return (PROJECT + f'\n[[row]]\nid = "X"\nclaim = {value}\n' + first + filler('c1_', 4) + second
+                    + filler('c2_', 2) + hidden + filler('c3_', 2) + third + filler('c4_', 4) + fourth
+                    + filler('c5_', 4))
+        path, = self.conflict({ROWS: (text("k0 = '''\n", f'b2 = {value}\n', "zb'''\n", f'm5b = {value}\n'),
+                                      text("k1 = '''\n", f'o2 = {value}\n', "zo'''\n", f'm5 = {value}\n'),
+                                      text(f't1 = {value}\n', "k2 = '''\n", f't3 = {value}\n', "zt'''\n"))})
+        blocks = self.listed(path)[0]['_blocks']
+        self.assertEqual([(block['ours_ids'], block['theirs_ids']) for block in blocks], [('X', 'X')] * 4)
+        mixed = ['apply', *self.apply_args(path, 'ours', 'theirs', 'theirs', 'ours')]
+        self.assert_refused(mixed, 'unverified row id')
+        self.assert_refused(mixed, 'unverified row id', run=self.in_process)
+
+    def test_a_consistent_marker_width_change_is_refused(self):
+        for style in ('merge', 'diff3'):
+            with self.subTest(style=style):
+                path = self.t1(style)
+                path.write_text(re.sub(r'^([<|=>])\1{6}', r'\g<0>\1', path.read_text(), flags=re.M))
+                self.assertIn('\n========\n', path.read_text())
+                self.assert_refused(['list', path], 'working file differs from the Git conflict image')
+                self.assert_refused(['apply', *self.apply_args(path, 'both')],
+                                    'working file differs from the Git conflict image')
+
+    def test_the_marker_width_comes_from_the_git_attribute(self):
+        files = {ROWS: (BASE, BASE + table('A'), BASE + table('B')),
+                 '.gitattributes': ('tests/mutation/*.toml conflict-marker-size=9\n',) * 3}
+        path, _ = self.conflict(files)
+        self.assertIn('\n=========\n', path.read_text())
+        self.assertEqual(self.listed(path)[0]['blocks'], '1')
+        self.applied(self.apply_args(path, 'both'))
+        self.assertEqual(path.read_text(), BASE + table('A') + table('B'))
+        for width, reason in ((10, 'working file differs from the Git conflict image'), (7, 'no conflict blocks')):
+            with self.subTest(width=width):
+                path, _ = self.conflict(files)
+                path.write_text(re.sub(r'^([<|=>])\1{8}', lambda match: match[1] * width, path.read_text(), flags=re.M))
+                self.assert_refused(['list', path], reason)
 
 
 if __name__ == '__main__':

@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Resolve the conflict blocks of protected mutation row files in an origin/main merge, with one choice per block.
 
-`list` prints each block's row IDs. `apply` writes `ours`, `theirs` or `both`; `both` keeps the complete tables of both
-sides once per ID. Output holds counts, yes/no, choices, SHA-256 digests and row IDs only, never row text.
+`list` prints each block's row IDs. `apply` writes one row file with `ours`, `theirs` or `both` per block; `both` keeps
+the complete tables of both sides once per ID. Output holds counts, yes/no, choices, SHA-256 digests and the row IDs
+of the parent commits only, never row text.
 """
-from contextlib import ExitStack
 import hashlib
 import importlib.util
 import os
@@ -36,9 +36,9 @@ REASONS = frozenset((
     'MERGE_HEAD must name origin/main alone', 'merge base is not unique', 'row file is not unmerged',
     'index stages differ from the merge commits', 'parent holds marker-like lines', 'no conflict blocks',
     'working file differs from the Git conflict image', 'malformed conflict markers', 'row file is not UTF-8',
-    'row file does not parse', 'unsupported table header', 'conflict outside row tables', 'row table without id',
-    'unsafe row id', 'row file digest differs', 'hunk choices do not match blocks', 'repeated hunk',
-    'mixed choices in one table span', 'both needs identical shared tables', 'row table ends without a newline',
+    'row file does not parse', 'unsupported table header', 'conflict outside row tables', 'row without id',
+    'unsafe row id', 'unverified row id', 'row file digest differs', 'hunk choices do not match blocks',
+    'repeated hunk', 'mixed choices in one table span', 'both needs identical shared tables', 'row table ends without a newline',
     'result does not parse', 'table inventory differs from the parsed document', 'emitted table differs from its side',
     'duplicate row id', 'row file changed during apply', 'write failed', 'internal error'))
 
@@ -92,8 +92,7 @@ def units(text):
             found[-1][3] = boundary
             found.append([kind, None, boundary, 0])
         elif found[-1][0] and 'id' in parsed:
-            value = parsed['id']  # another type maps to '', which never prints and fails the inventory check
-            found[-1][1] = value if isinstance(value, (str, int)) and not isinstance(value, bool) else ''
+            found[-1][1] = parsed['id']
     found[-1][3] = len(source)
     return [unit for unit in found if unit[2] < unit[3]]
 
@@ -111,6 +110,24 @@ def inventory(text, strict=True):
         require(isinstance(tables, list) and [table.get('id') if isinstance(table, dict) else table for table in tables]
                 == [unit[1] for unit in found if unit[0] == kind], 'table inventory differs from the parsed document')
     return found, document
+
+
+def verify(found, verified, advisory=False):
+    """Require one safe string ID on every row table, and only IDs that a parent commit defines as a table ID.
+
+    The advisory base rendering may hold a table without an ID, because zdiff3 hoists lines out of a base section.
+    """
+    for kind, key, _, _ in found:
+        if kind and (key is not None or not advisory):
+            require(key is not None, 'row without id')
+            require(isinstance(key, str) and SAFE_ID.fullmatch(key), 'unsafe row id')
+            require(key in verified, 'unverified row id')
+
+
+def table_ids(document):
+    """The string IDs of a parsed document's row, hand_run and retired tables."""
+    tables = [table for kind in KINDS if isinstance(document.get(kind), list) for table in document[kind]]
+    return {table['id'] for table in tables if isinstance(table, dict) and isinstance(table.get('id'), str)}
 
 
 def core(source, unit):
@@ -241,13 +258,23 @@ def analyze(path):
         mode, oid = stages[stage]
         require(mode in (b'100644', b'100755') and git('ls-tree', '-z', commit, '--', relative)
                 == b'%s blob %s\t%s\0' % (mode, oid, relative.encode()), 'index stages differ from the merge commits')
-    require(not any(MARKER_LINE.search(git('cat-file', 'blob', stages[stage][1])) for stage in stages),
-            'parent holds marker-like lines')
+    verified = set()  # a printed ID must name a table of a parent; reconstruction can expose string contents
+    for stage in stages:
+        blob = git('cat-file', 'blob', stages[stage][1])
+        require(not MARKER_LINE.search(blob), 'parent holds marker-like lines')
+        try:
+            verified |= table_ids(tomllib.loads(blob.decode('utf-8')))
+        except UnicodeDecodeError:
+            raise Refused('row file is not UTF-8') from None
+        except tomllib.TOMLDecodeError:
+            raise Refused('row file does not parse') from None
+    attribute = git('check-attr', '-z', 'conflict-marker-size', '--', relative).split(b'\0')
+    require(len(attribute) == 4 and attribute[1] == b'conflict-marker-size', 'git command failed')
+    # Git uses 7 when the attribute is unspecified, unset or not positive; a size over 999 refuses as a differing image.
+    size = int(attribute[2]) if re.fullmatch(rb'[1-9][0-9]{0,2}', attribute[2]) else 7
     data = read_regular(path)
     require(data is not None, 'row file must be an absolute canonical tests/mutation TOML file')
-    first = re.search(rb'^<{7,}', data, re.M)
-    require(first, 'no conflict blocks')
-    size = len(first[0])
+    require(re.search(rb'^<{%d}' % size, data, re.M), 'no conflict blocks')
     labels = re.compile(rb'^(<{%d}|\|{%d}|>{%d}) [^\r\n]*' % (size, size, size), re.M)
     image = labels.sub(rb'\1', data)
     oids = [stages[stage][1].decode() for stage in (b'2', b'1', b'3')]
@@ -270,12 +297,14 @@ def analyze(path):
     blocks = parse_blocks(source, size)
     require(blocks, 'no conflict blocks')
     ours, theirs = Rendering(source, blocks, 'ours'), Rendering(source, blocks, 'theirs')
+    base = Rendering(source, blocks, 'base', advisory=True) if all(block['base'] is not None for block in blocks) else None
+    for side in filter(None, (ours, theirs, base)):
+        verify(side.units, verified, advisory=side is base)
     spans = [enclosing(block, blocks, (ours, theirs)) for block in blocks]
     for start, end in spans:
         require(all(unit[0] for side in (ours, theirs) for unit in side.within(start, end)), 'conflict outside row tables')
-    base = Rendering(source, blocks, 'base', advisory=True) if all(block['base'] is not None for block in blocks) else None
     return {'path': path, 'data': data, 'digest': hashlib.sha256(data).hexdigest(), 'source': source, 'blocks': blocks,
-            'ours': ours, 'theirs': theirs, 'base': base, 'spans': spans, 'mode': stat.S_IMODE(os.lstat(path).st_mode)}
+            'verified': verified, 'ours': ours, 'theirs': theirs, 'base': base, 'spans': spans, 'mode': stat.S_IMODE(os.lstat(path).st_mode)}
 
 
 def parse_blocks(source, size):
@@ -342,7 +371,6 @@ def resolve(found, choices):
         emitted, seen, differing = [], {}, []
         for side in (ours, theirs):
             for unit in side.within(start, end):
-                require(unit[1] is not None, 'row table without id')
                 table = core(side.lines, unit)
                 if unit[1] in seen:
                     differing += [unit[1]] if seen[unit[1]] != table else []
@@ -373,16 +401,16 @@ def resolve(found, choices):
 
     require(not MARKER_LINE.search(result.encode()), 'malformed conflict markers')
     after, document = inventory(result)
+    verify(after, found['verified'])
     result_lines, by_id, counts = lines(result), {}, {kind: 0 for kind in KINDS}
     for unit in after:
         if unit[0]:
             isolated = tomllib.loads(''.join(result_lines[unit[2]:unit[3]]))[unit[0]][0]
             require(isolated == document[unit[0]][counts[unit[0]]], 'table inventory differs from the parsed document')
             counts[unit[0]] += 1
-            if unit[1] is not None:
-                by_id.setdefault(unit[1], []).append(unit)
+            by_id.setdefault(unit[1], []).append(unit)
     duplicates = [key for key, found_units in by_id.items() if len(found_units) > 1]
-    require(not duplicates, 'duplicate row id', ids=sorted(duplicates, key=str))
+    require(not duplicates, 'duplicate row id', ids=sorted(duplicates))
     for emitted in emitted_by_block.values():
         for key, _, table in emitted:
             require(key in by_id and core(result_lines, by_id[key][0]) == table, 'emitted table differs from its side')
@@ -406,92 +434,73 @@ def resolve(found, choices):
     return result.encode('utf-8'), set(by_id), out + [field('outside_equal', True), field('parse', True)]
 
 
-def sibling_ids(path, named):
+def sibling_ids(path):
     """Row IDs of the other row files in the folder; files that hold conflict markers or do not parse are skipped."""
-    found = {}
+    found = set()
     for entry in sorted(os.scandir(path.parent), key=lambda item: item.name):
-        if not entry.name.endswith('.toml') or Path(entry.path) in named or not entry.is_file(follow_symlinks=False):
+        if not entry.name.endswith('.toml') or entry.name == path.name or not entry.is_file(follow_symlinks=False):
             continue
         data = read_regular(entry.path)
         try:
-            document = tomllib.loads(data.decode('utf-8')) if data and not MARKER_LINE.search(data) else {}
+            found |= table_ids(tomllib.loads(data.decode('utf-8')) if data and not MARKER_LINE.search(data) else {})
         except (UnicodeDecodeError, tomllib.TOMLDecodeError):
             continue
-        for kind in KINDS:
-            tables = document.get(kind)
-            for table in tables if isinstance(tables, list) else ():
-                if isinstance(table, dict) and isinstance(table.get('id'), (str, int)):
-                    found[table['id']] = entry.name
     return found
 
 
 def parse_arguments(argv):
+    """`list` takes row files; `apply` takes one row file, its digest and the hunk choices."""
     require(len(argv) > 1 and argv[0] in ('list', 'apply'), 'invalid arguments')
-    files, index = [], 1
-    while index < len(argv):
-        path, choices, digest = argv[index], {}, None
-        index += 1
+    paths, digest, choices = argv[1:], None, {}
+    if argv[0] == 'apply':
+        require(len(argv) % 2 == 1 and DIGEST.fullmatch(argv[2]), 'invalid arguments')
+        paths, digest = argv[1:2], argv[2]
+        for flag, value in zip(argv[3::2], argv[4::2]):
+            match = HUNK.fullmatch(value)
+            require(flag == '--hunk' and match, 'invalid arguments')
+            require(int(match[1]) not in choices, 'repeated hunk')
+            choices[int(match[1])] = match[2]
+    for path in paths:
         require(path.startswith('/'), 'invalid arguments')
-        if argv[0] == 'apply':
-            require(index < len(argv) and DIGEST.fullmatch(argv[index]), 'invalid arguments')
-            digest, index = argv[index], index + 1
-            while index < len(argv) and argv[index] == '--hunk':
-                match = HUNK.fullmatch(argv[index + 1]) if index + 1 < len(argv) else None
-                require(match, 'invalid arguments')
-                require(int(match[1]) not in choices, 'repeated hunk')
-                choices[int(match[1])] = match[2]
-                index += 2
-        require(os.path.realpath(path) == path and ROW_FILE.search(path) and read_regular(path) is not None, 'row file must be an absolute canonical tests/mutation TOML file')
-        require(all(path != item[0] for item in files), 'repeated row file')
-        files.append((path, digest, choices))
-    return argv[0], files
+        require(os.path.realpath(path) == path and ROW_FILE.search(path) and read_regular(path) is not None,
+                'row file must be an absolute canonical tests/mutation TOML file')
+    require(len(set(paths)) == len(paths), 'repeated row file')
+    return argv[0], paths, digest, choices
 
 
 def run(argv, out):
-    step, files = parse_arguments(argv)
-    found = [analyze(Path(path)) for path, _, _ in files]
+    step, paths, digest, choices = parse_arguments(argv)
+    found = [analyze(Path(path)) for path in paths]
     if step == 'list':
         seen = set()
         for item in found:
             keys = set(ids(item['ours'].units) + ids(item['theirs'].units))
-            require(not keys & seen, 'duplicate row id', ids=sorted(keys & seen, key=str))
+            require(not keys & seen, 'duplicate row id', ids=sorted(keys & seen))
             seen |= keys
         out += [line for item in found for line in list_file(item)]
         return
-    plans, seen, named = [], set(), {Path(path) for path, _, _ in files}
-    for item, (_, digest, choices) in zip(found, files):
-        require(item['digest'] == digest, 'row file digest differs')
-        data, result_ids, report = resolve(item, choices)
-        shared = sorted(result_ids & seen, key=str)
-        require(not shared, 'duplicate row id', ids=shared)
-        seen |= result_ids
-        sibling = sorted(result_ids & sibling_ids(item['path'], named).keys(), key=str)
-        require(not sibling, 'duplicate row id', ids=sibling)
-        plans.append((item, data, report))
-    written = 0
-    try:
-        with ExitStack() as stack:
-            for folder in sorted({item['path'].parent for item, _, _ in plans}):
-                stack.enter_context(folder_lock(folder))
+    item, = found
+    require(item['digest'] == digest, 'row file digest differs')
+    data, result_ids, report = resolve(item, choices)
 
-            def unchanged():
-                for item, _, _ in plans:
-                    current = read_regular(item['path'])
-                    require(current is not None and hashlib.sha256(current).hexdigest() == item['digest'],
-                            'row file changed during apply')
+    def unchanged():
+        current = read_regular(item['path'])
+        require(current is not None and hashlib.sha256(current).hexdigest() == digest, 'row file changed during apply')
+    written = False
+    try:
+        with folder_lock(item['path'].parent):  # held from the sibling scan through the replace
             unchanged()
-            stages = [stack.enter_context(staged_bytes(item['path'], data, item['mode'])) for item, data, _ in plans]
-            unchanged()
-            for (item, _, _), stage in zip(plans, stages):
+            sibling = sorted(result_ids & sibling_ids(item['path']))
+            require(not sibling, 'duplicate row id', ids=sibling)
+            with staged_bytes(item['path'], data, item['mode']) as stage:
+                unchanged()
                 os.replace(stage, item['path'])
-                written += 1
+                written = True
     except Refused:
         raise
     except Exception:
-        out += [field('written', index < written) for index in range(len(plans))]
-        raise Refused('write failed') from None
-    for _, _, report in plans:
-        out += report + [field('written', True)]
+        require(written, 'write failed')  # a failed cleanup after the replace still reports the written file
+    out += report + [field('written', True)]
 
 
 def main(argv=None):
