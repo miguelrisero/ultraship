@@ -4,34 +4,93 @@ import argparse
 import json
 from pathlib import Path
 import re
+from string import hexdigits
 import subprocess
 
 ROOT = Path(__file__).resolve().parents[1]
 MODELS = {
-    'gpt-6.3-astra', 'gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6-luna',
+    'gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6-luna',
     'claude-fable-5-2', 'claude-opus-5-5', 'claude-sonnet-5-5',
     'inherit',
 }
 EFFORTS = {'low', 'medium', 'high', 'xhigh', 'max'}
 
 
+# YAML 1.2 double-quoted escapes.
+YAML_ESCAPES = {
+    '0': '\0', 'a': '\a', 'b': '\b', 't': '\t', '\t': '\t', 'n': '\n',
+    'v': '\v', 'f': '\f', 'r': '\r', 'e': '\x1b', ' ': ' ', '"': '"',
+    '/': '/', '\\': '\\', 'N': '\x85', '_': '\xa0', 'L': chr(0x2028), 'P': chr(0x2029),
+}
+
+
+def read_scalar(text, *, key=False):
+    """Return a single-line YAML scalar and its unconsumed suffix."""
+    quote = text[:1]
+    if quote not in ('"', "'"):
+        for i, char in enumerate(text):
+            if key and char == ':' and text[i + 1:i + 2] in ('', ' ', '\t'):
+                return text[:i].rstrip(' \t'), text[i:]
+            if char == '#' and (i == 0 or text[i - 1] in ' \t'):
+                return text[:i].rstrip(' \t'), ''
+        return text.rstrip(' \t'), ''
+
+    parts = []
+    i = 1
+    while i < len(text):
+        char = text[i]
+        i += 1
+        if char == quote:
+            if quote != "'" or text[i:i + 1] != quote:
+                return ''.join(parts), text[i:]
+            i += 1
+        elif quote == '"' and char == '\\':
+            escape = text[i:i + 1]
+            i += 1
+            width = {'x': 2, 'u': 4, 'U': 8}.get(escape)
+            if width:
+                digits = text[i:i + width]
+                if len(digits) != width or any(digit not in hexdigits for digit in digits):
+                    raise ValueError('invalid YAML hexadecimal escape')
+                char = chr(int(digits, 16))
+                i += width
+            elif escape in YAML_ESCAPES:
+                char = YAML_ESCAPES[escape]
+            else:
+                raise ValueError('invalid YAML escape')
+        parts.append(char)
+    raise ValueError('unterminated quoted scalar')
+
+
 def frontmatter(text):
     """Read top-level scalar fields; CLI validation owns full YAML validation."""
     if not text.startswith('---\n'):
         raise ValueError('frontmatter must start on line 1')
-    head, sep, _ = text[4:].partition('\n---')
-    if not sep:
-        raise ValueError('frontmatter closing fence missing')
     fields = {}
     key = None
-    for line in head.splitlines():
-        match = re.match(r'^([\w-]+):\s*(.*)$', line)
-        if match:
-            key, value = match.groups()
-            fields[key] = '' if value in ('|', '>', '|-', '>-') else value.strip('\"\'')
-        elif line[:1].isspace() and key:
-            fields[key] += ' ' + line.strip()
-    return {key: value.strip() for key, value in fields.items()}
+    for line in text[4:].split('\n'):
+        if line.rstrip(' \t') == '---':
+            return fields
+        if not line.strip():
+            continue
+        if line.startswith((' ', '\t')):
+            if key:
+                fields[key] = (fields[key] + ' ' + line.strip()).strip()
+            continue
+        if line.startswith('#'):
+            continue
+        key, rest = read_scalar(line, key=True)
+        rest = rest.lstrip(' \t')
+        if not key or not rest.startswith(':'):
+            raise ValueError('expected a frontmatter key followed by a colon')
+        raw_value = rest[1:].lstrip(' \t')
+        value, suffix = read_scalar(raw_value)
+        tail = suffix.lstrip(' \t')
+        if tail and (tail == suffix or not tail.startswith('#')):
+            raise ValueError('unexpected text after a quoted scalar')
+        block = raw_value[:1] in ('|', '>') and value in ('|', '>', '|-', '>-')
+        fields[key] = '' if block else value
+    raise ValueError('frontmatter closing fence missing')
 
 
 def inspect_text(text, path):
@@ -135,23 +194,23 @@ def check(base=None):
 
 
 def self_test():
-    text = '---\nname: test\ndescription: Short trigger.\nmodel: gpt-6.2-astra\n---\n'
+    astra = '---\nname: test\ndescription: Short trigger.\nmodel: gpt-6.3-astra\n---\n'
+    text = astra.replace('model:', 'effort: high\nmodel:')
     assert inspect_text(text, Path('agents/test.md')) == []
     assert inspect_text(text.replace('Short trigger.', 'x' * 501), Path('SKILL.md'))
-    assert inspect_text(text.replace('gpt-6.2-astra', 'unknown-model'), Path('agents/test.md'))
-    assert inspect_text(text.replace('model:', 'effort: huge\nmodel:'), Path('agents/test.md'))
+    assert inspect_text(text.replace('gpt-6.3-astra', 'unknown-model'), Path('agents/test.md'))
+    assert 'unsupported effort: huge' in inspect_text(text.replace('effort: high', 'effort: huge'), Path('agents/test.md'))
     assert inspect_text(text.replace('name: test', 'name: writer--x'), Path('agents/test.md'))
-    assert inspect_text(text.replace('gpt-6.2-astra', 'claude-opus-5-5').replace('model:', 'effort: max\nmodel:'), Path('agents/test.md'))
-    assert not inspect_text(text.replace('gpt-6.2-astra', 'claude-opus-5-5').replace('model:', 'effort: xhigh\nmodel:'), Path('agents/test.md'))
+    opus = text.replace('gpt-6.3-astra', 'claude-opus-5-5')
+    assert inspect_text(opus.replace('effort: high', 'effort: max'), Path('agents/test.md'))
+    assert not inspect_text(opus.replace('effort: high', 'effort: xhigh'), Path('agents/test.md'))
     assert not inspect_text(text.replace('name: test', 'name: writer--x\ndisallowedTools: Agent'), Path('agents/test.md'))
-    sol = text.replace('gpt-6.2-astra', 'gpt-6.2-sol')
+    sol = astra.replace('gpt-6.3-astra', 'gpt-6.2-sol')
     assert inspect_text(sol, Path('agents/test.md')) == ['gpt-6.2-sol agents require explicit xhigh effort']
     assert not inspect_text(sol.replace('model:', 'effort: xhigh\nmodel:'), Path('agents/test.md'))
     for effort in EFFORTS - {'xhigh'}:
         assert inspect_text(sol.replace('model:', f'effort: {effort}\nmodel:'), Path('agents/test.md')) == ['gpt-6.2-sol agents require explicit xhigh effort']
-    astra = text.replace('gpt-6.2-astra', 'gpt-6.3-astra')
     assert inspect_text(astra, Path('agents/test.md')) == ['gpt-6.3-astra agents require explicit high effort']
-    assert not inspect_text(astra.replace('model:', 'effort: high\nmodel:'), Path('agents/test.md'))
     for effort in EFFORTS - {'high'}:
         assert inspect_text(astra.replace('model:', f'effort: {effort}\nmodel:'), Path('agents/test.md')) == ['gpt-6.3-astra agents require explicit high effort']
     assert inspect_text('prefix\n' + text, Path('SKILL.md'))
