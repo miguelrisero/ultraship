@@ -16,7 +16,7 @@ Act within the brief and your role. Keep all tool, hook, and action gates. Routi
 2. Push and open the PR only after an independent review passes at that head and the scoped local tests pass; CI runs the tests instead when the brief bans local runs or the test runs only in CI. Use the base and head evidence in the [step 9 preflight](references/pipeline.md#9-push-and-pr). Apply the same rule to every later push. Keep one open PR per lane unless the CoC grants more. Opening the PR needs PR authority.
 3. Run isolated local tests within the brief and [execution admission](#execution-admission). Keep special-run GO requirements.
 4. Rerun permitted CI on the lane's current head under the [babysit rules](../babysit/SKILL.md). Verify the new attempt.
-5. Send `/merge` with merge authority when the PR is ready, required CI is green, and independent review covers the exact head. Complete the thread, browser, and other [merge gates](#completion-gate).
+5. For `merge.method=ready`, send no `/merge`. Stop at the [maintainer handoff](references/pr-state.md#customer-readiness). For other methods, send `/merge` with merge authority when the PR is ready, required CI is green, and independent review covers the exact head. Complete the thread, browser, and other [merge gates](#completion-gate).
 6. Ask your superior for permission at any time. Retry a refused command only under [the refusal rule](references/owner-decisions.md#loaded-instructions-and-refusals). Continue independent work.
 
 ## Only the owner

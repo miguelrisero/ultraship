@@ -142,6 +142,7 @@ A snapshot check with `isRequired: true` covers a required check that the cached
 | `state` | `OPEN`, `CLOSED` or `MERGED` |
 | `isDraft`, `headRefOid`, `baseRefName`, `baseRefOid` | Draft flag, head SHA, base branch and PR base SHA |
 | `mergeable`, `mergeStateStatus` | GitHub merge state, such as `CONFLICTING` or `DIRTY` |
+| `reviewDecision` | `REVIEW_REQUIRED`, `APPROVED`, `CHANGES_REQUESTED` or `null`. `ready` accepts `MERGEABLE` with `BLOCKED` only when `reviewDecision` is `REVIEW_REQUIRED`. |
 | `mergedAt`, `mergeCommitOid` | Merge time and merge commit, or `null` |
 | `readyAt` | Time of the latest ready-for-review event, or `null` when the PR was never a draft |
 | `rollupState` | Combined status of the head commit, or `null` when the head has no check |
