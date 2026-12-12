@@ -176,16 +176,17 @@ This option remains available after exhaustion of the automatic attempt and both
 On exhaustion, keep the plan and dependent slices pending unless test-only confirmation or owner-decision resumption qualifies and passes. Report the blocker to the superior.
 The superior has two options for ordinary recovery:
 
-- **Authorize one planning recovery per distinct resolved finding. Limit ordinary superior authorizations to two per scope.**
+- **Limit ordinary superior authorizations to one recovery per distinct resolved finding and two recoveries per scope.**
   Before authorization, the superior must have the assigned driver record the finding and the frozen amended plan SHA256.
   Describe the underlying failed condition in stable terms. Cite evidence for the condition and how the frozen amendment resolves it.
   Before authorization, compare the condition with every used recovery for the scope.
-  For Ship `1.22.24`, use the recorded blocker and resolution. Count all used recoveries toward the per-finding limit.
-  Apply the two-recovery limit only to ordinary superior authorizations.
+  For Ship `1.22.24`, use the recorded blocker and resolution.
+  Apply the per-finding limit and the two-recovery limit only to ordinary superior authorizations.
   The same blocker counts as one finding regardless of label, reviewer, or plan digest.
   After two used recoveries, the CoC may authorize one further recovery at a time. In a standalone run, the user authorizes it.
   For each further recovery, the frozen amendment must answer every open finding with a recorded disposition.
   Keep the plan pending while any finding is unanswered.
+  A finding that a later review marks unanswered remains open and keeps the plan pending until another amendment answers it.
   Record the authorization message, its sender, and its time in the recovery record.
   The superior may authorize only one pending recovery at a time per scope.
   The authorization covers any required refutation followed by one fresh independent confirmation.
@@ -194,9 +195,9 @@ The superior has two options for ordinary recovery:
   Transfer sole custody of the record and dispatch together at handoff, without overlap.
   Before the first dispatch, the driver claims the authorization once as an indivisible step:
   Verify sole custody and confirm that the exact bound authorization is still the scope's sole pending authorization.
-  Recheck the limits that apply to this authorization against all current uses in the recovery record.
+  For an ordinary superior authorization, recheck both limits against all current uses in the recovery record.
   For a further recovery, verify authorization from the CoC or, in a standalone run, the user.
-  Verify that the frozen amendment answers every open finding with a recorded disposition for that further recovery.
+  For that recovery, verify that the frozen amendment answers every open finding with a recorded disposition.
   Only if all checks pass, mark that authorization used in the same record before dispatch.
   If any check fails or the driver cannot establish sole custody or the claim, hold dispatch and dependent work.
   If any bound identity changes after dispatch, keep dependent work pending. Report the blocker to the superior.
