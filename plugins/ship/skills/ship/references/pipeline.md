@@ -48,7 +48,7 @@ Apply the [important planning gate](#important-planning) only to important plans
 Give the planner the objective, constraints, and evidence paths. Freeze its output in the run scratch file:
 
 - Slices in build order, each with files, a test, and an acceptance check.
-- Premises, each with a falsifier. Check each falsifier before step 3. Return to planning on a falsified premise. Apply the important planning rework limit when applicable.
+- Premises, each with a falsifier. Check each falsifier before step 3. Return to planning on a falsified premise. Apply the important planning rework rule when applicable.
 - A conformance snapshot: the acceptance checks the finished branch must meet.
 - The CI cost from the [planner's return list](../../../references/planner.md), after the removals the rule at the top of this file requires.
 
@@ -62,141 +62,56 @@ Apply the [helper standing request](owner-decisions.md#helper-standing-request) 
 List exact permitted paths and exclusions. Apply the reviewer search rules and [security review triage](#security-review-triage) above.
 Share only authorized evidence. Keep secrets, protected content, and confidential data outside the brief and any external query.
 
-Record the planner that authored the draft.
-
-Before refutation, freeze all evidence outside the repository commit in permitted read-only snapshots.
-Record the source identity, exact readable snapshot path, and SHA256 of each item in an evidence manifest.
-Use the same manifest in both rounds. Review only the frozen commit and the named snapshots for plan evidence.
-Include the evidence manifest SHA256 in both briefs and both review records.
+Record the planner that authored the draft. Freeze the draft and the repository SHA.
+Freeze each evidence item outside the commit in a permitted read-only snapshot. Record its path and SHA256 in an evidence manifest.
 Use an empty manifest when the commit contains all evidence.
+Put the repository SHA, the plan SHA256, and the evidence manifest SHA256 in every brief and review record.
 
 1. Dispatch one independent [plan refuter](roster.md#seat-details) to refute the frozen draft.
    Give the refuter the draft, evidence locations, constraints, and falsifiers without earlier verdicts or coordinator conclusions.
    Ask for counterexamples to material premises, alternatives that meet the constraints, and missing checks, with cited evidence.
 2. Resolve each material finding with cited evidence or a change to the plan. Record its disposition separately from the plan.
-   Freeze the final plan with its decision, slices, constraints, evidence, falsifiers, and acceptance checks.
-   Return to refutation if the final plan introduces a material decision, premise, or scope outside the reviewed draft.
-3. Start a fresh verification reviewer from the [roster rule](roster.md#peak-window-rule). Give it only the frozen final plan, its permitted evidence, and the required brief rules.
-   Do not resume any earlier agent. Omit earlier verdicts, review transcripts, and coordinator conclusions.
-   Keep the refute findings and the disposition record out of the confirmation brief and its readable files.
+   Freeze the final plan. Return to refutation if it adds a material decision, premise, or scope outside the reviewed draft.
+3. Start a fresh verification reviewer from the [roster rule](roster.md#peak-window-rule). Give it only the frozen final plan, its evidence, and the brief rules above.
    Give the confirmer this task: "Confirm the exact final plan against its evidence and falsifiers. Report a verdict with coverage."
 
 Leave `model` unset. Use the [roster](roster.md) for unavailable or ineligible seats and record substitutions.
-Record each amendment author's model in the run record. Treat each as a plan author for both review rounds.
+Record each amendment author's model. Treat each amendment author as a plan author.
 Skip any seat whose pinned model authored the plan or served in the other round. Never use a fallback to bypass a refusal.
-Include the frozen repository SHA and the SHA256 of the reviewed draft or final plan in each brief.
-Use a new agent for each replacement. Require each verdict to name the reviewed identities and its evidence coverage.
-Recompute the plan, manifest, and snapshot digests before each review dispatch and before accepting its verdict.
-Verify the plan digest and all evidence digests before each dependent dispatch, including the design panel and dependent slices.
-Match the recomputed digests to the confirmation record for the final plan.
-Keep dependent work pending on missing, unreadable, or mismatched evidence.
-Keep the plan pending if either round is missing, blocked, incomplete, or stale.
-Keep the plan pending on any mismatch between the reviewed and frozen identities.
-Require a passing confirmation for the exact final plan.
+Use a new agent for each replacement. Require each verdict to name the reviewed identities and its coverage.
 
-**Passing confirmation.** Apply this rule to normal, recovery, and test-only confirmation. Include owner-decision resumption.
-An implementation-gate finding asks solely for implementation code or test results that cannot exist before implementation.
-The frozen final plan must already name the slice and acceptance check that will produce that evidence.
-A finding that calls the plan, its approach or its named check wrong or insufficient remains a plan finding at its reported severity.
-This applies even when the finding also asks for results.
-Keep missing planned tests, missing acceptance checks, and design, premise, scope or plan evidence issues as plan findings at their reported severity.
-Use the test-only route for missing planned test controls.
-Require the independent confirmer to verify each classification against the exact final plan. Use a fresh eligible seat if unavailable.
-The classification check reviews the same final plan SHA256 once. It is not a rework attempt, recovery, resumption, or test-only confirmation and leaves every allowance and count unchanged.
-Only confirmed implementation-gate findings become implementation requirements. Apply the thresholds below to all remaining plan findings.
-Record each requirement verbatim on the run board, bound to the scope and final plan SHA256.
-Carry it into each dependent slice brief and the completion-gate review brief.
-At the exact head, the independent completion-gate review quotes each recorded requirement verbatim and reports it as met or unmet.
-Each unmet or unreported requirement counts as a P1 finding at that head.
-Keep the PR unmerged until the review confirms every requirement is met.
-Use the [shared reviewer severity scale](../../../references/panel-reviewer.md) and the [code review threshold](../SKILL.md#completion-gate).
-Require a complete independent review of the exact frozen plan and evidence with zero P0 and zero P1 findings.
-Preserve the raw reviewer verdict on the run board separately from the driver's decision.
-A `blocked` confirmation qualifies only if the review covered the full plan and evidence and only confirmed implementation-gate findings caused the block.
-A `pass` or `findings` verdict qualifies only if every reported finding is P2 or P3 and has a recorded disposition.
-Record each P2 and P3 finding on the run board as fixed, ticketed, or assigned to a named follow-up.
-Keep confirmation pending for any P0, P1, or missing disposition.
-If a fix changes any frozen identity, apply the review and rework rules below to the new identities.
-Keep unresolved material contradictions pending regardless of severity, even after a confirmation pass.
-Dispatch dependent work only after both rounds qualify, all material contradictions clear, and every separate action and scope gate passes.
+**Pass rule.** Pass the exact final plan only with zero P0 and zero P1 findings and a recorded disposition for each P2 and P3 finding.
+Use the [shared reviewer severity scale](../../../references/panel-reviewer.md). Record each disposition on the run board as fixed, ticketed, or a named follow-up.
+An implementation requirement is a confirmation finding that asks only for code or test results that cannot exist before implementation.
+It qualifies only when the final plan already names the slice and check that produce them. The confirmer verifies each classification.
+Keep each unverified classification at its reported severity.
+A confirmed implementation requirement does not count toward the pass thresholds.
+Record each implementation requirement verbatim on the run board. Carry it into each dependent slice brief and the [completion-gate](../SKILL.md#completion-gate) review brief.
+The completion-gate review reports each requirement as met or unmet. Each unmet or unreported requirement is a P1 finding at that head.
 
-Allow one automatic rework attempt per planning scope after the initial attempt. Persist the count in the run record before automatic rework.
-Count every return to planning or refutation, even after failed confirmation or an evidence change. Exempt only superior-authorized planning recovery, owner-decision resumption and test-only confirmation below.
-Repeat both rounds for every plan or evidence change after confirmation except the verified test-only amendment below.
+Recompute the plan, manifest, and snapshot digests before each review or dependent dispatch and before accepting each verdict.
+Keep the plan and dependent work pending on missing, unreadable, or mismatched evidence or plan digests.
+Keep them pending when a verdict's reviewed repository SHA, plan SHA256, or manifest SHA256 differs from the frozen identity.
+Keep them pending on a missing, incomplete, or stale round, or on an unresolved material contradiction.
 
-**Claim step.** The scope's assigned driver alone controls dispatch and the authoritative planning recovery record within the run record.
-Transfer sole custody of the record and dispatch together at handoff, without overlap.
-Each claim is one indivisible step under sole custody. The driver verifies eligibility, sole custody and every binding.
-Only if all checks pass, record the use with all bindings in the same record before dispatch.
-Hold dispatch and dependent work on any failure, stale evidence, uncertain custody or an unverified claim.
-Preserve the scope's rework count and recovery record across failure, handoff, session recovery and scope renaming. Keep every used entry, even on a mismatch.
-After the claim, recheck all bindings, including any added later, before each dispatch, verdict acceptance and dependent work. Keep the plan and dependent work pending on any mismatch.
-
-**Owner-decision resumption.** Resume ordinary review once per existing planning scope, even after all three allowances run out.
-Require a verified owner decision that resolves the sole blocking finding. Apply the [verification and replay rules](owner-decisions.md#consume-and-finish).
-Incorporate the verified owner decision into the resumed draft. Freeze that draft before claiming the resumption.
-Freeze the event ID, event hash and blocking finding. Bind them to the scope, frozen draft SHA256, repository SHA and evidence manifest SHA256.
-Before refutation, apply the claim step to the resumption. Verify zero prior resumptions for this scope during the claim.
-The event opens review only: one ordinary refutation of the frozen draft and one confirmation if the final plan qualifies under ordinary refutation rules.
-Under sole custody before confirmation dispatch, the driver adds the qualifying final plan SHA256 once to the same used record. Preserve the draft binding.
-Require the confirmation brief, verdict and each dependent dispatch to match that final plan SHA256.
-If a later amendment requires fresh refutation, use only a route that the ordinary rework rules permit. Keep the plan pending if none applies.
-Never start a second owner-decision resumption or reset any count. Leave automatic rework, planning recovery and test-only allowances unchanged.
-Exclude raw owner-event material from reviewer briefs and readable files unless it qualifies as authorized frozen plan evidence above.
-
-**Test-only confirmation.** Allow one fresh independent confirmation per scope only when both rounds would otherwise repeat.
-This option remains available after exhaustion of the automatic attempt and both planning recoveries. It neither consumes nor resets those allowances.
-
-1. Require a qualifying refutation of the frozen baseline plan and no open material non-test finding.
-   Match the repository SHA, evidence manifest SHA256 and every snapshot digest to that refutation.
-   Freeze the amended plan and the full diff from that baseline before review.
-2. Have an independent reviewer check the full frozen diff against the named reviewer requests.
-   Accept only additions of requested test controls inside the existing test section. Require coverage of every request.
-   Preserve all existing tests, premises, falsifiers, design, scope, constraints, acceptance checks and authority.
-   Apply the author and model exclusions above to all reviewers, including the baseline refuter. The eligible refuter may review the diff.
-3. Record the qualifying baseline refutation and passing diff review together in the planning recovery record.
-   Bind them to the scope, baseline and amended plan SHA256s, verified diff SHA256 and named requests.
-   Include the repository SHA and evidence manifest SHA256. Count the baseline refutation only with the verified diff.
-   Before confirmation dispatch, apply the claim step separately to test-only confirmation. Verify zero prior test-only uses for this scope during the claim.
-4. Follow the confirmation rules above with a fresh independent agent. Exclude the diff reviewer and the models of the refuter and diff reviewer.
-   Give the confirmer only the frozen amended plan, permitted evidence and required brief rules.
-   Exclude the diff, requests and all earlier review material from the brief and readable files.
-
-On exhaustion, keep the plan and dependent slices pending unless test-only confirmation or owner-decision resumption qualifies and passes. Report the blocker to the superior.
-The superior has two options for ordinary recovery:
-
-- **Limit ordinary superior authorizations to one recovery per distinct resolved finding and two recoveries per scope.**
-  Before authorization, the superior must have the assigned driver record the finding and the frozen amended plan SHA256.
-  Describe the underlying failed condition in stable terms. Cite evidence for the condition and how the frozen amendment resolves it.
-  Before authorization, compare the condition with every used recovery for the scope.
-  For Ship `1.22.24`, use the recorded blocker and resolution.
-  Apply the per-finding limit and the two-recovery limit only to ordinary superior authorizations.
-  The same blocker counts as one finding regardless of label, reviewer, or plan digest.
-  After two used recoveries, the CoC may authorize one further recovery at a time. In a standalone run, the user authorizes it.
-  Keep the plan pending for any unanswered finding. If a later review marks one unanswered, keep it open until another amendment answers it.
-  Record each authorization's type (`ordinary` or `further`), message, sender and time in the recovery record.
-  The superior may authorize only one pending recovery at a time per scope.
-  The authorization covers any required refutation followed by one fresh independent confirmation.
-  Bind each authorization to the scope, amended plan SHA256, repository SHA, and evidence manifest SHA256.
-  For each further recovery, bind the authorization message, sender, and time to those same four values.
-  Before the first dispatch, apply the claim step once to the authorization. During the claim, verify the following:
-  Confirm that the exact bound authorization remains the scope's sole pending authorization.
-  Verify the recorded type and every binding against the exact frozen amendment. Match the type to the scope's prior uses.
-  For an ordinary superior authorization, recheck both limits against all current uses in the recovery record.
-  For a further recovery, verify authorization from the CoC or, in a standalone run, the user.
-  For that recovery, verify that the frozen amendment answers every open finding with a recorded disposition.
-  If a bound identity changes after dispatch, keep dependent work pending and the authorization marked as used. Report the blocker to the superior.
-- **Narrow the scope.** Start a new planning scope only when the superior removes the blocked work and its dependent slices.
-  Preserve the old scope's rework count and planning recovery record. Apply the normal planning gates to the narrower scope.
-  If removed work returns, use its original scope record.
-
-Renaming a scope resets none of the three limits.
+**Rework rule.** Allow one automatic rework attempt per planning scope after the initial attempt.
+Count every return to planning or refutation as an attempt, also after a failed confirmation or an evidence change.
+Record the count on the run board before automatic rework.
+In each rework attempt, amend and freeze the plan.
+Apply step 2 to the amendment.
+Have a refuter recheck the findings that the amendment answers. Then run a fresh confirmation of the new final plan.
+Send a plan that needs another attempt, or has no route left, to the superior: the CoC, or the user in a standalone run.
+The superior authorizes one more attempt, narrows the scope, or decides the blocked question.
+A fresh confirmation follows the decision.
+Record the authorization sender, time, and plan SHA256 on the run board.
+A verified owner decision that resolves a blocking finding opens one more attempt for that finding. Apply the [owner-decision verification rules](owner-decisions.md#consume-and-finish).
+The assigned driver alone dispatches planning reviews and keeps the rework count on the run board. A scope rename keeps its count.
 Continue independent work. Route owner decisions through the [existing contract](owner-decisions.md) and preserve [execution admission](../SKILL.md#execution-admission).
 
 Record each `plan-refute` and `plan-confirm` result on the run board as it returns.
 Use the exact `agent-type@agent-id`, repository SHA, verdict, and frozen plan digest.
-Mark planning passed on the board only after both rounds qualify.
-The review and any retry grant zero authority for implementation or publication.
+Mark planning passed on the board only after both rounds pass.
+The reviews grant zero authority for implementation or publication.
 
 ## 3. Slices
 
