@@ -84,11 +84,11 @@ def outside_single_quotes(command):
     return ''.join(kept)
 
 
-def literal_shell_segments(command, *, strict=False):
+def literal_shell_segments(command):
     """Return literal argv lists and their separators, or None for out-of-scope syntax."""
     # Expansions and redirections can execute or create another program.
     # A backslash, a glob bracket or a quoted operator outside single quotes changes the words the shell runs.
-    if (strict and '\x00' in command) or re.search(r"[^\w \t\n./,:=@%+\-'\";&|]", outside_single_quotes(command)):
+    if re.search(r"[^\w \t\n./,:=@%+\-'\";&|]", outside_single_quotes(command)):
         return None
     # A quote may only wrap a whole word: the shell joins a quoted span with the text or span beside it, and the
     # non-POSIX lexer below does not. Without backslashes, each span ends at the next matching quote.
@@ -98,27 +98,26 @@ def literal_shell_segments(command, *, strict=False):
             return None
     try:
         # Non-POSIX tokens keep their quotes, so only an unquoted operator separates commands.
-        lexer = shlex.shlex(command.strip(' \t\n') if strict else command,
-                            posix=False, punctuation_chars=';&|\n')
+        lexer = shlex.shlex(command, posix=False, punctuation_chars=';&|\n')
         lexer.whitespace = ' \t\r'
         lexer.whitespace_split = True
         lexer.commenters = ''
         parts, current = [], []
         for token in lexer:
             if token and all(char in ';&|\n' for char in token):
-                if (strict and not current) or token not in {';', '&&', '||', '|', '\n'}:
+                if token not in {';', '&&', '||', '|', '\n'}:
                     return None
                 if current:
                     parts.append((current, token))
                     current = []
             else:
                 word = shlex.split(token)
-                if len(word) != 1 or strict and token.startswith('='):
+                if len(word) != 1:
                     return None
                 current.append(word[0])
         if current:
             parts.append((current, ''))
-        return parts if not strict or not parts or parts[-1][1] in {'', ';'} else None
+        return parts
     except ValueError:
         return None
 
@@ -242,7 +241,7 @@ def literal_quotes_removed(line):
     return ''.join(kept)
 
 
-def shell_raw_words(text, *, require_complete=False):
+def shell_raw_words(text):
     """Keep raw shell words and offsets; quotes and escapes never lose their identity."""
     words, index, parentheses, backtick = [], 0, [], False
     while index < len(text):
@@ -305,26 +304,15 @@ def shell_raw_words(text, *, require_complete=False):
         if len(values) != 1:
             raise ValueError('ambiguous shell word')
         words.append((raw, values[0], start, index))
-    if require_complete:
-        braces = 0
-        positions = shell_command_positions(words)
-        for raw, _, start, _ in words:
-            if start in positions and raw in {'{', '}'}:
-                braces += 1 if raw == '{' else -1
-                if braces < 0:
-                    raise ValueError('unexpected shell group end')
-        if parentheses or backtick or braces:
-            raise ValueError('unfinished shell group')
     return words
 
 
-def heredoc_parts(command, *, require_complete=False):
+def heredoc_parts(command):
     """Split shell text into the text outside heredoc bodies, each (header line, operator offset, body), and
     whether a body never closes."""
     lines, kept, bodies, pending = command.splitlines(keepends=True), [], [], []
     quoted_lines = literal_quotes_removed(command).splitlines(keepends=True)
-    width = '*' if require_complete else '+'
-    operator = rf'''(?<!<)<<(?!<)(-?)[ \t]*('[^'\n]{width}'|"[^"\n]{width}"|\\?[^\s<>;&|()'"`]+)'''
+    operator = r'''(?<!<)<<(?!<)(-?)[ \t]*('[^'\n]+'|"[^"\n]+"|\\?[^\s<>;&|()'"`]+)'''
     for index, line in enumerate(lines):
         if pending:
             delimiter, tabs, body, header, offset = pending[0]
@@ -368,11 +356,9 @@ def quoted_heredoc_shell(command):
     return kept, ''.join(body for _, _, body in bodies)
 
 
-def shell_without_heredoc_bodies(command, *, require_complete=False):
+def shell_without_heredoc_bodies(command):
     """Keep headers and following shell commands, without interpreting data as shell words."""
-    kept, _, unclosed = heredoc_parts(command, require_complete=require_complete)
-    if require_complete and unclosed:
-        raise ValueError('unterminated heredoc')
+    kept, _, _ = heredoc_parts(command)
     return kept
 
 
@@ -390,13 +376,13 @@ READ_ONLY_OPTIONS = {
 }
 
 
-def read_only_argument_word(command, tokens, words, index, *, literal_grep_anchor=False):
+def read_only_argument_word(command, tokens, words, index):
     # These commands never run an argument word within read-only pipelines after a literal directory change.
     if not index:
         return False
     checked = command
     raw, _, _, end = words[index]
-    if literal_grep_anchor and words[0][0] == 'grep' and re.fullmatch(r"'[^'\r\n]*\$'", raw):
+    if words[0][0] == 'grep' and re.fullmatch(r"'[^'\r\n]*\$'", raw):
         checked = command[:end - 2] + command[end - 1:]
     if any(char in checked for char in '$`<~'):
         return False
@@ -708,17 +694,12 @@ def quoted_variable(command, token):
             and re.search(rf'\$(?:{name}\b|\{{{name}\b)', rest) is None)
 
 
-def git_read_words(words, *, exact_grep=False):
+def git_read_words(words):
     """Recognize Git search and listing argv with only literal options."""
-    if exact_grep:
-        # The exact form has a quoted pattern and explicit pathspecs. Only it takes these single-letter flags.
-        options = r'-[niwFElc]|-e'
-        commands = {'grep'}
-    else:
-        while words[:1] == ['-C'] and len(words) > 1 and re.fullmatch(r'[\w./-]+', words[1]):
-            words = words[2:]
-        options = r'-[nilwEFvz]+|-[ABC][0-9]*'
-        commands = {'ls-files', 'ls-tree', 'grep'}
+    while words[:1] == ['-C'] and len(words) > 1 and re.fullmatch(r'[\w./-]+', words[1]):
+        words = words[2:]
+    options = r'-[nilwEFvz]+|-[ABC][0-9]*'
+    commands = {'ls-files', 'ls-tree', 'grep'}
     return bool(words) and words[0] in commands and all(
         re.fullmatch(rf'{options}|--|(?!-).*', word, re.S) for word in words[1:])
 
@@ -1534,7 +1515,7 @@ def writer_quoted_grep_data(command):
             for index, (raw, value, start, end) in enumerate(words[1:], 1):
                 if (raw.startswith("'") and '"' in value and re.search(r'\bgh\b', value)
                         and not hidden_gh_api_calls(value.replace('"', '').replace('\\', ''))
-                        and read_only_argument_word(command, tokens, words, index, literal_grep_anchor=True)):
+                        and read_only_argument_word(command, tokens, words, index)):
                     spans.append((start, end))
         words = []
     for start, end in reversed(spans):
