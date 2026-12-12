@@ -94,13 +94,35 @@ Keep the plan pending if either round is missing, blocked, incomplete, or stale.
 Keep unresolved material contradictions pending, even after a confirmation pass. Require a passing confirmation for the exact final plan.
 
 Allow one automatic rework attempt per planning scope after the initial attempt.
-Apply this limit to every return to planning or refutation outside a superior-authorized planning recovery.
+Apply this limit to every return to planning or refutation except superior-authorized planning recovery and test-only confirmation below.
 This includes returns after a failed confirmation or an evidence change.
 Persist the automatic rework count in the run record before starting the automatic attempt.
-Repeat both rounds if the plan or its evidence changes after confirmation. This applies to automatic rework and planning recovery.
+Repeat both rounds for every plan or evidence change after confirmation except the verified test-only amendment below.
 
-On exhaustion, keep the plan and dependent slices pending. Report the blocker to the superior.
-The superior has two options:
+**Test-only confirmation.** Allow one fresh independent confirmation per scope only when both rounds would otherwise repeat.
+This option remains available after exhaustion of the automatic attempt and both planning recoveries. It neither consumes nor resets those allowances.
+
+1. Require a qualifying refutation of the frozen baseline plan and no open material non-test finding.
+   Match the repository SHA, evidence manifest SHA256 and every snapshot digest to that refutation.
+   Freeze the amended plan and the full diff from that baseline before review.
+2. Have an independent reviewer check the full frozen diff against the named reviewer requests.
+   Accept only additions of requested test controls inside the existing test section. Require coverage of every request.
+   Preserve all existing tests, premises, falsifiers, design, scope, constraints, acceptance checks and authority.
+   Apply the author and model exclusions above to all reviewers, including the baseline refuter. The eligible refuter may review the diff.
+3. Record the qualifying baseline refutation and passing diff review together in the planning recovery record.
+   Bind them to the scope, baseline and amended plan SHA256s, verified diff SHA256 and named requests.
+   Include the repository SHA and evidence manifest SHA256. Recheck all bound identities before dispatch, verdict acceptance and dependent work.
+   Apply the assigned driver's sole custody and handoff rules below to this separate claim and dispatch.
+   Before confirmation dispatch, check eligibility, sole custody and zero prior uses, then persist the use in one indivisible step.
+   Keep the use across failure, handoff and session recovery.
+4. Follow the confirmation rules above with a fresh independent agent. Exclude the diff reviewer and the models of the refuter and diff reviewer.
+   Give the confirmer only the frozen amended plan, permitted evidence and required brief rules.
+   Exclude the diff, requests and all earlier review material from the brief and readable files.
+   Count the baseline refutation only with the verified diff. Require a passing confirmation for the exact amended plan.
+   Hold dispatch and dependent work on failure, stale evidence, uncertain custody or an unverified claim. Keep every separate action gate.
+
+On exhaustion, keep the plan and dependent slices pending unless test-only confirmation qualifies and passes. Report the blocker to the superior.
+The superior has two options for ordinary recovery:
 
 - **Authorize one planning recovery per distinct resolved finding, with at most two recoveries per scope.**
   Before authorization, the superior must have the assigned driver record the finding and the frozen amended plan SHA256.
@@ -108,7 +130,7 @@ The superior has two options:
   Before authorization, compare the condition with every used recovery for the scope.
   For Ship `1.22.24`, use the recorded blocker and resolution. Count all used recoveries toward both limits.
   The same blocker counts as one finding regardless of label, reviewer, or plan digest.
-  Two used recoveries exhaust the scope even for a new finding.
+  Two used recoveries exhaust planning recovery for the scope even for a new finding.
   The superior may authorize only one pending recovery at a time per scope.
   The authorization covers any required refutation followed by one fresh independent confirmation.
   Bind the authorization to the scope, amended plan SHA256, repository SHA, and evidence manifest SHA256.
@@ -126,7 +148,7 @@ The superior has two options:
   If removed work returns, use its original scope record.
 
 Preserve each scope's rework count and planning recovery record across handoff and session recovery.
-Renaming a scope resets neither limit.
+Renaming a scope resets none of the three limits.
 Continue independent work. Route owner decisions through the [existing contract](owner-decisions.md) and preserve [execution admission](../SKILL.md#execution-admission).
 
 Record each `plan-refute` and `plan-confirm` result on the run board as it returns.
