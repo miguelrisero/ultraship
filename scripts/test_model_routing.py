@@ -187,12 +187,36 @@ class ImportantPlanningContractTests(unittest.TestCase):
             'Keep the refute findings and the disposition record out of the confirmation brief and its readable files',
             'Confirm the exact final plan against its evidence and falsifiers',
             'Keep the plan pending if either round is missing, blocked, incomplete, or stale',
-            'Keep unresolved material contradictions pending',
+            'Keep the plan pending on any mismatch between the reviewed and frozen identities.',
+            'Require a passing confirmation for the exact final plan.',
+            'Keep unresolved material contradictions pending regardless of severity, even after a confirmation pass.',
             'Mark planning passed on the board only after both rounds qualify',
             'Repeat both rounds for every plan or evidence change after confirmation except the verified test-only amendment below.',
         ):
             with self.subTest(requirement=requirement):
                 self.assertIn(requirement, self.plan)
+
+    def test_all_confirmation_routes_share_one_verdict_rule(self):
+        heading = '**Passing confirmation.**'
+        self.assertEqual(self.gate.count(heading), 1)
+        rule = self.gate.partition(heading)[2].partition('\n\n')[0]
+        for requirement in (
+            'Apply this rule to normal, recovery, and test-only confirmation.',
+            '[shared reviewer severity scale](../../../references/panel-reviewer.md)',
+            '[code review threshold](../SKILL.md#completion-gate)',
+            'Require a complete independent review of the exact frozen plan and evidence '
+            'with zero P0 and zero P1 findings.',
+            "Preserve the raw reviewer verdict on the run board separately from the driver's decision.",
+            'A `pass` qualifies under these conditions.',
+            'A `findings` verdict qualifies when each finding is P2 or P3 and the driver records every disposition.',
+            'Record each P2 and P3 finding on the run board as fixed, ticketed, or assigned to a named follow-up.',
+            'Keep confirmation pending for any P0, P1, or missing disposition.',
+            'If a fix changes any frozen identity, apply the review and rework rules below to the new identities.',
+            'Dispatch dependent work only after both rounds qualify, all material contradictions clear, '
+            'and every separate action gate passes.',
+        ):
+            with self.subTest(requirement=requirement):
+                self.assertIn(requirement, rule)
 
     def test_test_only_confirmation_requires_a_verified_amendment_and_a_separate_claim(self):
         rule = self.gate.partition('**Test-only confirmation.**')[2].partition('On exhaustion,')[0]
