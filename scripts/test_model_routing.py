@@ -212,9 +212,13 @@ class ImportantPlanningContractTests(unittest.TestCase):
             'For Ship `1.22.24`, use the recorded blocker and resolution. Count all used recoveries toward both limits',
             'The same blocker counts as one finding regardless of label, reviewer, or plan digest',
             'Two used recoveries exhaust the scope even for a new finding',
+            'The superior may authorize only one pending recovery at a time per scope in the existing run record',
             'The authorization covers any required refutation followed by one fresh independent confirmation',
             'Bind the authorization to the scope, amended plan SHA256, repository SHA, and evidence manifest SHA256',
-            'Mark the authorization used in the separate planning recovery record before the first planning recovery dispatch',
+            "Before the first dispatch, recheck both limits against the scope's current used records.\n"
+            '  If either limit fails, block dispatch and keep dependent work pending.\n'
+            '  Otherwise, mark the authorization used in the separate planning recovery record before dispatch.\n'
+            '  Perform the recheck and marking as one indivisible step.',
             'If any bound identity changes after dispatch, keep dependent work pending. Report the blocker to the superior',
             'Keep the authorization marked as used in the run record',
             'Start a new planning scope only when the superior removes the blocked work and its dependent slices',
