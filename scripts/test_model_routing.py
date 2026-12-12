@@ -598,8 +598,11 @@ class ModelRoutingTests(unittest.TestCase):
         self.assertNotIn('counts one Astra seat', panels)
         self.assertIn('Anthropic (`opus`, `opus-panel`, `sonnet`, `fable52`)', panels)
         skill = (panel_dir / 'SKILL.md').read_text()
-        self.assertIn('Count one vote per model family.', skill)
-        self.assertIn('A missing required seat makes the verdict `provisional`.', skill)
+        self.assertIn('[verdict and report rules](references/synthesis.md)', skill)
+        synthesis = (panel_dir / 'references/synthesis.md').read_text()
+        self.assertIn('Count one vote per model family.', synthesis)
+        self.assertIn('Use the majority seat verdict, with the more cautious verdict for a tie.', synthesis)
+        self.assertIn('A missing required seat makes the verdict `provisional`.', synthesis)
 
     def test_panel_fallbacks_skip_reserved_models_and_keep_the_required_seat_rule(self):
         panels_md = (ROOT / 'plugins/ship/skills/panel/references/panels.md').read_text()

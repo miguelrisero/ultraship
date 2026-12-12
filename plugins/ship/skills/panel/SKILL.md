@@ -36,12 +36,5 @@ Every initial, verification, and replacement brief carries the `Readable files` 
 
 ## Verdict
 
-Read `${CLAUDE_SKILL_DIR}/references/synthesis.md` and return its report contract.
-
-- Include flaky-risk findings with file, line, and mechanism for code subjects, or relevant evidence locations for plan subjects.
-- State explicit none with inspected scope when the panel finds no flaky risk.
-- Count one vote per model family. Two seats from one family count as one vote.
-- A failed, empty, or refused seat is missing. A missing required seat makes the verdict `provisional`.
-- Compute the quorum, the required seats and the verdict without the optional Neon seat. A present Neon vote adds evidence only. Apply the [Neon findings rule](../ship/references/neon-seat.md#findings) for verification.
-- Never invent a missing response or claim a full panel when a seat is missing.
-- A panel gives advice. Implementation, commits, and publication need their own authority.
+Follow the [verdict and report rules](references/synthesis.md).
+A panel gives advice. Implementation, commits, and publication need their own authority.
