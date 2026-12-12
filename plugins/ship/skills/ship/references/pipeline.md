@@ -103,7 +103,7 @@ Keep missing planned tests, missing acceptance checks, and design, premise, scop
 Use the test-only route for missing planned test controls.
 Require the independent confirmer to verify each classification against the exact final plan. Use a fresh eligible seat if unavailable.
 The classification check reviews the same final plan SHA256 once. It is not a rework attempt, recovery, resumption, or test-only confirmation and leaves every allowance and count unchanged.
-The confirmer judges each finding by its substance. Before confirming an implementation-gate finding, the confirmer verifies it identifies no defect in the plan's design, premises, scope, plan evidence, or named check.
+The confirmer judges each finding by its substance. Before confirming an implementation-gate finding, the confirmer verifies that the finding asks solely for implementation code or test results that cannot exist before implementation and that it identifies no defect in the plan's design, premises, scope, plan evidence, or named check.
 Only confirmed implementation-gate findings become implementation requirements. Apply the thresholds below to all remaining plan findings.
 Record each requirement verbatim on the run board, bound to the scope and final plan SHA256.
 Carry it into each dependent slice brief and the completion-gate review brief.

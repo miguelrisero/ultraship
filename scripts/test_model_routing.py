@@ -241,8 +241,9 @@ class ImportantPlanningContractTests(unittest.TestCase):
             'It is not a rework attempt, recovery, resumption, or test-only confirmation '
             'and leaves every allowance and count unchanged.',
             'The confirmer judges each finding by its substance. Before confirming an implementation-gate finding, '
-            "the confirmer verifies it identifies no defect in the plan's design, premises, scope, plan evidence, "
-            'or named check.',
+            'the confirmer verifies that the finding asks solely for implementation code or test results '
+            'that cannot exist before implementation and that it identifies no defect in the plan\'s design, '
+            'premises, scope, plan evidence, or named check.',
             'Only confirmed implementation-gate findings become implementation requirements. '
             'Apply the thresholds below to all remaining plan findings.',
             'Record each requirement verbatim on the run board, bound to the scope and final plan SHA256.',
