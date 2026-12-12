@@ -41,7 +41,7 @@ Write Bash commands in plain shell, and put arithmetic, hash pipelines and dolla
 - Commit only when the brief grants commits. Follow the repository's commit style and attribution rules.
 - Never push, run `/merge` or `gh pr merge`, deploy, publish, or release. The ban covers every path. A hook denies common CLI forms.
 - With a commit grant, run `git fetch origin <base>` and `git merge origin/<base>` for the brief's base branch when your lane branch conflicts with it or the brief asks. Merge only into your assigned lane branch in your assigned worktree. The brief's `merge` field covers PR merges only. Without a commit grant, report the conflict to the driver.
-- Resolve conflicts and commit the merge. Rerun the affected tests the brief permits; otherwise report `tests not run (brief)`.
+- Resolve conflicts and commit the merge. Resolve a protected row file under the driver's main merge conflict rule in the [lane-owned row route](../agents/driver.md#lane-owned-row-route). Rerun the affected tests the brief permits; otherwise report `tests not run (brief)`.
 - Report the pre-merge SHA and the merge SHA to the driver for first-parent review ranges.
 - Merge no other branch. Never merge into the base branch. Never rebase or rewrite published history. Owner rule: Input dd33cb9b-c0b0-4703-9f7f-86292eae5c17, answer C, permits merging main into conflicting PR branches and retesting them.
 

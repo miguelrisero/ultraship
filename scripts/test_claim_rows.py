@@ -49,6 +49,7 @@ class ClaimRowsTests(unittest.TestCase):
         self.git('-C', str(self.repo), 'add', '.')
         self.git('-C', str(self.repo), 'commit', '-qm', 'fixture')
         self.head = self.git('-C', str(self.repo), 'rev-parse', 'HEAD')
+        self.git('-C', str(self.repo), 'update-ref', 'refs/remotes/origin/main', self.head)
 
     def git(self, *args):
         return subprocess.check_output(['git', '-c', 'user.name=t', '-c', 'user.email=t@example.invalid',
@@ -82,6 +83,44 @@ class ClaimRowsTests(unittest.TestCase):
         for line, reason in zip(lines, reasons):
             self.assertIn(reason, line)
         return result
+
+    def test_merge_keeps_both_parents_rows_at_the_head(self):
+        def git(*args):
+            return self.git('-C', str(self.repo), *args)
+
+        path = self.repo / ROWS
+        base = path.read_text()
+
+        def commit(rows, message):
+            path.write_text(base + rows)
+            git('commit', '-qam', message)
+            self.head = git('rev-parse', 'HEAD')
+
+        git('branch', '-M', 'main')
+        git('checkout', '-qb', 'lane')
+        commit(row_table('A'), 'lane adds A')
+        git('checkout', '-q', 'main')
+        commit(row_table('B'), 'main adds B')
+        git('update-ref', 'refs/remotes/origin/main', self.head)
+        git('checkout', '-q', 'lane')
+        git('merge', '--no-commit', '-s', 'ours', 'main')
+        commit(row_table('A') + row_table('B'), 'keep both rows')
+        merge = self.head[:12]
+        self.assert_passes('', 'claims=0 rows=0 legacy=0')
+        for kept, missing in (('A', 'B'), ('B', 'A')):
+            commit(row_table(kept), f'drop {missing}')
+            result = self.assert_refused('', f'{ROWS}#{missing}')
+            self.assertEqual(result.stdout, f'refused: merge {merge}: {ROWS}#{missing} from a merge parent is missing at the head\n')
+        commit(row_table('A') + '\n[[retired]]\nid = "B"\n', 'retire B')
+        self.assert_passes('', 'claims=0 rows=0 legacy=0')
+
+    def test_missing_origin_main_preserves_claims_result(self):
+        self.git('-C', str(self.repo), 'update-ref', '-d', 'refs/remotes/origin/main')
+        advisory = 'advisory: merge row check skipped because refs/remotes/origin/main is missing'
+        valid = self.assert_passes(table(claim('current', f'`{ROWS}#10`')), 'claims=1 rows=1 legacy=0')
+        invalid = self.assert_refused(table(claim('current', f'`{ROWS}#7`')), f'{ROWS}#7: not a [[row]]')
+        for result in (valid, invalid):
+            self.assertEqual(result.stdout.splitlines()[:-1], [advisory])
 
     def test_live_rows_pass(self):
         body = 'Intro text.\n\n' + table(claim('current', f'`{ROWS}#10`'),
