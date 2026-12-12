@@ -213,9 +213,10 @@ class ImportantPlanningContractTests(unittest.TestCase):
             'Include the repository SHA and evidence manifest SHA256. '
             'Recheck all bound identities before dispatch, verdict acceptance and dependent work.',
             "Apply the assigned driver's sole custody and handoff rules below to this separate claim and dispatch.",
-            'Before confirmation dispatch, check eligibility, sole custody and zero prior uses, '
-            'then persist the use in one indivisible step.',
-            'Keep the use across failure, handoff and session recovery.',
+            'Before confirmation dispatch, the assigned driver performs one indivisible step:\n'
+            '   Verify eligibility, sole custody and zero prior test-only uses in the scope\'s authoritative planning recovery record.\n'
+            '   Only if all checks pass, mark the bound test-only claim as used in that same record.\n'
+            '   Preserve that used entry across failure, handoff and session recovery.',
             'Follow the confirmation rules above with a fresh independent agent. '
             'Exclude the diff reviewer and the models of the refuter and diff reviewer.',
             'Give the confirmer only the frozen amended plan, permitted evidence and required brief rules.',
