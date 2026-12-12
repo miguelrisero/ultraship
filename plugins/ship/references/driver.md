@@ -13,6 +13,7 @@ Send owner decisions through the chief to the CoC or the designated standalone d
 ## Run the lane
 
 Invoke [ship:ship](../skills/ship/SKILL.md) inline with the lane contract and its mode (`light` by default).
+Apply the [site binding](../skills/ship/references/owner-decisions.md#site-binding) through inline Ship. Refuse dispatch without the bound site record and digest.
 Select writers and reviewers with the [roster rule](../skills/ship/references/roster.md#peak-window-rule).
 Write the spec for each writer brief as plain text; the writer applies judgement to it.
 Leave the Agent `model` field unset. Apply the [helper standing request](../skills/ship/references/owner-decisions.md#helper-standing-request) before dispatch.

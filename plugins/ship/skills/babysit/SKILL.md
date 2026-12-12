@@ -9,6 +9,8 @@ allowed-tools: Read, Grep, Glob, LSP, Edit, Write, Agent, SendMessage, Bash
 
 Bring the PR in `$ARGUMENTS`, or the current branch's PR, to green required CI and zero unresolved threads on the current head.
 
+Apply the [site binding](../ship/references/owner-decisions.md#site-binding) before direct or delegated work and every dispatch.
+
 ## Brief safety
 
 Close every helper you start under [Helper close](../ship/references/ci-and-locks.md#helper-close).
@@ -118,7 +120,7 @@ Prelint is advisory. Keep its decisions outside the required-check, Better Revie
 
 During the answer step, give each decision its own evidence-backed disposition through the authorized driver. Use the following route:
 
-1. Apply the existing publication gates. Confirm authority to post in the exact PR conversation. Post only in `bettergroupinc` or `miguelrisero`. Give one authorized driver custody of the disposition.
+1. Apply the existing publication gates. Confirm authority to post in the exact PR conversation. With a profile, require the intended repository's owner in `org.allow`. On the fleet, post only in `bettergroupinc` or `miguelrisero`. Give one authorized driver custody of the disposition.
 2. Choose `real`, `false-positive`, `duplicate`, `already-fixed`, or `pending`. Use `pending` when the evidence does not support a conclusion. Draft the first line as `Prelint disposition for <exact source comment URL> | body SHA-256 <body-sha256> | evidence head <expected-PR-head> | <disposition>`. Add the independent evidence or its limits below that line. Use a regular UTF-8 scratch file that you own, with one link and no symbolic links.
 3. Run `python3 "<verified-absolute-helper-path>" preflight <PR-URL> <comment-id> <body-sha256> <expected-PR-head> <disposition>` immediately before posting. Use the verified literal helper path and PR URL. Use the collected ID and digest. Use the head for which you assessed the evidence. If the source or head changes, collect and triage again. Require the returned `reference_line` to match the draft's first line exactly. Use the same authenticated account for the preflight and post.
 4. Skip the post when `existing_dispositions` contains a URL. Record that URL. After an uncertain post result, repeat the full preflight. If the reply is still absent and the write remains uncertain, leave the disposition pending.

@@ -2,7 +2,7 @@
 name: review
 description: Review a diff, PR, branch, or path for verified, actionable bugs, or run the simplify pass with four lenses. Use for an explicit review request or the ship pipeline review steps.
 argument-hint: "[simplify] [--fix] [<PR|branch|path>]"
-allowed-tools: Read, Grep, Glob, LSP, Agent, SendMessage, Bash(git:*), Bash(gh:*), ReportFindings
+allowed-tools: Read, Grep, Glob, LSP, Agent, SendMessage, Bash(git:*), Bash(gh:*), ReportFindings, Bash(python3 -I -B "${CLAUDE_PLUGIN_ROOT}/scripts/site.py")
 ---
 
 # Review
@@ -20,6 +20,8 @@ Return verified, actionable findings for the exact target at a frozen SHA. Defau
 - If the arguments contain `ultra`, stop before any dispatch. Tell the user to type `/code-review ultra [target]` themselves.
 - Cloud review needs the user's explicit invocation. Never start or substitute it automatically.
 - The invoking session stays the coordinator.
+
+Apply the [site binding](../ship/references/owner-decisions.md#site-binding) before default, simplify or fix work and every dispatch.
 
 ## Scope and evidence
 

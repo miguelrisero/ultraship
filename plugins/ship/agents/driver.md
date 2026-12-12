@@ -9,6 +9,8 @@ experimental:
 
 Invoke `ship:ship` inline with the lane contract and its mode (`light` by default). Apply [You may always](../skills/ship/SKILL.md#you-may-always) within the lane's granted authority.
 
+Apply the [site binding](../skills/ship/references/owner-decisions.md#site-binding) through inline Ship. Refuse dispatch without the bound site record and digest.
+
 ## Only the owner
 
 Apply `owner-decisions:owner-decisions` through the [owner policy and hold rules](../skills/ship/references/owner-decisions.md#only-the-owner) and the [decision delivery route](../skills/ship/references/owner-decisions.md#register-and-continue).

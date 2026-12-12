@@ -39,6 +39,7 @@ Empty input asks for a task. Freeze scope and success checks before any code is 
 ## Roles
 
 The session that runs this skill is the driver. It plans, dispatches, records, and ships. Writers write code.
+Apply the [site binding](references/owner-decisions.md#site-binding) before full or light work and every dispatch. Skip discovery for help and goal printing.
 
 Use granted authority in the same turn.
 Stop a step for a failed check, a hard rule, an owner refusal, a missing special-run GO, or an owner-only item.
