@@ -91,7 +91,19 @@ Verify the plan digest and all evidence digests before each dependent dispatch, 
 Match the recomputed digests to the confirmation record for the final plan.
 Keep dependent work pending on missing, unreadable, or mismatched evidence.
 Keep the plan pending if either round is missing, blocked, incomplete, or stale.
-Keep unresolved material contradictions pending, even after a confirmation pass. Require a passing confirmation for the exact final plan.
+Keep the plan pending on any mismatch between the reviewed and frozen identities.
+Require a passing confirmation for the exact final plan.
+
+**Passing confirmation.** Apply this rule to normal, recovery, and test-only confirmation.
+Use the [shared reviewer severity scale](../../../references/panel-reviewer.md) and the [code review threshold](../SKILL.md#completion-gate).
+Require a complete independent review of the exact frozen plan and evidence with zero P0 and zero P1 findings.
+Preserve the raw reviewer verdict on the run board separately from the driver's decision.
+A `pass` or `findings` verdict qualifies only if every reported finding is P2 or P3 and has a recorded disposition.
+Record each P2 and P3 finding on the run board as fixed, ticketed, or assigned to a named follow-up.
+Keep confirmation pending for any P0, P1, or missing disposition.
+If a fix changes any frozen identity, apply the review and rework rules below to the new identities.
+Keep unresolved material contradictions pending regardless of severity, even after a confirmation pass.
+Dispatch dependent work only after both rounds qualify, all material contradictions clear, and every separate action gate passes.
 
 Allow one automatic rework attempt per planning scope after the initial attempt.
 Apply this limit to every return to planning or refutation except superior-authorized planning recovery and test-only confirmation below.
