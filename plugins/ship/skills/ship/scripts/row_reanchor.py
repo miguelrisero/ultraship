@@ -380,14 +380,25 @@ def frozen_bytes(path, digest, name):
     return data
 
 
+def resolves_to(root, named, row_file):
+    """Resolve a repository-relative path strictly; a path the system cannot resolve names no file.
+
+    ValueError covers a NUL byte and a lone surrogate; RuntimeError covers a link loop before Python 3.13.
+    """
+    try:
+        return (root / named).resolve(strict=True) == Path(row_file)
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
 def frozen_rows(path, digest, row_file, root, row_id, name):
     """The packet names the row file by the `--row-file` path or by a repository-relative path to the same real file."""
     value = json.loads(frozen_bytes(path, digest, name).decode('utf-8'),
                        object_pairs_hook=lambda pairs: unique_keys(pairs, name))
     named = value.get('row_file') if isinstance(value, dict) else None
     require(isinstance(value, dict) and isinstance(value.get('rows'), list)
-            and (named == row_file or isinstance(named, str) and repository_path(named) and '\0' not in named
-                 and os.path.realpath(root / named) == os.path.realpath(row_file)),
+            and (named == row_file or isinstance(named, str) and repository_path(named)
+                 and resolves_to(root, named, row_file)),
             name + ' must name this row file')
     return value, [entry for entry in value['rows'] if isinstance(entry, dict) and entry.get('id') == row_id]
 
