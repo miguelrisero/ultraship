@@ -220,20 +220,30 @@ class ImportantPlanningContractTests(unittest.TestCase):
 
     def test_confirmation_carries_only_verified_implementation_requirements_to_exact_head_review(self):
         rule = self.gate.partition('**Passing confirmation.**')[2].partition('\n\n')[0]
+        self.assertNotIn(
+            "The finding must accept the plan's design and named acceptance check and identify no defect in the plan.",
+            rule,
+        )
         for requirement in (
             'Apply this rule to normal, recovery, and test-only confirmation. Include owner-decision resumption.',
             'An implementation-gate finding asks solely for implementation code or test results '
             'that cannot exist before implementation.',
             'The frozen final plan must already name the slice and acceptance check that will produce that evidence.',
-            "The finding must accept the plan's design and named acceptance check and identify no defect in the plan.",
             'A finding that calls the plan, its approach or its named check wrong or insufficient remains a plan finding '
             'at its reported severity.',
             'This applies even when the finding also asks for results.',
-            'Keep missing planned tests, missing acceptance checks, and design, premise, scope or evidence issues '
+            'Keep missing planned tests, missing acceptance checks, and design, premise, scope or plan evidence issues '
             'as plan findings at their reported severity.',
             'Use the test-only route for missing planned test controls.',
             'Require the independent confirmer to verify each classification against the exact final plan. '
             'Use a fresh eligible seat if unavailable.',
+            'The classification check reviews the same final plan SHA256 once. '
+            'It is not a rework attempt, recovery, resumption, or test-only confirmation '
+            'and leaves every allowance and count unchanged.',
+            'The confirmer judges each finding by its substance. Before confirming an implementation-gate finding, '
+            'the confirmer verifies that the finding asks solely for implementation code or test results '
+            'that cannot exist before implementation and that it identifies no defect in the plan\'s design, '
+            'premises, scope, plan evidence, or named check.',
             'Only confirmed implementation-gate findings become implementation requirements. '
             'Apply the thresholds below to all remaining plan findings.',
             'Record each requirement verbatim on the run board, bound to the scope and final plan SHA256.',
@@ -331,25 +341,39 @@ class ImportantPlanningContractTests(unittest.TestCase):
         self.assertIn("Record each amendment author's model in the run record. "
                       'Treat each as a plan author for both review rounds', self.gate)
         recovery = self.gate.partition('On exhaustion,')[2]
+        self.assertNotIn('Two used recoveries exhaust planning recovery for the scope even for a new finding.', recovery)
         for requirement in (
-            'Authorize one planning recovery per distinct resolved finding, with at most two recoveries per scope',
+            'Limit ordinary superior authorizations to one recovery per distinct resolved finding and two recoveries per scope.',
             'Before authorization, the superior must have the assigned driver record the finding and the frozen amended plan SHA256',
             'Describe the underlying failed condition in stable terms',
             'Cite evidence for the condition and how the frozen amendment resolves it',
             'Before authorization, compare the condition with every used recovery for the scope',
-            'For Ship `1.22.24`, use the recorded blocker and resolution. Count all used recoveries toward both limits',
+            'For Ship `1.22.24`, use the recorded blocker and resolution.\n'
+            '  Apply the per-finding limit and the two-recovery limit only to ordinary superior authorizations.',
             'The same blocker counts as one finding regardless of label, reviewer, or plan digest',
-            'Two used recoveries exhaust planning recovery for the scope even for a new finding',
-            'The superior may authorize only one pending recovery at a time per scope',
-            'The authorization covers any required refutation followed by one fresh independent confirmation',
-            'Bind the authorization to the scope, amended plan SHA256, repository SHA, and evidence manifest SHA256',
+            'After two used recoveries, the CoC may authorize one further recovery at a time. '
+            'In a standalone run, the user authorizes it.\n'
+            '  For each further recovery, the frozen amendment must answer every open finding with a recorded disposition.\n'
+            '  Keep the plan pending while any finding is unanswered.\n'
+            '  A finding that a later review marks unanswered remains open and keeps the plan pending '
+            'until another amendment answers it.\n'
+            '  Record each authorization as `ordinary` or `further` in the recovery record.\n'
+            '  Record the authorization message, its sender, and its time in the recovery record.\n'
+            '  The superior may authorize only one pending recovery at a time per scope.\n'
+            '  The authorization covers any required refutation followed by one fresh independent confirmation.\n'
+            '  Bind each authorization to the scope, amended plan SHA256, repository SHA, and evidence manifest SHA256.\n'
+            '  For each further recovery, bind the authorization message, sender, and time to those same four values.\n  '
             "The scope's assigned driver alone controls the authoritative recovery record within the run record "
             'and dispatches recoveries.\n'
             '  Transfer sole custody of the record and dispatch together at handoff, without overlap.\n'
             '  Before the first dispatch, the driver claims the authorization once as an indivisible step:\n'
             '  Verify sole custody and confirm that the exact bound authorization is still '
             "the scope's sole pending authorization.\n"
-            '  Recheck both limits against all current uses in the recovery record.\n'
+            '  Verify the recorded authorization type and every binding against the exact frozen amendment.\n'
+            "  Check that the type matches the scope's prior uses.\n"
+            '  For an ordinary superior authorization, recheck both limits against all current uses in the recovery record.\n'
+            '  For a further recovery, verify authorization from the CoC or, in a standalone run, the user.\n'
+            '  For that recovery, verify that the frozen amendment answers every open finding with a recorded disposition.\n'
             '  Only if all checks pass, mark that authorization used in the same record before dispatch.\n'
             '  If any check fails or the driver cannot establish sole custody or the claim, hold dispatch and dependent work.',
             'If any bound identity changes after dispatch, keep dependent work pending. Report the blocker to the superior',
