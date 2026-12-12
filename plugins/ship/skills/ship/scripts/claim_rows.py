@@ -119,8 +119,8 @@ def main():
             return {entry['id'] for entries in tables if isinstance(entries, list)
                     for entry in entries if isinstance(entry, dict) and isinstance(entry.get('id'), (str, int))}
 
-        def all_rows(files):
-            return {(path, row_id) for path, blob in files.items()
+        def row_paths(files):
+            return {row_id: path for path, blob in files.items()
                     for row_id in ids(blob, ('row', 'hand_run', 'retired'))}
 
         problems, named, claims, legacy = [], set(), 0, 0
@@ -134,13 +134,13 @@ def main():
         else:
             merges = git('rev-list', '--merges', '--first-parent', args.head, '--not', main_ref).decode().split()
             if merges:
-                head_rows = all_rows(rows_files)
+                head_ids = set(row_paths(rows_files))
             for merge in merges:
-                parents = git('show', '-s', '--format=%P', merge).decode().split()
-                required = set()
-                for parent in parents:
-                    required.update(all_rows(row_blobs(parent)))
-                for path, row_id in sorted(required - head_rows, key=str):
+                paths = {}
+                for parent in git('show', '-s', '--format=%P', merge).decode().split():
+                    paths.update(row_paths(row_blobs(parent)))
+                for row_id in sorted(paths.keys() - head_ids, key=str):
+                    path = paths[row_id]
                     problems.append(f'refused: merge {merge[:12]}: {path}#{row_id} from a merge parent is missing at the head')
 
         tables = [table for number, body in enumerate(bodies, 1) for table in inventory_tables(body, number)]

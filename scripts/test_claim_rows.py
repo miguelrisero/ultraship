@@ -84,7 +84,7 @@ class ClaimRowsTests(unittest.TestCase):
             self.assertIn(reason, line)
         return result
 
-    def test_merge_keeps_both_parents_rows_at_the_head(self):
+    def start_merge(self, main_rows):
         def git(*args):
             return self.git('-C', str(self.repo), *args)
 
@@ -100,10 +100,26 @@ class ClaimRowsTests(unittest.TestCase):
         git('checkout', '-qb', 'lane')
         commit(row_table('A'), 'lane adds A')
         git('checkout', '-q', 'main')
-        commit(row_table('B'), 'main adds B')
+        commit(main_rows, 'main adds a row')
         git('update-ref', 'refs/remotes/origin/main', self.head)
         git('checkout', '-q', 'lane')
         git('merge', '--no-commit', '-s', 'ours', 'main')
+        return commit
+
+    def test_merge_accepts_row_in_another_file(self):
+        commit = self.start_merge(row_table('B'))
+        other = self.repo / OTHER
+        other.write_text(other.read_text() + row_table('A'))
+        commit(row_table('B'), 'move A to another rows file')
+        self.assert_passes('', 'claims=0 rows=0 legacy=0')
+
+    def test_merge_refuses_dropped_hand_run_from_main(self):
+        commit = self.start_merge('\n[[hand_run]]\nid = "B"\n')
+        commit(row_table('A'), 'drop hand_run B')
+        self.assert_refused('', f'merge {self.head[:12]}: {ROWS}#B from a merge parent is missing at the head')
+
+    def test_merge_keeps_both_parents_rows_at_the_head(self):
+        commit = self.start_merge(row_table('B'))
         commit(row_table('A') + row_table('B'), 'keep both rows')
         merge = self.head[:12]
         self.assert_passes('', 'claims=0 rows=0 legacy=0')
