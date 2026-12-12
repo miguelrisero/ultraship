@@ -5,6 +5,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 OWNER = ROOT / 'plugins/ship/skills/ship/references/owner-decisions.md'
+SHARED_DRIVER = ROOT / 'plugins/ship/references/driver.md'
 LINK = '(../skills/ship/references/owner-decisions.md#loaded-instructions-and-refusals)'
 
 
@@ -19,7 +20,7 @@ class CoordinationRemedyContractTests(unittest.TestCase):
         self.refusals = before_heading(section)
 
     def test_contract_binds_both_drivers_and_shared_consumers(self):
-        self.assertIn('](../agents/driver.md#adaptation-routes-and-refusals)', (ROOT / 'plugins/ship/agents/driver--sol.md').read_text())
+        self.assertIn('](../agents/driver.md#adaptation-routes-and-refusals)', SHARED_DRIVER.read_text())
         driver = (ROOT / 'plugins/ship/agents/driver.md').read_text()
         driver = before_heading(driver.split('\n### Adaptation routes and refusals\n', 1)[1])
         self.assertIn('Apply [Loaded instructions and refusals]' + LINK, driver)
@@ -30,7 +31,7 @@ class CoordinationRemedyContractTests(unittest.TestCase):
                 self.assertIn('[Loaded instructions and refusals]', (ROOT / name).read_text())
 
     def test_sol_driver_takes_the_conservative_permitted_action(self):
-        driver = (ROOT / 'plugins/ship/agents/driver--sol.md').read_text()
+        driver = SHARED_DRIVER.read_text()
         for requirement in (
             'Choose the most conservative reversible action that the brief and existing authority permit. Take it in the same turn.',
             'Record the choice, its authority, and the evidence in the lane state file.',
@@ -44,7 +45,7 @@ class CoordinationRemedyContractTests(unittest.TestCase):
         self.assertLessEqual(len(driver.splitlines()), 65)
 
     def test_sol_driver_bases_merge_eta_on_evidence_and_warns_before_a_slip(self):
-        driver = (ROOT / 'plugins/ship/agents/driver--sol.md').read_text()
+        driver = SHARED_DRIVER.read_text()
         for requirement in (
             'Base the merge ETA on the evidence for remaining CI, review rounds, merge queue, deploy, and live checks.',
             'Give only an ETA the evidence supports.',

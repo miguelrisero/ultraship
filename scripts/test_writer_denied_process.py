@@ -71,7 +71,7 @@ class WriterDeniedProcessTests(unittest.TestCase):
             ('plugins/ship/skills/ship/SKILL.md', 'Apply [Loaded instructions and refusals]'),
             ('plugins/chief/skills/run/SKILL.md', "Apply Ship's `Loaded instructions and refusals`"),
             ('plugins/ship/agents/driver.md', 'Apply [Loaded instructions and refusals]'),
-            ('plugins/ship/agents/driver--sol.md', '](../agents/driver.md#adaptation-routes-and-refusals)'),
+            ('plugins/ship/references/driver.md', '](../agents/driver.md#adaptation-routes-and-refusals)'),
             (WRITER_REFERENCE, 'apply the owner-decisions [retry rule]'),
         ):
             with self.subTest(file=name):
