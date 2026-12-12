@@ -47,9 +47,14 @@ class ToolTests(unittest.TestCase):
                                             'GIT_CONFIG_NOSYSTEM': '1'}).decode().strip()
 
     def commit(self):
-        self.git('add', '--', 'rows.toml', 'subject.txt', 'other.txt')
+        self.git('add', '--', self.row.relative_to(self.root).as_posix(), 'subject.txt', 'other.txt')
         self.git('commit', '--allow-empty', '-qm', 'fixture')
         return self.git('rev-parse', 'HEAD')
+
+    def nest_row(self):
+        """Keep the row file in a folder, so its repository-relative path differs from its path in that folder."""
+        self.row = self.root / 'nested' / 'rows.toml'
+        self.row.parent.mkdir()
 
     def setup_pair(self, old=None, new=None, head=None, literal=False, extra='', row_id='target'):
         block = ''.join('    deleted_%s()\n' % i for i in range(11))
@@ -1167,6 +1172,14 @@ class ToolTests(unittest.TestCase):
                 self.invoke(2, reason, **overrides)
         self.assertFalse(self.record_path().parent.exists())
 
+    def test_frozen_pair_accepts_a_repository_relative_row_file(self):
+        self.nest_row()
+        entry = self.rewritten_anchor()
+        _, output = self.invoke(**self.freeze_pairs([entry], row_file='nested/rows.toml'))
+        for line in ('changed_statements=2', 'row_file=nested/rows.toml'):
+            self.assertIn(line, output.splitlines())
+        self.assertEqual((self.target_row()['old'], self.target_row()['new']), (entry['old'], entry['new']))
+
     def test_frozen_row_statement_must_be_byte_identical(self):
         self.setup_pair()
         self.row.write_text(self.row.read_text().replace('claim =', 'claim  ='))
@@ -1265,13 +1278,14 @@ class ToolTests(unittest.TestCase):
         """Commit a head whose own change removed or moved the mutant site, with a neighbor row after the target."""
         self.setup_pair(old, new, head, extra=extra + NEIGHBOR)
 
-    def freeze_adapt(self, rows, mode=0o444, top=None, decision=None, raw=None):
+    def freeze_adapt(self, rows, mode=0o444, top=None, decision=None, raw=None, row_file=None):
         folder = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
         frozen = folder / 'decision.json'
         frozen.write_bytes(b'{"decision": "approved"}')
         frozen.chmod(0o444)
         decision = decision or {'path': str(frozen), 'sha256': hashlib.sha256(frozen.read_bytes()).hexdigest()}
-        data = raw or json.dumps({'row_file': str(self.row), 'decision': decision, 'rows': rows, **(top or {})}).encode()
+        data = raw or json.dumps({'row_file': row_file or str(self.row), 'decision': decision, 'rows': rows,
+                                  **(top or {})}).encode()
         path = folder / 'adapt.json'
         path.write_bytes(data)
         path.chmod(mode)
@@ -1519,6 +1533,38 @@ class ToolTests(unittest.TestCase):
                 self.invoke(2, reason, **overrides)
         self.assertFalse(self.record_path().parent.exists())
         self.invoke(**good)
+
+    def test_adapt_accepts_a_repository_relative_row_file(self):
+        self.nest_row()
+        entry = self.setup_carry()
+        before, output = self.invoke(**self.freeze_adapt([entry], row_file='nested/rows.toml'))
+        self.assert_only_target_changed(before, self.row.read_bytes())
+        self.assertEqual((self.target_row()['old'], self.target_row()['new']), (entry['old'], entry['new']))
+        for line in ('kind=adapt', 'row_file=nested/rows.toml'):
+            self.assertIn(line, output.splitlines())
+
+    def test_packets_refuse_a_relative_row_file_that_names_another_file(self):
+        self.nest_row()
+        entry = self.setup_carry()
+        decoy = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        shutil.copy(self.row, decoy / 'rows.toml')
+        (self.root / 'linked').symlink_to(decoy)
+        (self.root / 'alias').symlink_to('missing/../nested')
+        (self.root / 'l0').symlink_to('nested')
+        for depth in range(1, 41):
+            (self.root / ('l%d' % depth)).symlink_to('l%d' % (depth - 1))
+        # In order: another file, a path from the row folder, a link to a copy, a path outside the repository,
+        # two paths that reach the row file only without the normal-form check, a NUL byte, a non-string,
+        # a lone surrogate, a link that reaches the row folder only through a missing folder, and a chain
+        # of 41 links that the system refuses to open.
+        for row_file in ('subject.txt', 'rows.toml', 'linked/rows.toml', str(decoy / 'rows.toml'),
+                         './nested/rows.toml', 'other/../nested/rows.toml', 'nested/rows.toml\0', 1,
+                         '\ud800', 'alias/rows.toml', 'l40/rows.toml'):
+            for name, options in (('pair file', self.freeze_pairs([entry], row_file=row_file)),
+                                  ('adapt packet', self.freeze_adapt([entry], row_file=row_file))):
+                with self.subTest(row_file=row_file, name=name):
+                    self.invoke(2, name + ' must name this row file', **options)
+        self.assertFalse(self.record_path().parent.exists())
 
     def setup_carry(self):
         """Commit a head whose own change rewrote the mutant site; return the packet row entry for it."""
