@@ -376,10 +376,13 @@ Send real findings to step 7, then return to step 10.
 ## 12. Completion gate
 
 Apply the [completion gate](../SKILL.md#completion-gate).
+For `merge.method=ready`, the invoking driver runs [customer readiness](pr-state.md#customer-readiness) once with the complete board.
+Return its successful maintainer handoff or hold. End here before merge commands, waits and post-merge work.
 
 ## 13. Handoff
 
 Report the direct PR URL, head SHA, user outcome, and links for remaining owner actions.
 List permitted deferred findings under `Deferred` with reasons. Group security findings by mechanism and give a hardening proposal for each.
-Link existing Linear tickets. Create missing tickets only in the verified, authorized team. Keep entries with routing gaps and report the gaps.
+Skip tracker operations when the profile has an empty `tracker`.
+Otherwise, link existing Linear tickets. Create missing tickets only in the verified, authorized team. Keep entries with routing gaps and report the gaps.
 Send the list to the chief for batched owner review. Include it in the standalone result.

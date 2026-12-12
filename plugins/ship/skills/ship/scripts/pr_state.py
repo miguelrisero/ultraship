@@ -3,6 +3,7 @@
 
 Usage:
   pr_state.py snapshot <PR URL or number> [--cache-since <UTC epoch seconds>]
+  pr_state.py ready <board.json>
   pr_state.py required <owner/repo> <base branch>
   pr_state.py run <owner/repo> <run ID> [--cache-since <t>]
   pr_state.py run <owner/repo> --workflow <file or name> --commit <full SHA> [--cache-since <t>]
@@ -29,6 +30,7 @@ from datetime import datetime, timezone
 import fcntl
 import grp
 import http.client
+import importlib.util
 import json
 import os
 from pathlib import Path
@@ -895,6 +897,100 @@ def snapshot(reference, since=None, notes=None):
         raise ReadError(HARD, f'the GitHub answer lacks an expected field: {type(error).__name__} {error}') from None
 
 
+# Only the ready command loads the bundled site reader. Keep ordinary snapshots independent of discovery.
+def load_site():
+    path = Path(__file__).resolve().parents[3] / 'scripts/site.py'
+    spec = importlib.util.spec_from_file_location('ship_site', path)
+    site = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(site)
+    return site
+
+
+# Each row gives the outcomes for MERGEABLE, CONFLICTING and UNKNOWN respectively.
+# Refuse inconsistent or unrecognized states. Both refusal and hold withhold the handoff.
+MERGE_STATES = {
+    'CLEAN':     ('accept',   'hold', 'hold'),
+    'BLOCKED':   ('approval', 'hold', 'hold'),
+    'BEHIND':    ('hold',     'hold', 'hold'),
+    'DIRTY':     ('hold',     'hold', 'hold'),
+    'UNKNOWN':   ('hold',     'hold', 'hold'),
+    'UNSTABLE':  ('hold',     'hold', 'hold'),
+    'HAS_HOOKS': ('hold',     'hold', 'hold'),
+    'DRAFT':     ('refuse',   'hold', 'hold'),
+}
+REQUIRED_FACTS = {'clean', 'pushed', 'ci', 'completion_review', 'review_coverage', 'threads', 'claim_rows'}
+CONDITIONAL_FACTS = {'integration', 'planning', 'protected_review', 'browser'}
+
+
+def check_facts(board):
+    """Each board verdict attests to one condition on the same full head, including verified exclusions."""
+    head, facts = board['head'], board['facts']
+    if not re.fullmatch('[0-9a-f]{40}', head) or facts.keys() != REQUIRED_FACTS | CONDITIONAL_FACTS:
+        raise ReadError(HARD, 'Hold: incomplete head or completion evidence')
+    for name, fact in facts.items():
+        if fact == {'head': head, 'result': 'pass'}:
+            continue
+        if name in CONDITIONAL_FACTS and fact == {'head': head, 'result': 'inapplicable'}:
+            continue
+        raise ReadError(HARD, f'Hold: verify {name} on the pushed head')
+
+
+def check_live_ci(board, live):
+    """Veto a changed required set or a regression since watch-checks judged this head."""
+    required, checks = board['required'], live['checks']
+    if (not isinstance(required, list) or not all(isinstance(name, str) and name.strip() for name in required)
+            or not isinstance(checks, list) or not checks or live['rollupState'] != 'SUCCESS'
+            or any(type(row['isRequired']) is not bool for row in checks)):
+        raise ReadError(HARD, 'Hold: missing or inconsistent CI evidence')
+    marked = [row for row in checks if row['isRequired']]
+    if set(required) != {row['name'] for row in marked}:
+        raise ReadError(HARD, 'Hold: verify required contexts again')
+    if any(row['bucket'] not in ('pass', 'skipping') for row in (marked or checks)):
+        raise ReadError(HARD, 'Hold: CI regressed')
+    if not marked and any(s['conclusion'] == 'STARTUP_FAILURE' or s['runId'] and s['status'] != 'COMPLETED'
+                          for s in live['suites']):
+        raise ReadError(HARD, 'Hold: failed or unfinished workflow')
+
+
+def ready(board_path):
+    """Return the maintainer handoff or raise ReadError (4/75). See pr-state.md for the board and live inputs."""
+    try:
+        site = load_site()
+        board = json.loads(Path(board_path).read_text(encoding='utf-8'), object_pairs_hook=site.unique_fields)
+        if board.keys() != {'binding', 'repository', 'url', 'number', 'head', 'base', 'required', 'facts', 'blocker'}:
+            raise ReadError(HARD, 'Hold: incomplete or unknown board fields')
+        bound, reference, number = board['binding'], board['url'], board['number']
+        site.require_binding(bound, bound)
+        record = bound['site']
+        if (record.get('merge.method') != 'ready' or type(number) is not int or number < 1
+                or not re.fullmatch(rf'{NAME}/{NAME}', board['repository'])
+                or board['repository'].split('/')[0] not in record['org.allow']
+                or reference != f'https://github.com/{board["repository"]}/pull/{number}'
+                or not isinstance(board['base'], str) or not board['base'].strip()):
+            raise ReadError(HARD, 'Hold: verify the ready site and intended PR')
+        check_facts(board)
+        live = snapshot(reference)
+        if (live['source'] != 'github' or live['url'] != reference or type(live['number']) is not int
+                or live['number'] != number or live['headRefOid'] != board['head']
+                or live['baseRefName'] != board['base'] or live['state'] != 'OPEN' or live['isDraft'] is not False
+                or live['mergedAt'] is not None or live['mergeCommitOid'] is not None):
+            raise ReadError(HARD, 'Hold: verify the live PR and pushed head again')
+        if not isinstance(live['threads'], list) or any(t['isResolved'] is not True for t in live['threads']):
+            raise ReadError(HARD, 'Hold: verify thread dispositions again')
+        check_live_ci(board, live)
+        column = ('MERGEABLE', 'CONFLICTING', 'UNKNOWN').index(live['mergeable'])
+        outcome = MERGE_STATES[live['mergeStateStatus']][column]
+        if not (outcome == 'accept' and board['blocker'] == 'none'
+                or outcome == 'approval' and board['blocker'] == 'maintainer-approval'):
+            raise ReadError(HARD, 'Hold: verify mergeability and the sole blocker')
+        site.require_binding(bound, site.discover())
+        return f'pull request ready\n{reference}\n{board["head"]}\nThe customer maintainer merges this pull request.'
+    except (OSError, ImportError, SyntaxError, RecursionError, ValueError, TypeError, KeyError, AttributeError) as error:
+        raise ReadError(HARD, f'Hold: invalid readiness input ({type(error).__name__})') from None
+    except site.Hold as error:
+        raise ReadError(HARD, f'Hold: {error}') from None
+
+
 # Classic protection and the active rulesets of one branch. A rule that a non-admin cannot read shows in
 # refUpdateRule, so the union misses no required context.
 REQUIRED_QUERY = (
@@ -1008,7 +1104,9 @@ def main(argv):
             and re.fullmatch(r'[0-9]+(\.[0-9]+)?', argv[-1])):
         argv, since = argv[:-2], float(argv[-1])
     try:
-        if (argv[1:2] == ['snapshot'] and len(argv) in (3, 5)
+        if argv[1:2] == ['ready'] and len(argv) == 3:
+            print(ready(argv[2]))
+        elif (argv[1:2] == ['snapshot'] and len(argv) in (3, 5)
                 and (len(argv) == 3 or argv[3] == '--cache-since' and re.fullmatch(r'[0-9]+(\.[0-9]+)?', argv[4]))):
             print(json.dumps(snapshot(argv[2], float(argv[4]) if len(argv) == 5 else None, notes), indent=1))
         elif (len(argv) == 4 and argv[1] == 'required' and re.fullmatch(rf'{NAME}/{NAME}', argv[2])
@@ -1027,7 +1125,7 @@ def main(argv):
             print(deployment(argv[2], argv[3], argv[4]))
         else:
             print('usage: pr_state.py snapshot <PR URL or number> [--cache-since <UTC epoch seconds>]'
-                  ' | required <owner/repo> <base branch> | run <owner/repo> <run ID> [--cache-since <t>]'
+                  ' | ready <board.json> | required <owner/repo> <base branch> | run <owner/repo> <run ID> [--cache-since <t>]'
                   ' | run <owner/repo> --workflow <file or name> --commit <full SHA> [--cache-since <t>]'
                   ' | deploy <owner/repo> <SHA> <environment>', file=sys.stderr)
             return 64

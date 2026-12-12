@@ -10,6 +10,8 @@ allowed-tools: Read, Grep, Glob, LSP, Edit, Write, Agent, SendMessage, Bash
 Bring the PR in `$ARGUMENTS`, or the current branch's PR, to green required CI and zero unresolved threads on the current head.
 
 Apply the [site binding](../ship/references/owner-decisions.md#site-binding) before direct or delegated work and every dispatch.
+When a profile has empty `review.bot`, skip bot triggers and dedicated waits. Preserve required checks, independent review and thread dispositions.
+With `merge.method=ready`, apply [Done](#done) before any handoff. The queue's conflict and behind exceptions apply only to queue merges.
 
 ## Brief safety
 
@@ -152,7 +154,12 @@ Never use a path grep to find migration conflicts.
 Apply the [completion-gate review](../ship/SKILL.md#completion-gate-review) procedure to the current pushed head.
 Require a passing review for that role before merge.
 
-Post `/merge` only on a ready PR whose required checks are green at the exact current head; GitHub branch protection and the merge queue refuse a red merge.
+For `merge.method=ready`, gather all evidence below, including claim rows and applicable integration checks, for the [completion gate](../ship/SKILL.md#completion-gate).
+In delegated work, return that evidence to Ship for its single [customer readiness](../ship/references/pr-state.md#customer-readiness) decision.
+In direct work, apply the same completion gate and run that decision once. Return its maintainer handoff or hold.
+Stop before merge commands, merge waits and post-merge work.
+
+For other methods, post `/merge` only on a ready PR whose required checks are green at the exact current head; GitHub branch protection and the merge queue refuse a red merge.
 
 Require passing pre-command CI, an empty `threads.sh` result, and successful Better Review, its budget coverage, or its recorded infrastructure fallback, on the exact head where its workflow exists. Each fallback finding needs a disposition with the fix commit or the refuting evidence, recorded where the fallback is recorded. Apply the queue check rule above for checks that start after `/merge`.
 Before `/merge`, save the PR body with `gh pr view <PR-URL> --json body --jq .body` to `<run-scratch>/claims/body.md` and each overflow claim comment body (§9 overflow claim rows, which keep the `row` cell) to its own file under `<run-scratch>/claims/`, run the [claim rows check](../ship/scripts/claim_rows.py) on the exact head with one `--body-file` for each file, as [completion gate](../ship/SKILL.md#completion-gate) condition 6 shows, require exit 0, and re-run it after any push or body edit.
