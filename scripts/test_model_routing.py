@@ -145,6 +145,7 @@ class ImportantPlanningContractTests(unittest.TestCase):
 
     def test_important_planning_scope(self):
         self.assertIn('### Important planning\n', self.plan)
+        self.assertIn('Use this route only for important planning', self.gate)
         self.assertIn('](#important-planning)', self.pipeline.partition('## 1. Guard and open')[0])
         self.assertIn('](#important-planning)', self.ordinary)
         self.assertIn('](../../../references/planner.md)', self.ordinary)
@@ -187,24 +188,28 @@ class ImportantPlanningContractTests(unittest.TestCase):
         rule = self.gate.partition(heading)[2].partition('\n\n')[0]
         self.assertIn('](../../../references/panel-reviewer.md)', rule)
         self.assertIn('](../SKILL.md#completion-gate)', rule)
+        blocked = rule.partition('`blocked` confirmation')[2].partition('\n')[0]
+        self.assertIn('only confirmed implementation-gate findings caused the block', blocked)
 
     def test_implementation_gate_findings_in_passing_confirmation(self):
         rule = self.gate.partition('**Passing confirmation.**')[2].partition('\n\n')[0]
-        self.assertIn('implementation-gate finding', rule)
+        self.assertIn('An implementation-gate finding asks solely', rule)
         self.assertNotIn(
             "The finding must accept the plan's design and named acceptance check and identify no defect in the plan.",
             rule,
         )
 
     def test_automatic_rework(self):
-        self.assertIn('automatic rework', self.gate.partition('**Owner-decision resumption.**')[0])
+        rule = self.gate.partition('**Owner-decision resumption.**')[0]
+        self.assertIn('one automatic rework attempt per planning scope', rule)
 
     def test_owner_decision_resumption(self):
         rule = self.gate.partition('**Owner-decision resumption.**')[2].partition('\n\n')[0]
         self.assertIn('](owner-decisions.md#consume-and-finish)', rule)
 
     def test_test_only_confirmation(self):
-        self.assertIn('**Test-only confirmation.**', self.gate)
+        rule = self.gate.partition('**Test-only confirmation.**')[2].partition('**Limit ordinary superior authorizations')[0]
+        self.assertIn('zero prior test-only uses', rule)
 
     def test_superior_and_further_recovery(self):
         recovery = self.gate.partition('**Limit ordinary superior authorizations')[2]
@@ -215,6 +220,7 @@ class ImportantPlanningContractTests(unittest.TestCase):
         self.assertIn('**Narrow the scope.**', self.gate)
 
     def test_design_panel_routing(self):
+        self.assertIn('## 2. Plan and premises', self.pipeline)
         self.assertIn('`ship:panel design`', self.ordinary)
 
 
