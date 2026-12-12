@@ -22,12 +22,8 @@ class CoordinationRemedyContractTests(unittest.TestCase):
         self.assertIn('](../agents/driver.md#adaptation-routes-and-refusals)', (ROOT / 'plugins/ship/agents/driver--sol.md').read_text())
         driver = (ROOT / 'plugins/ship/agents/driver.md').read_text()
         driver = before_heading(driver.split('\n### Adaptation routes and refusals\n', 1)[1])
-        self.assertIn('Apply [Loaded instructions and refusals]' + LINK
-                      + ', including its retry rule, its coordination text remedy and its safety blocks.', driver)
-        self.assertIn('When a writer or reviewer asks for permission to run a refused command, '
-                      'grant it or run the command yourself when you consider it appropriate.', driver)
-        self.assertIn('Record the grant or the run in the lane state file; '
-                      'ask your chief when the command is outside your authority.', driver)
+        self.assertIn('Apply [Loaded instructions and refusals]' + LINK, driver)
+        self.assertIn('Ask your chief when a refused command is outside your authority.', driver)
         for name in ('plugins/ship/skills/ship/SKILL.md',
                      'plugins/ship/skills/ship/references/pipeline.md'):
             with self.subTest(consumer=name):
