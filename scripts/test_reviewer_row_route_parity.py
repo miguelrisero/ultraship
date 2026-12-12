@@ -21,7 +21,7 @@ class AgentBodyTests(unittest.TestCase):
             ('triage', ('triage--astra', 'triage--sol', 'triage--opus')),
             ('reviewer', ('reviewer--astra', 'reviewer--sol', 'reviewer--opus')),
             ('planner', ('planner--astra', 'planner--sol', 'planner--opus', 'planner--fable52')),
-            ('panel-reviewer', ('reviewer--luna', 'reviewer--fable52', 'reviewer--opus-panel')),
+            ('panel-reviewer', ('reviewer--fable52', 'reviewer--opus-panel')),
         ):
             with self.subTest(reference=reference):
                 path = f'references/{reference}.md'
@@ -33,6 +33,16 @@ class AgentBodyTests(unittest.TestCase):
         self.assertEqual(body('reviewer--sonnet.md').strip(),
                          'For a triage brief, read ${CLAUDE_PLUGIN_ROOT}/references/triage.md in full and follow it.\n'
                          'For a review brief, read ${CLAUDE_PLUGIN_ROOT}/references/panel-reviewer.md in full and follow it.')
+
+    def test_luna_uses_the_reviewer_contract_only_for_exact_head_reviews(self):
+        self.assertEqual(body('reviewer--luna.md').strip(),
+                         'For completion-gate or lane-owned protected-row review, read '
+                         '${CLAUDE_PLUGIN_ROOT}/references/reviewer.md in full before any other step and follow it.\n'
+                         'For panels or important planning, read '
+                         '${CLAUDE_PLUGIN_ROOT}/references/panel-reviewer.md in full before any other step and follow it.')
+        fields = checks.frontmatter((AGENTS / 'reviewer--luna.md').read_text())
+        self.assertEqual((fields['model'], fields['effort']), ('gpt-6-luna', 'medium'))
+        self.assertEqual(fields['tools'], 'Read, Grep, Glob, LSP, WebFetch, WebSearch')
 
     def test_astra_keeps_read_only_tools_and_effort(self):
         fields = checks.frontmatter((AGENTS / 'reviewer--astra.md').read_text())

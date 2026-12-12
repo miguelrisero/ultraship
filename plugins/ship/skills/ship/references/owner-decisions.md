@@ -106,7 +106,7 @@ Preserve reviewer MCP denials, all independent hook and tool restrictions, and e
 The pre hook denies every reviewer read under a `tests/mutation` path unless the driver admits it first.
 Use this record for the [lane-owned row review](../../../references/reviewer.md#lane-owned-row-review).
 
-1. Dispatch `ship:reviewer--opus` or `ship:reviewer--astra` in the background, or `ship:reviewer--sol` only when the owner names Sol for the lane or brief. Include the full brief and 40-digit commit SHA.
+1. Select the lane-owned protected-row reviewer with the [roster rule](roster.md#exact-head-reviews). Dispatch the eligible reviewer in the background. Include the full brief and 40-digit commit SHA.
 2. Take the agent ID when the Agent tool returns it. Replace characters outside letters, digits, `_`, `.` and `-` with `_` in the file name.
 3. Write the full record with native Write to `<workspace>/.scratch/ultraship/row-review/<agent ID>.json` or `${XDG_STATE_HOME:-~/.local/state}/ultraship/row-review/<agent ID>.json`.
    For `<workspace>`, use the direct child of the physical `$HOME/.vk-worktrees/.bettercoding-workspaces` directory that contains the reviewer's physical working directory.

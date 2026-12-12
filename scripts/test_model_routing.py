@@ -56,10 +56,11 @@ PIPELINE_WRITER_RECORD = (
     'has a missing attribution.',
 )
 ROSTER_WRITER_SKIP = (
-    'When you take a slice, verification, or completion-gate reviewer, or a billing and authorization verifier, '
-    'from its chain, skip a seat whose resolved model is a contributor model that the '
-    '[commit record](pipeline.md#commit-record) on the run board binds to a commit in the reviewed range. '
-    'Keep the chain order for the eligible seats.'
+    "Resolve each seat's model from its agent definition.\n"
+    'Apply the contributor rule to slice, verification, completion-gate and lane-owned protected-row reviewers '
+    'and to billing and authorization verifiers.\n'
+    'Use the [commit record](pipeline.md#commit-record) on the run board for the reviewed range.\n'
+    'Skip each seat whose resolved model contributed to any commit in that range. Keep the chain order for the eligible seats.'
 )
 ROSTER_VERIFIER_HOLD = (
     'Take the billing and authorization verifier from the chain `verifier--opus`, `verifier--astra`, `verifier--sonnet`. '
@@ -296,7 +297,10 @@ class ModelRoutingTests(unittest.TestCase):
             'Driver': ('`ship:driver`, `driver--astra`', '`ship:driver`, `driver--astra`', '—'),
             'Chief': ('Launch with `claude-opus-5-5`', 'Launch with `claude-opus-5-5`', '—'),
             'Completion-gate review (exact pushed head before merge)': (
-                '`reviewer--opus`, `reviewer--astra`', '`reviewer--opus`, `reviewer--astra`', '`reviewer--sonnet`'),
+                '`reviewer--opus`, `reviewer--astra`, `reviewer--sonnet`',
+                '`reviewer--opus`, `reviewer--astra`, `reviewer--sonnet`', '`reviewer--luna`'),
+            'Lane-owned protected-row review': (
+                '`reviewer--opus`, `reviewer--astra`', '`reviewer--opus`, `reviewer--astra`', '`reviewer--luna`'),
         })
         self.assertIn('Use the UTC time at dispatch. The peak window starts at 08:00Z and ends before 20:00Z.', rule)
         self.assertIn('Use `driver--astra` only when `ship:driver` is unavailable.', rule)
@@ -481,7 +485,7 @@ class ModelRoutingTests(unittest.TestCase):
                 with self.subTest(role=role, variant=variant):
                     path = agents / f'{role}--{variant}.md'
                     self.assertIn(f'{window} 08:00-20:00Z', checks.frontmatter(path.read_text())['description'])
-        for role, variants in (('reviewer', ('astra', 'sol', 'opus', 'sonnet', 'fable52')),
+        for role, variants in (('reviewer', ('astra', 'sol', 'opus', 'sonnet', 'fable52', 'luna')),
                                ('triage', ('astra', 'sol', 'opus')),
                                ('researcher', ('luna', 'opus', 'sonnet')),
                                ('driver', ('astra', 'sol'))):
@@ -639,11 +643,26 @@ class ModelRoutingTests(unittest.TestCase):
         chains = {row[0]: row for row in roster_rows('Peak-window rule')}
         writers, reviewers = chains['Writer'], chains['Slice and verification reviewer']
         gate = chains['Completion-gate review (exact pushed head before merge)']
+        rows = chains['Lane-owned protected-row review']
+        rule = roster.split('### Exact-head reviews\n', 1)[1].split('\n## ', 1)[0]
+        for requirement in (
+            'For completion-gate and lane-owned protected-row review, use the applicable [chain above](#peak-window-rule).',
+            'Apply the contributor rule to every candidate, including owner selections and fallbacks.',
+            'Treat each seat under an active runway hold as unavailable.',
+            'For row review, require a reviewer independent of both the PR author and the writer.',
+            'Skip unavailable or ineligible seats in order. Use `reviewer--luna` only as the last eligible fallback.',
+            'Keep the review pending if no eligible seat remains.',
+        ):
+            self.assertIn(requirement, rule)
 
-        def first_eligible(row, column, written):
-            authors = {seat_model(seat) for seat in written}
-            return next((seat for seat in seat_names(row[column]) + seat_names(row[3])
-                         if seat_model(seat) not in authors), None)
+        claude_hold = {seat_model('reviewer--opus'), seat_model('reviewer--sonnet')}
+
+        def first_eligible(row, column, written, held=(), owner_named_sol=False):
+            excluded = {seat_model(seat) for seat in written}.union(held)
+            seats = seat_names(row[column]) + seat_names(row[3])
+            if owner_named_sol:
+                seats.insert(0, 'reviewer--sol')
+            return next((seat for seat in seats if seat_model(seat) not in excluded), None)
 
         for column, window, writer, reviewer in ((1, 'inside', 'writer--astra', 'reviewer--opus'),
                                                  (2, 'outside', 'writer--opus', 'reviewer--astra')):
@@ -656,6 +675,18 @@ class ModelRoutingTests(unittest.TestCase):
                 self.assertEqual(first_eligible(gate, column, {'writer--astra', 'writer--opus'}), 'reviewer--sonnet')
                 self.assertEqual(first_eligible(reviewers, column, {'writer--astra', 'writer--opus'}), 'reviewer--sonnet')
                 self.assertEqual(first_eligible(gate, column, {'writer--fable52'}), 'reviewer--opus')
+                self.assertEqual(first_eligible(rows, column, {'writer--astra', 'writer--opus'}), 'reviewer--luna')
+            for route in (gate, rows):
+                with self.subTest(window=window, route=route[0]):
+                    self.assertEqual(first_eligible(route, column, ()), 'reviewer--opus')
+                    self.assertEqual(first_eligible(route, column, {'writer--opus'}), 'reviewer--astra')
+                    self.assertEqual(first_eligible(route, column, (), claude_hold), 'reviewer--astra')
+                    self.assertEqual(first_eligible(route, column, {'writer--astra'}, claude_hold), 'reviewer--luna')
+                    self.assertIsNone(first_eligible(route, column, {'writer--astra', 'researcher--luna'}, claude_hold))
+                    self.assertIsNone(first_eligible(route, column, {'writer--astra'},
+                                                     claude_hold | {seat_model('reviewer--luna')}))
+                    self.assertEqual(first_eligible(route, column, (), owner_named_sol=True), 'reviewer--sol')
+                    self.assertEqual(first_eligible(route, column, {'writer--sol'}, owner_named_sol=True), 'reviewer--opus')
         self.assertEqual(seat_model('writer--astra'), seat_model('reviewer--astra'))
 
     def test_sol_seats_run_only_when_the_owner_names_sol(self):
@@ -676,11 +707,38 @@ class ModelRoutingTests(unittest.TestCase):
                 self.assertTrue(fields['description'].startswith('Opt-in Sol '))
                 self.assertIn(', used only when the owner names Sol for the ', fields['description'])
                 self.assertTrue(fields['description'].endswith('Follow skills/ship/references/roster.md#peak-window-rule.'))
-        owner = (ROOT / 'plugins/ship/skills/ship/references/owner-decisions.md').read_text()
-        row_review = owner.split('## Reviewer admission record for protected row reads\n', 1)[1].split('\n## ', 1)[0]
-        self.assertIn('1. Dispatch `ship:reviewer--opus` or `ship:reviewer--astra` in the background, '
-                      'or `ship:reviewer--sol` only when the owner names Sol for the lane or brief. '
-                      'Include the full brief and 40-digit commit SHA.', row_review)
+        roster = (ROOT / 'plugins/ship/skills/ship/references/roster.md').read_text()
+        rule = roster.split('### Exact-head reviews\n', 1)[1].split('\n## ', 1)[0]
+        self.assertIn('Try `reviewer--sol` first only when the owner names Sol for that lane or brief.', rule)
+
+    def test_row_review_uses_the_roster_and_requires_admission_and_frozen_evidence(self):
+        ship = ROOT / 'plugins/ship'
+        owner = (ship / 'skills/ship/references/owner-decisions.md').read_text()
+        admission = owner.split('## Reviewer admission record for protected row reads\n', 1)[1].split('\n## ', 1)[0]
+        self.assertNotIn('reviewer--', admission)
+        self.assertIn('1. Select the lane-owned protected-row reviewer with the [roster rule](roster.md#exact-head-reviews). '
+                      'Dispatch the eligible reviewer in the background. Include the full brief and 40-digit commit SHA.', admission)
+        self.assertIn('`pr` (the PR URL), `agent_id` (the agent ID), `row_files` (the exact canonical absolute row-file paths) '
+                      'and `expires_at` (`YYYY-MM-DDTHH:MM:SSZ`, UTC, at most 4 hours ahead)', admission)
+        self.assertIn('Run `chmod 600` on the literal absolute path.', admission)
+        self.assertIn('continue the same reviewer with SendMessage after the record exists.', admission)
+        self.assertIn('Delete the file by its literal absolute path when the review ends.', admission)
+        reviewer = (ship / 'references/reviewer.md').read_text()
+        self.assertIn('for your agent ID.', reviewer.split('## Protected row admission\n', 1)[1])
+        review = reviewer.split('## Lane-owned row review\n', 1)[1]
+        for requirement in (
+            "Read rows only under the driver's reviewer admission record.",
+            'You differ from the PR author and the writer.',
+            'Require the brief to name the PR, the frozen head, and each changed, added, declared, retired or restored row by row file and row ID',
+            'Block approval if any of these is missing or mismatched.',
+            'Confirm that those fields name the frozen head, the row ID, the expected count and zero changed statements.',
+            'Require a passing anchor guard run at the frozen head.',
+            'Return a blocking finding for an unapproved changed claim, mutant or test, or a weaker row.',
+        ):
+            self.assertIn(requirement, review)
+        driver = (ship / 'agents/driver.md').read_text().split('### Lane-owned row route\n', 1)[1]
+        self.assertIn('Require the not-weaker review to use that evidence at the exact review head.', driver)
+        self.assertIn('Send `/merge` only after the review passes at the exact head.', driver)
 
     def test_chief_calls_the_independent_opus_verifier(self):
         chief = ROOT / 'plugins/chief'
