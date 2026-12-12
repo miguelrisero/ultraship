@@ -94,7 +94,7 @@ Keep the plan pending if either round is missing, blocked, incomplete, or stale.
 Keep unresolved material contradictions pending, even after a confirmation pass. Require a passing confirmation for the exact final plan.
 
 Allow one automatic rework attempt per planning scope after the initial attempt.
-Apply this limit to every return to planning or refutation outside the single authorized planning recovery.
+Apply this limit to every return to planning or refutation outside a superior-authorized planning recovery.
 This includes returns after a failed confirmation or an evidence change.
 Persist the automatic rework count in the run record before starting the automatic attempt.
 Repeat both rounds if the plan or its evidence changes after confirmation. This applies to automatic rework and planning recovery.
@@ -102,7 +102,11 @@ Repeat both rounds if the plan or its evidence changes after confirmation. This 
 On exhaustion, keep the plan and dependent slices pending. Report the blocker to the superior.
 The superior has two options:
 
-- **Authorize one planning recovery per scope.** The superior must first record how the frozen amendment resolves the blocker.
+- **Authorize one planning recovery per distinct resolved finding, with at most two recoveries per scope.**
+  Identify each finding by its underlying blocker. The same blocker counts as one finding regardless of label or reviewer.
+  Count all prior used authorizations toward both limits, including those under Ship `1.22.24`.
+  Before authorization, the superior must record the finding and the frozen amended plan SHA256 in the planning recovery record.
+  Cite evidence there showing how the frozen amendment resolves the blocker.
   The authorization covers any required refutation followed by one fresh independent confirmation.
   Bind the authorization to the scope, amended plan SHA256, repository SHA, and evidence manifest SHA256 in the run record.
   Mark the authorization used in the separate planning recovery record before the first planning recovery dispatch.

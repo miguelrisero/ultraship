@@ -197,14 +197,19 @@ class ImportantPlanningContractTests(unittest.TestCase):
         self.assertRegex(self.gate, r'(?s)Allow one automatic rework attempt per planning scope after the initial attempt\..*'
                                     r'Persist the automatic rework count in the run record before starting the automatic attempt\..*'
                                     r'On exhaustion, keep the plan and dependent slices pending')
-        self.assertIn('Apply this limit to every return to planning or refutation outside the single authorized planning recovery',
+        self.assertIn('Apply this limit to every return to planning or refutation outside a superior-authorized planning recovery',
                       self.gate)
         self.assertIn("Record each amendment author's model in the run record. "
                       'Treat each as a plan author for both review rounds', self.gate)
         recovery = self.gate.partition('On exhaustion,')[2]
         for requirement in (
-            'Authorize one planning recovery per scope',
-            'The superior must first record how the frozen amendment resolves the blocker',
+            'Authorize one planning recovery per distinct resolved finding, with at most two recoveries per scope',
+            'Identify each finding by its underlying blocker',
+            'The same blocker counts as one finding regardless of label or reviewer',
+            'Count all prior used authorizations toward both limits, including those under Ship `1.22.24`',
+            'Before authorization, the superior must record the finding and the frozen amended plan SHA256 '
+            'in the planning recovery record',
+            'Cite evidence there showing how the frozen amendment resolves the blocker',
             'The authorization covers any required refutation followed by one fresh independent confirmation',
             'Bind the authorization to the scope, amended plan SHA256, repository SHA, and evidence manifest SHA256',
             'Mark the authorization used in the separate planning recovery record before the first planning recovery dispatch',
