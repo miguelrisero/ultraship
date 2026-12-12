@@ -1251,18 +1251,26 @@ def owner_data_mentioned(command):
                      rf'|{re.escape(os.path.realpath(config))}', plain) is not None
 
 
-OWNER_DATA_DERIVED = re.compile(r'\$\(|`|\$[0-9@*]|\$\{[!#0-9@*]|\bxargs\b|\{\}|-(?:exec|ok)dir\b'
-                                r'|(?<![\w.-])(?:cd|pushd|-C|--chdir|--directory)(?:\s+|=)[^\s;&|]*\.claude')
+OWNER_DATA_DERIVED = re.compile(r'\$\(|`|\$[0-9@*_]|\$\{[!#0-9@*_]|\bxargs\b|\{\}|-(?:exec|ok)dir\b'
+                                r'|\bln\s|\bCDPATH\b|\b(?:declare|typeset|local)\s+-\w*n'
+                                r'|(?<![\w.-])(?:-C|--chdir|--directory)(?:\s+|=)[^\s;&|]*\.claude')
+OWNER_DATA_CD = re.compile(r'(?<![\w.-])(?:cd|pushd)(?![\w.-])[ \t]*([^\s;&|)]*)')
 
 
 def owner_data_derives_path(command):
     """The cache exemption never applies when a command can compute a path from its own words."""
     if OWNER_DATA_DERIVED.search(command):
         return True
+    for operand in OWNER_DATA_CD.findall(command):
+        if len(operand) > 1 and operand[0] in "'\"" and operand[-1] == operand[0]:
+            operand = operand[1:-1]
+        if (not operand.startswith(('/', '~/')) or re.search(r'''[$`*?\[\]{}\\'"]''', operand)
+                or '..' in operand.split('/') or '.claude' in operand):
+            return True
     for name in set(re.findall(r'\$\{?([A-Za-z_]\w*)', command)):
         for binding in re.finditer(rf'(?<![\w$])(?<!\$\{{){name}\b', command):
             value = re.match(r'=([^\s;&|]*)', command[binding.end():])
-            if not value or re.search(r'[$`]|\.claude', value[1]):
+            if not value or re.search(r'[$`(]|\.claude', value[1]):
                 return True
     return False
 

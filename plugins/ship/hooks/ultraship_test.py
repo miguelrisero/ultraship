@@ -1846,6 +1846,11 @@ class OwnerDataGuardTests(unittest.TestCase):
         (self.home / '.claude/plugins/cache/x').mkdir(parents=True)
         commands = (
             'cd ~/.claude/plugins/cache/x && rm -rf ../../../projects',
+            'cd -- ~/.claude/plugins/cache/x && rm -rf ../../../projects',
+            'cd -P ~/.claude/plugins/cache/x && rm -rf ../../../projects',
+            'mkdir -p ~/.claude/plugins/cache/x/y && cd "$_" && rm -rf ../../../../projects',
+            'A=( ~/.claude/plugins/cache/x ); rm -rf "${A[0]%%/plugins*}/projects"',
+            'S=~/.claude/plugins/cache/x; declare -n R=S; rm -rf "${R%%/plugins/*}/projects"',
             'S=~/.claude/plugins/cache/x; rm -rf "${S%%/plugins/*}"',
             'rm -rf "$(dirname "$(dirname ~/.claude/plugins/cache/x)")/projects"',
             'echo ~/.claude/plugins/cache/x | sed s/plugins.*/projects/ | xargs rm -rf',
@@ -1857,10 +1862,25 @@ class OwnerDataGuardTests(unittest.TestCase):
         self.assert_refused(commands)
         self.assert_refused([command + '; echo "' for command in commands])
 
+    # Known gaps: CDPATH, same-command links and unmodeled git, make and tar writes below -C; a follow-up refuses -C into the cache with ..
+    def test_directory_option_gap_into_cache(self):
+        (self.home / '.claude/plugins/cache/x').mkdir(parents=True)
+        commands = (
+            'CDPATH=~/.claude/plugins/cache/ cd x && rm -rf ../../projects',
+            'ln -s ../../projects ~/.claude/plugins/cache/p; rm -rf ~/.claude/plugins/cache/p/',
+            'git -C ~/.claude/plugins/cache/x clean -fdx ../../../projects',
+            'make -C ~/.claude/plugins/cache/x clean',
+            'tar -C ~/.claude/plugins/cache/x -xf /tmp/a.tar',
+        )
+        self.assert_passed(commands)
+        self.assert_refused([command + '; echo "' for command in commands])
+
     def test_targets_independent_of_cache(self):
         (self.home / '.claude/plugins/cache/x').mkdir(parents=True)
         script = 'python3 ~/.claude/plugins/cache/x/s.py'
         self.assert_passed((f'cd {self.repo} && {script} > out.txt',
+                            f'cd /tmp/repo && {script} > out.txt',
+                            f'pushd "/tmp/repo" && {script} > out.txt',
                             f'{script} > "$TMPDIR/out"', f'{script} > "$TMPDIR/out"; echo "',
                             f'OUT=/tmp/o; {script} > "$OUT"'))
 
