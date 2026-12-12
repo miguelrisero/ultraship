@@ -98,8 +98,7 @@ Require a passing confirmation for the exact final plan.
 Use the [shared reviewer severity scale](../../../references/panel-reviewer.md) and the [code review threshold](../SKILL.md#completion-gate).
 Require a complete independent review of the exact frozen plan and evidence with zero P0 and zero P1 findings.
 Preserve the raw reviewer verdict on the run board separately from the driver's decision.
-A `pass` qualifies under these conditions.
-A `findings` verdict qualifies when each finding is P2 or P3 and the driver records every disposition.
+A `pass` or `findings` verdict qualifies only if every reported finding is P2 or P3 and has a recorded disposition.
 Record each P2 and P3 finding on the run board as fixed, ticketed, or assigned to a named follow-up.
 Keep confirmation pending for any P0, P1, or missing disposition.
 If a fix changes any frozen identity, apply the review and rework rules below to the new identities.
