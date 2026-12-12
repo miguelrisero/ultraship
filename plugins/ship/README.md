@@ -15,6 +15,27 @@ Ship one task to a ready-for-review pull request. Every review runs at a frozen 
 
 [`skills/ship/references/pipeline.md`](skills/ship/references/pipeline.md) lists the 13 steps and the light-mode subset.
 
+## Customer `ready` mode
+
+With `merge.method=ready`, Ship reports **pull request ready**, the URL and the verified head SHA. The customer maintainer merges the pull request.
+Ship stops before merge commands, merge waits and post-merge work.
+
+The driver or invoking session reads the [site record](skills/ship/references/owner-decisions.md#site-binding) when an operation starts.
+`SessionStart` silently records only `session_id` and `ship_version`. It skips profile discovery.
+Each brief carries `site` and `site_sha256`. The record identifies the source and the revision of the complete validated profile.
+
+- `org.allow` limits the intended repository owner. The approved push URL check still applies.
+- `merge.method` selects the completion route.
+- An empty `review.bot` skips bot triggers and dedicated waits. Repository requirements still apply.
+- An empty `tracker` skips tracker operations.
+
+Confirmed profile absence selects fleet behavior. An invalid profile or a reader that lacks `site` puts the operation on hold.
+Ship verifies the record and digest before publication and immediately before [customer handoff](skills/ship/references/pr-state.md#customer-readiness).
+The open pull request must be out of draft, free of conflicts and at the verified head. All applicable checks and reviews must pass.
+A different head or profile requires fresh evidence.
+
+Customer activation requires the Installer pull request that supplies `read-profile --root-owned site`, the Installer authority check and license approval.
+
 ## Agents
 
 [`skills/ship/references/roster.md`](skills/ship/references/roster.md) lists each agent, model, effort, use, and fallback chain.

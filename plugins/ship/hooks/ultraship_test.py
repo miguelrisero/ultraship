@@ -253,6 +253,28 @@ class PreInputTests(unittest.TestCase):
                                      'else to your superior.')
 
 
+class ShipPackagingTests(unittest.TestCase):
+    def test_ship_release_metadata_and_agent_caches(self):
+        ship = HOOK.parents[1]
+        manifest = json.loads((ship / '.claude-plugin/plugin.json').read_text())
+        marketplace = json.loads((ship.parents[1] / '.claude-plugin/marketplace.json').read_text())
+        entry, = [item for item in marketplace['plugins'] if item['name'] == 'ship']
+        self.assertEqual(manifest['version'], entry['version'])
+        self.assertEqual(manifest['version'], '1.23.0')
+        self.assertEqual((marketplace['name'], manifest['name'], entry['source']),
+                         ('ultraship', 'ship', './plugins/ship'))
+        self.assertEqual(manifest['repository'], 'https://github.com/miguelrisero/ultraship')
+        self.assertEqual(manifest['author'], marketplace['owner'])
+        self.assertEqual(manifest['license'], 'MIT')
+        caches = {}
+        for agent in (ship / 'agents').glob('*.md'):
+            header = agent.read_text().split('---', 2)[1]
+            if 'cacheTtl' in header:
+                self.assertIn('\nexperimental:\n  cacheTtl: 1h\n', header, agent.name)
+                caches[agent.stem] = header.count('cacheTtl')
+        self.assertEqual(caches, {'driver': 1, 'writer--fable52': 1})
+
+
 class LoadedVersionRecordTests(unittest.TestCase):
     payload = {'session_id': 'abc-123_X', 'tool_name': 'Read', 'tool_input': {'file_path': '/r/src/app.py'}}
 
@@ -280,6 +302,66 @@ class LoadedVersionRecordTests(unittest.TestCase):
         run([sys.executable, str(HOOK), 'load'], {'session_id': 'empty-xdg'}, cwd=home,
             env={**self.env, 'XDG_STATE_HOME': ''})
         self.assertTrue((home / '.local/state/ultraship/sessions/empty-xdg.json').is_file())
+
+    def test_registered_session_start_never_discovers_a_profile_or_runs_the_reader(self):
+        config = json.loads(HOOK.with_name('hooks.json').read_text())
+        entry, = config['hooks']['SessionStart']
+        command, = entry['hooks']
+        self.assertNotIn('matcher', entry)
+        self.assertEqual(command['type'], 'command')
+        self.assertEqual(command['command'], 'python3 "${CLAUDE_PLUGIN_ROOT}/hooks/ultraship.py" load')
+        home = Path(self.env['HOME'])
+        profile = home / 'profile.json'
+        valid = {'org.allow': ['Example-1'], 'merge.method': 'ready', 'review.bot': '', 'tracker': ''}
+        # Observe even failed lookups in the hook process. Never consult an installed profile or reader.
+        (home / 'sitecustomize.py').write_text('''
+import builtins, io, os, subprocess
+from pathlib import Path
+
+home = Path(os.environ['HOME'])
+paths = {'/etc/patricia-coding/profile.json', '/opt/patricia-coding/profiles/read-profile',
+         str(home / 'profile.json')}
+
+def watch(function):
+    def checked(path, *args, **kwargs):
+        if str(path) in paths:
+            (home / 'discovery').touch()
+            raise FileNotFoundError(path)
+        return function(path, *args, **kwargs)
+    return checked
+
+get_item = type(os.environ).__getitem__
+def lookup(env, key):
+    if key == 'PATRICIA_PROFILE':
+        (home / 'discovery').touch()
+    return get_item(env, key)
+
+def reader(*args, **kwargs):
+    (home / 'reader').touch()
+    raise OSError('unexpected child process')
+
+for module, name in ((os, 'stat'), (os, 'lstat'), (os, 'open'), (builtins, 'open'), (io, 'open')):
+    setattr(module, name, watch(getattr(module, name)))
+type(os.environ).__getitem__ = lookup
+subprocess.Popen = reader
+(home / 'watching').touch()
+''')
+        for case, content in (('absent', None), ('valid', json.dumps(valid)), ('invalid', '{')):
+            with self.subTest(profile=case):
+                env = {'HOME': str(home), 'XDG_STATE_HOME': self.env['XDG_STATE_HOME'], 'PYTHONPATH': str(home),
+                       'PATH': os.environ['PATH'], 'CLAUDE_PLUGIN_ROOT': str(HOOK.parents[1])}
+                if content is not None:
+                    profile.write_text(content)
+                    env['PATRICIA_PROFILE'] = str(profile)
+                (home / 'watching').unlink(missing_ok=True)
+                payload = {'session_id': case, 'source': 'startup', 'hook_event_name': 'SessionStart'}
+                result = run(['/bin/sh', '-c', command['command']], payload, cwd=home, env=env)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), (0, '', ''))
+                self.assertTrue((home / 'watching').is_file())
+                self.assertFalse((home / 'discovery').exists())
+                self.assertFalse((home / 'reader').exists())
+                self.assertEqual(json.loads((self.sessions / f'{case}.json').read_text()),
+                                 {'session_id': case, 'ship_version': self.version})
 
     def test_reload_rewrites_a_stale_record(self):
         self.sessions.mkdir(parents=True)
