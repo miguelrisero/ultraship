@@ -197,15 +197,23 @@ class ImportantPlanningContractTests(unittest.TestCase):
         self.assertRegex(self.gate, r'(?s)Allow one automatic rework attempt per planning scope after the initial attempt\..*'
                                     r'Persist the rework count.*'
                                     r'On exhaustion, keep the plan and dependent slices pending')
-        self.assertIn('Apply this limit to every return to planning or refutation', self.gate)
+        self.assertIn('Apply this limit to every unsupervised return to planning or refutation', self.gate)
+        self.assertIn("Record each amendment author's model in the run record. "
+                      'Treat each as a plan author for both review rounds', self.gate)
         recovery = self.gate.partition('On exhaustion,')[2]
         for requirement in (
-            'The superior may narrow the scope or authorize one fresh independent confirmation per scope',
-            'Before authorizing confirmation, the superior must record how the frozen amendment resolves the blocker',
+            'Authorize one planning recovery per scope',
+            'The superior must first record how the frozen amendment resolves the blocker',
+            'The authorization covers any required refutation followed by one fresh independent confirmation',
             'Bind the authorization to the scope, amended plan SHA256, repository SHA, and evidence manifest SHA256',
-            'Mark the authorization used before the first recovery dispatch',
-            'Preserve that record across handoff and recovery',
-            'Repeat any required refutation before confirmation',
+            'Mark the authorization used before the first planning recovery dispatch',
+            'If any bound identity changes after dispatch, keep dependent work pending. Report the blocker to the superior',
+            'Keep the authorization marked as used in the run record',
+            'Start a new planning scope only when the superior removes the blocked work and its dependent slices',
+            "Preserve the old scope's rework count and planning recovery record",
+            'Apply the normal planning gates to the narrower scope',
+            "Preserve each scope's rework count and planning recovery record across handoff and session recovery",
+            'Renaming a scope resets neither limit',
             'The review and any retry grant zero authority for implementation or publication',
             'only after both rounds qualify. Keep dependent slices pending until then',
         ):
