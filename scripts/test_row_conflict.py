@@ -22,7 +22,7 @@ rc = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rc)
 
 SENTINEL = 'PRIVATE_SENTINEL_5d1e'
-ROWS, OTHER = 'tests/mutation/rows.toml', 'tests/mutation/other.toml'
+ROWS, OTHER, THIRD = 'tests/mutation/rows.toml', 'tests/mutation/other.toml', 'tests/mutation/third.toml'
 KINDS = ('row', 'hand_run', 'retired')
 ENV = {'GIT_CONFIG_GLOBAL': os.devnull, 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_AUTHOR_NAME': 'Fixture',
        'GIT_AUTHOR_EMAIL': 'fixture@example.invalid', 'GIT_COMMITTER_NAME': 'Fixture',
@@ -87,7 +87,10 @@ class Case(unittest.TestCase):
         return subprocess.run(['git', '-C', str(self.repo), *args], capture_output=True, env=self.env, check=check)
 
     def conflict(self, files, style='merge'):
-        """Merge origin/main into the lane with a conflict; `files` maps a path to its base, lane and main text."""
+        """Merge origin/main into the lane with a conflict; `files` maps a path to its base, lane and main text.
+
+        A text of None deletes the file in that commit.
+        """
         self.repo = self.root / f'repo{next(self.repos)}'
         self.repo.mkdir()
         self.git('init', '-q', '-b', 'main')
@@ -95,7 +98,10 @@ class Case(unittest.TestCase):
         def commit(index, message):
             for name, texts in files.items():
                 (self.repo / name).parent.mkdir(parents=True, exist_ok=True)
-                (self.repo / name).write_bytes(texts[index].encode())
+                if texts[index] is None:
+                    (self.repo / name).unlink(missing_ok=True)
+                else:
+                    (self.repo / name).write_bytes(texts[index].encode())
             self.git('add', '-A')
             self.git('commit', '-qm', message)
         commit(0, 'base')
@@ -407,6 +413,42 @@ class ApplyTests(Case):
         self.assert_refused(['apply', *self.apply_args(path, 'ours')], 'duplicate row id', 'ids=B01')
         self.applied(self.apply_args(path, 'theirs'))
         self.assertEqual(path.read_text(), BASE + MAIN_DUPS + table('B'))
+
+    def test_a_third_sibling_duplicate_beside_a_main_duplicate_is_refused(self):
+        # Main adds K to the row file and to its sibling; the lane adds L to the row file and K to a third file.
+        files = {ROWS: (BASE, BASE + table('L'), BASE + table('K')),
+                 OTHER: (PROJECT, PROJECT, PROJECT + table('K')),
+                 THIRD: (PROJECT, PROJECT + table('K'), PROJECT)}
+        for choice in ('theirs', 'both'):  # these choices write main's K beside the third file's K
+            with self.subTest(choice=choice):
+                path = self.conflict(files)[0]
+                self.assert_refused(['apply', *self.apply_args(path, choice)], 'duplicate row id', 'ids=K')
+        path = self.conflict(files)[0]
+        self.applied(self.apply_args(path, 'ours'))
+        self.assertEqual(path.read_text(), BASE + table('L'))
+
+    def test_a_duplicate_in_a_third_file_after_the_lane_deletes_the_main_sibling_is_refused(self):
+        # Main keeps K in the row file and in its sibling; the lane deletes the sibling and adds K to a third file.
+        files = {ROWS: (BASE + table('K'), BASE + table('K') + table('L'), BASE + table('K') + table('M')),
+                 OTHER: (PROJECT + table('K'), None, PROJECT + table('K')),
+                 THIRD: (PROJECT, PROJECT + table('K'), PROJECT)}
+        for choice in ('ours', 'theirs', 'both'):
+            with self.subTest(choice=choice):
+                path, other, _ = self.conflict(files)
+                self.assertFalse(other.exists())
+                self.assert_refused(['apply', *self.apply_args(path, choice)], 'duplicate row id', 'ids=K')
+
+    def test_a_sibling_with_a_marker_like_string_line_keeps_its_ids(self):
+        sibling = PROJECT + "\n[[row]]\nid = \"K\"\nold = '''\n=======\n" + SENTINEL + "\n'''\n"
+        self.assertEqual(tomllib.loads(sibling)['row'][0]['id'], 'K')
+        files = {ROWS: (BASE, BASE + table('K'), BASE + table('B')), OTHER: (sibling,) * 3}
+        for choice in ('ours', 'both'):  # these choices add the lane's K beside the sibling's K
+            with self.subTest(choice=choice):
+                path = self.conflict(files)[0]
+                self.assert_refused(['apply', *self.apply_args(path, choice)], 'duplicate row id', 'ids=K')
+        path = self.conflict(files)[0]
+        self.applied(self.apply_args(path, 'theirs'))
+        self.assertEqual(path.read_text(), BASE + table('B'))
 
     def test_a6_table_kind_transitions(self):
         for first, second in itertools.permutations(KINDS, 2):
