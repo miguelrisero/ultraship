@@ -2,13 +2,19 @@
 """Resolve the conflict blocks of protected mutation row files in an origin/main merge, with one choice per block.
 
 `list` prints each block's row IDs. `apply` writes one row file with `ours`, `theirs` or `both` per block; `both` keeps
-the complete tables of both sides once per ID. `apply` refuses a row ID that the result repeats, and a row ID that the
-result shares with a sibling row file unless origin/main's file already shares it with origin/main's sibling of that
-name. A sibling row file that cannot be read refuses `apply`. Output holds counts, yes/no, choices, SHA-256 digests
-and the row IDs of the parent commits only, never row text.
+the complete tables of both sides. Across the file, `apply` keeps every parent ID and merges only byte-identical copies.
+It refuses differing copies, repeats within a parent, and IDs shared with a sibling row file unless origin/main's file
+already shares them with origin/main's sibling of that name. A sibling row file that cannot be read refuses `apply`.
+`custody` writes and stages one frozen CoC result for the verified merge parents.
+Output holds counts, yes/no, choices, SHA-256 digests and the row IDs of the parent commits only, never row text.
+Threat model: one writer per worktree, as the lane route requires; the folder lock serializes the row tools, and Git's
+index lock keeps each index write whole. A second Git process writing the same index during a run is outside this
+model: the re-checks narrow that window but do not close it, and step 7 reviews the result at the exact head.
 """
+from collections import Counter
 import hashlib
 import importlib.util
+import json
 import os
 from pathlib import Path
 import posixpath
@@ -41,10 +47,10 @@ REASONS = frozenset((
     'working file differs from the Git conflict image', 'malformed conflict markers', 'row file is not UTF-8',
     'row file does not parse', 'unsupported table header', 'conflict outside row tables', 'row without id',
     'unsafe row id', 'unverified row id', 'row file digest differs', 'hunk choices do not match blocks',
-    'repeated hunk', 'mixed choices in one table span', 'both needs identical shared tables', 'row table ends without a newline',
+    'repeated hunk', 'mixed choices in one table span', 'row id differs on both sides', 'row table ends without a newline',
     'result does not parse', 'table inventory differs from the parsed document', 'emitted table differs from its side',
-    'duplicate row id', 'sibling row file unreadable', 'row file changed during apply', 'write failed',
-    'internal error'))
+    'duplicate row id', 'row id dropped', 'sibling row file unreadable', 'row file changed during apply', 'write failed',
+    'custody decision invalid', 'custody parents differ', 'custody result invalid', 'internal error'))
 
 
 class Refused(Exception):
@@ -129,19 +135,14 @@ def verify(found, verified, advisory=False):
 
 
 def table_ids(document):
-    """The string IDs of a parsed document's row, hand_run and retired tables."""
-    tables = [table for kind in KINDS if isinstance(document.get(kind), list) for table in document[kind]]
-    return {table['id'] for table in tables if isinstance(table, dict) and isinstance(table.get('id'), str)}
+    """Count the string IDs of a parsed document's row, hand_run and retired tables."""
+    return Counter(table['id'] for kind in KINDS if isinstance(document.get(kind), list)
+                   for table in document[kind] if isinstance(table, dict) and isinstance(table.get('id'), str))
 
 
-def core(source, unit):
-    """A table's kind and text without the blank lines around it."""
-    part = source[unit[2]:unit[3]]
-    while part and not part[0].strip():
-        part = part[1:]
-    while part and not part[-1].strip():
-        part = part[:-1]
-    return unit[0], ''.join(part)
+def table_text(source, unit):
+    """Keep the complete UTF-8 slice, including blank lines, comments and line endings."""
+    return ''.join(source[unit[2]:unit[3]])
 
 
 def ids(found):
@@ -225,11 +226,10 @@ def git_in(folder):
     env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_TRACE')}
     env.update(GIT_NO_LAZY_FETCH='1', GIT_ALLOW_PROTOCOL='', GIT_TRACE2='0', GIT_TRACE2_EVENT='0', GIT_TRACE2_PERF='0')
 
-    def git(*words, codes=(0,)):
+    def git(*words, codes=(0,), input=b''):
         try:
             done = subprocess.run(['git', '--no-replace-objects', '--literal-pathspecs', '-c', 'core.fsmonitor=false',
-                                   '-C', str(folder), *words], stdin=subprocess.DEVNULL, capture_output=True, env=env,
-                                  timeout=120)
+                                   '-C', str(folder), *words], input=input, capture_output=True, env=env, timeout=120)
         except (OSError, subprocess.SubprocessError):
             raise Refused('git command failed') from None
         require(done.returncode in codes, 'git command failed')
@@ -237,7 +237,7 @@ def git_in(folder):
     return git
 
 
-def analyze(path):
+def analyze(path, custody=False):
     """Prove that the file is Git's unedited conflict image of the origin/main merge, then map its blocks to tables."""
     root = os.fsdecode(git_in(path.parent)('rev-parse', '--show-toplevel').rstrip(b'\n'))
     require(path.is_relative_to(root), 'git command failed')
@@ -252,13 +252,15 @@ def analyze(path):
     bases = git('merge-base', '--all', 'HEAD', main).split()
     require(len(bases) == 1, 'merge base is not unique')
     stages = {}
-    for entry in filter(None, git('ls-files', '-u', '-z', '--', relative).split(b'\0')):
+    unmerged = git('ls-files', '-u', '-z', '--', relative)
+    for entry in filter(None, unmerged.split(b'\0')):
         info, _, name = entry.partition(b'\t')
         mode, oid, stage = info.split()
         require(name == relative.encode() and stage not in stages, 'row file is not unmerged')
         stages[stage] = mode, oid
     require(stages.keys() == {b'1', b'2', b'3'}, 'row file is not unmerged')
-    for stage, commit in ((b'1', bases[0]), (b'2', b'HEAD'), (b'3', main)):
+    head = git('rev-parse', '--verify', 'HEAD').strip() if custody else b'HEAD'
+    for stage, commit in ((b'1', bases[0]), (b'2', head), (b'3', main)):
         mode, oid = stages[stage]
         require(mode in (b'100644', b'100755') and git('ls-tree', '-z', commit, '--', relative)
                 == b'%s blob %s\t%s\0' % (mode, oid, relative.encode()), 'index stages differ from the merge commits')
@@ -267,7 +269,10 @@ def analyze(path):
         blob = git('cat-file', 'blob', stages[stage][1])
         require(not MARKER_LINE.search(blob), 'parent holds marker-like lines')
         try:
-            parents[stage] = table_ids(tomllib.loads(blob.decode('utf-8')))
+            text = blob.decode('utf-8')
+            parents[stage] = table_ids(tomllib.loads(text))
+            if custody and stage in (b'2', b'3'):
+                verified_inventory(text, parents[stage])
         except UnicodeDecodeError:
             raise Refused('row file is not UTF-8') from None
         except tomllib.TOMLDecodeError:
@@ -295,6 +300,16 @@ def analyze(path):
             yield git('cat-file', 'blob', tree + b':' + relative.encode(), codes=(0, 128))
     require(any(labels.sub(rb'\1', merged) == image for merged in images()),
             'working file differs from the Git conflict image')
+    # Renderings include clean edits from both sides. Only stages 2 and 3 supply the parent IDs.
+    found = {'path': path, 'data': data, 'digest': hashlib.sha256(data).hexdigest(),
+             'mode': stat.S_IMODE(os.lstat(path).st_mode),
+             'parent_ids': parents[b'2'].keys() | parents[b'3'].keys(),
+             'shared': parents[b'2'].keys() & parents[b'3'].keys(),
+             'repeats': {key for stage in (b'2', b'3') for key, count in parents[stage].items() if count > 1},
+             'main_shared': {pair for pair in main_sibling_ids(git, main, relative) if pair[1] in parents[b'3']}}
+    if custody:  # A frozen whole file needs the conflict proof, but no per-block renderings.
+        return dict(found, git=git, relative=relative, head=head.decode(), merge_head=main.decode(),
+                    merge_path=merge_head, unmerged=unmerged)
     try:
         source = lines(data.decode('utf-8'))
     except UnicodeDecodeError:
@@ -308,9 +323,7 @@ def analyze(path):
     spans = [enclosing(block, blocks, (ours, theirs)) for block in blocks]
     for start, end in spans:
         require(all(unit[0] for side in (ours, theirs) for unit in side.within(start, end)), 'conflict outside row tables')
-    return {'path': path, 'data': data, 'digest': hashlib.sha256(data).hexdigest(), 'source': source, 'blocks': blocks,
-            'verified': verified, 'ours': ours, 'theirs': theirs, 'base': base, 'spans': spans, 'mode': stat.S_IMODE(os.lstat(path).st_mode),
-            'main_shared': {pair for pair in main_sibling_ids(git, main, relative) if pair[1] in parents[b'3']}}
+    return dict(found, source=source, blocks=blocks, ours=ours, theirs=theirs, base=base, spans=spans)
 
 
 def parse_blocks(source, size):
@@ -347,16 +360,54 @@ def list_file(found):
     ours, theirs, base = found['ours'], found['theirs'], found['base']
     for number, (block, span) in enumerate(zip(found['blocks'], found['spans'])):
         mine, other = ours.touched(*ours.ranges[number]), theirs.touched(*theirs.ranges[number])
-        texts = {unit[1]: core(ours.lines, unit) for unit in mine}
-        shared = [key for key in ids(mine) if key in ids(other)]
+        mine_ids, other_ids = ids(mine), ids(other)
+        texts = {unit[1]: table_text(ours.lines, unit) for unit in mine}
+        shared = texts.keys() & other_ids
+        differing = {unit[1] for unit in other if unit[1] in shared and texts[unit[1]] != table_text(theirs.lines, unit)}
         out += [field('block', number + 1), field('lines', block['start'] + 1), field('markers', block['markers']),
-                field('split', span != (block['start'], block['end'])), field('ours_ids', ids(mine)),
-                field('theirs_ids', ids(other)),
+                field('split', span != (block['start'], block['end'])),
+                field('ours_ids', mine_ids), field('theirs_ids', other_ids),
                 field('base_ids', ids(base.touched(*base.ranges[number])) if base else []),
-                field('shared_ids', shared),
-                field('differing_ids', [key for key in shared if any(
-                    texts[key] != core(theirs.lines, unit) for unit in other if unit[1] == key)])]
+                field('shared_ids', [key for key in mine_ids if key in shared]),
+                field('differing_ids', [key for key in mine_ids if key in differing])]
     return out
+
+
+def splice(source, replaced):
+    """Apply ordered line replacements and verify every gap byte for byte."""
+    pieces, cursor = [], 0
+    for start, end, text in replaced:
+        pieces += [''.join(source[cursor:start]), text]
+        cursor = end
+    result = ''.join(pieces + [''.join(source[cursor:])])
+    offset, cursor = 0, 0
+    for start, end, text in replaced:
+        gap = ''.join(source[cursor:start])
+        require(result[offset:offset + len(gap)] == gap, 'internal error')
+        offset, cursor = offset + len(gap) + len(text), end
+    require(result[offset:] == ''.join(source[cursor:]), 'internal error')
+    return result
+
+
+def verified_inventory(text, parent_ids):
+    tables, document = inventory(text)
+    verify(tables, parent_ids)
+    return tables, document
+
+
+def unique_tables(found, tables, **context):
+    """Keep the first copy only when each parent supplies the ID once and the table bytes match."""
+    kept, repeats, differing = {}, set(), set()
+    for (_, key, start, _), text in tables:
+        if key not in kept:
+            kept[key] = (start, text)
+        elif key not in found['shared']:
+            repeats.add(key)
+        elif kept[key][1] != text:
+            differing.add(key)
+    require(not repeats, 'duplicate row id', ids=sorted(repeats))
+    require(not differing, 'row id differs on both sides', **context, ids=sorted(differing))
+    return kept
 
 
 def resolve(found, choices):
@@ -374,57 +425,46 @@ def resolve(found, choices):
         members = [number for number, block in enumerate(blocks, 1) if start <= block['start'] < end]
         for number in members:
             require(choices[number] == 'both', 'mixed choices in one table span', block=number)
-        emitted, seen, differing = [], {}, []
-        for side in (ours, theirs):
-            for unit in side.within(start, end):
-                table = core(side.lines, unit)
-                if unit[1] in seen:
-                    differing += [unit[1]] if seen[unit[1]] != table else []
-                    continue
-                seen[unit[1]] = table
-                emitted.append((unit[1], ''.join(side.lines[unit[2]:unit[3]]), table))
-        require(not differing, 'both needs identical shared tables', block=members[0], ids=differing)
-        for index, (_, text, _) in enumerate(emitted):
+        emitted = unique_tables(found, (
+            (unit, table_text(side.lines, unit)) for side in (ours, theirs) for unit in side.within(start, end)
+        ), block=members[0])
+        for index, (_, text) in enumerate(emitted.values()):
             require(text.endswith('\n') or index == len(emitted) - 1 and end == len(source),
                     'row table ends without a newline')
-        replaced.append((start, end, ''.join(text for _, text, _ in emitted)))
+        replaced.append((start, end, ''.join(text for _, text in emitted.values())))
         emitted_by_block.update((number, emitted) for number in members)
     for number, block in enumerate(blocks, 1):
         if choices[number] != 'both':
             replaced.append((block['start'], block['end'], ''.join(block[choices[number]])))
     replaced.sort()
-    pieces, cursor = [], 0
-    for start, end, text in replaced:
-        pieces += [''.join(source[cursor:start]), text]
-        cursor = end
-    result = ''.join(pieces + [''.join(source[cursor:])])
-    offset, cursor = 0, 0
-    for start, end, text in replaced:  # every byte outside the replaced ranges equals the conflict image
-        gap = ''.join(source[cursor:start])
-        require(result[offset:offset + len(gap)] == gap, 'internal error')
-        offset, cursor = offset + len(gap) + len(text), end
-    require(result[offset:] == ''.join(source[cursor:]), 'internal error')
-
+    result = splice(source, replaced)
     require(not MARKER_LINE.search(result.encode()), 'malformed conflict markers')
-    after, document = inventory(result)
-    verify(after, found['verified'])
+    after, document = verified_inventory(result, found['parent_ids'])
+    # Separate spans, single-side choices and clean Git additions meet only in the assembled file.
+    keys = ids(after)
+    if len(keys) != len(set(keys)):
+        result_lines = lines(result)
+        kept = unique_tables(found, ((unit, table_text(result_lines, unit)) for unit in after if unit[0]))
+        redundant = [(start, end, '') for kind, key, start, end in after if kind and start != kept[key][0]]
+        result = splice(result_lines, redundant)
+        after, document = verified_inventory(result, found['parent_ids'])
+        require(ids(after) == list(kept), 'table inventory differs from the parsed document')
     result_lines, by_id, counts = lines(result), {}, {kind: 0 for kind in KINDS}
     for unit in after:
         if unit[0]:
-            isolated = tomllib.loads(''.join(result_lines[unit[2]:unit[3]]))[unit[0]][0]
+            text = table_text(result_lines, unit)
+            isolated = tomllib.loads(text)[unit[0]][0]
             require(isolated == document[unit[0]][counts[unit[0]]], 'table inventory differs from the parsed document')
             counts[unit[0]] += 1
-            by_id.setdefault(unit[1], []).append(unit)
-    duplicates = [key for key, found_units in by_id.items() if len(found_units) > 1]
-    require(not duplicates, 'duplicate row id', ids=sorted(duplicates))
+            by_id[unit[1]] = text
     for emitted in emitted_by_block.values():
-        for key, _, table in emitted:
-            require(key in by_id and core(result_lines, by_id[key][0]) == table, 'emitted table differs from its side')
+        for key, (_, table) in emitted.items():
+            require(by_id.get(key) == table, 'emitted table differs from its side')
 
     out = []
     for number, block in enumerate(blocks, 1):
         choice = choices[number]
-        kept, dropped, changed = [key for key, _, _ in emitted_by_block.get(number, ())], [], []
+        kept, dropped, changed = list(emitted_by_block.get(number, ())), [], []
         if choice != 'both':
             win, lose = (ours, theirs) if choice == 'ours' else (theirs, ours)
             kept = [key for key in ids(win.touched(*win.ranges[number - 1])) if key in by_id]
@@ -433,7 +473,7 @@ def resolve(found, choices):
                     continue
                 if unit[1] not in by_id:
                     dropped.append(unit[1])
-                elif core(result_lines, by_id[unit[1]][0]) != core(lose.lines, unit):
+                elif by_id[unit[1]] != table_text(lose.lines, unit):
                     changed.append(unit[1])
         out += [field('block', number), field('choice', choice), field('kept_ids', kept),
                 field('dropped_ids', dropped), field('changed_ids', changed)]
@@ -479,11 +519,96 @@ def main_sibling_ids(git, main, relative):
     return found
 
 
+def custody_bytes(path, digest, reason):
+    """Read only frozen inputs under a managed workspace's CoC rows folder."""
+    managed = Path.home() / '.vk-worktrees/.bettercoding-workspaces'
+    state = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'ultraship'
+    try:
+        require(isinstance(path, str) and isinstance(digest, str) and DIGEST.fullmatch(digest), reason)
+        parts = Path(path).relative_to(managed).parts
+        require(len(parts) >= 5 and parts[1:4] == ('.scratch', 'coc', 'rows')
+                and '/tests/mutation/' not in path.casefold() and not Path(path).is_relative_to(state.resolve()), reason)
+        return reanchor.frozen_bytes(path, digest, 'custody')
+    except (OSError, ValueError, RuntimeError, reanchor.Refused):
+        raise Refused(reason) from None
+
+
+def custody_result(item, pr, decision, digest):
+    invalid = 'custody decision invalid'
+    raw = custody_bytes(decision, digest, invalid)
+    try:
+        fields = json.loads(raw.decode('utf-8'), object_pairs_hook=reanchor.unique_keys)
+    except (ValueError, RecursionError, reanchor.Refused):
+        raise Refused(invalid) from None
+    keys = {'schema', 'pr_url', 'row_file', 'head', 'merge_head', 'result', 'decided_by'}
+    require(isinstance(fields, dict) and fields.keys() == keys
+            and type(fields['schema']) is int and fields['schema'] == 1
+            and fields['pr_url'] == pr and re.fullmatch(r'https://github\.com/[\w.-]+/[\w.-]+/pull/\d+', pr, re.ASCII)
+            and fields['row_file'] == item['relative']
+            and isinstance(fields['decided_by'], str) and fields['decided_by'].strip()
+            and isinstance(fields['result'], dict) and fields['result'].keys() == {'path', 'sha256'}, invalid)
+    require(fields['head'] == item['head'] and fields['merge_head'] == item['merge_head'], 'custody parents differ')
+    result = fields['result']
+    data = custody_bytes(result['path'], result['sha256'], 'custody result invalid')
+    require(not MARKER_LINE.search(data), 'custody result invalid')
+    try:
+        _, document = verified_inventory(data.decode('utf-8'), item['parent_ids'])
+    except (Refused, ValueError, RecursionError):
+        raise Refused('custody result invalid') from None
+    counts = table_ids(document)
+    require(all(count == 1 for count in counts.values()), 'duplicate row id')
+    return data, set(counts), [field('file_sha256', result['sha256']), field('ids', sorted(counts))]
+
+
+def stage_custody(item, data, stage):
+    """Publish only the verified bytes. Undo only writes that custody still owns."""
+    git, relative, path = item['git'], item['relative'], item['path']
+    changed = 'row file changed during apply'
+    oid = git('hash-object', '-w', '--stdin', input=data).strip()
+    # Keep refusing clean filters or newline conversions that change the approved bytes.
+    require(git('hash-object', '--path=' + relative, '--stdin', input=data).strip() == oid,
+            'custody result invalid')
+    mode = '100755' if item['mode'] & stat.S_IXUSR else '100644'
+    entry = b'%s %s 0\t%s\0' % (mode.encode(), oid, relative.encode())
+
+    try:
+        current = analyze(path, custody=True)
+    except Refused:
+        raise Refused(changed) from None
+    require(all(current[key] == item[key] for key in ('head', 'merge_head', 'unmerged'))
+            and read_regular(path) == item['data'], changed)
+    staged = False
+    os.replace(stage, path)
+    try:
+        require(git('rev-parse', '--verify', '-q', 'HEAD', codes=(0, 1)).strip() == item['head'].encode()
+                and read_regular(item['merge_path']) == item['merge_head'].encode() + b'\n'
+                and git('ls-files', '-u', '-z', '--', relative) == item['unmerged'], changed)
+        git('update-index', '--cacheinfo', mode, oid, relative)
+        staged = True
+        require(git('cat-file', 'blob', ':' + relative) == data and read_regular(path) == data,
+                'custody result invalid')
+    except BaseException:
+        with staged_bytes(path, item['data'], item['mode']) as original:
+            expected = entry if staged else item['unmerged']
+            require(git('ls-files', '-s', '-z', '--', relative) == expected and read_regular(path) == data
+                    and stat.S_IMODE(os.lstat(path).st_mode) == item['mode'], changed)
+            if staged:
+                # Clear stage zero and restore the three validated entries in one index transaction.
+                remove = b'0 ' + b'0' * len(item['head']) + b'\t' + relative.encode() + b'\0'
+                git('update-index', '-z', '--index-info', input=remove + item['unmerged'])
+            os.replace(original, path)
+        raise
+
+
 def parse_arguments(argv):
-    """`list` takes row files; `apply` takes one row file, its digest and the hunk choices."""
-    require(len(argv) > 1 and argv[0] in ('list', 'apply'), 'invalid arguments')
+    """`list` takes row files; each write takes one row file, its digest and choices or a frozen decision."""
+    require(len(argv) > 1 and argv[0] in ('list', 'apply', 'custody'), 'invalid arguments')
     paths, digest, choices = argv[1:], None, {}
-    if argv[0] == 'apply':
+    if argv[0] == 'custody':
+        require(len(argv) == 9 and DIGEST.fullmatch(argv[2]) and argv[3] == '--pr' and argv[5] == '--decision'
+                and argv[7] == '--decision-sha256' and DIGEST.fullmatch(argv[8]), 'invalid arguments')
+        paths, digest, choices = [argv[1]], argv[2], (argv[4], argv[6], argv[8])
+    elif argv[0] == 'apply':
         require(len(argv) % 2 == 1 and DIGEST.fullmatch(argv[2]), 'invalid arguments')
         paths, digest = argv[1:2], argv[2]
         for flag, value in zip(argv[3::2], argv[4::2]):
@@ -501,7 +626,8 @@ def parse_arguments(argv):
 
 def run(argv, out):
     step, paths, digest, choices = parse_arguments(argv)
-    found = [analyze(Path(path)) for path in paths]
+    custody = step == 'custody'
+    found = [analyze(Path(path), custody) for path in paths]
     if step == 'list':
         seen = set()
         for item in found:
@@ -512,7 +638,8 @@ def run(argv, out):
         return
     item, = found
     require(item['digest'] == digest, 'row file digest differs')
-    data, result_ids, report = resolve(item, choices)
+    require(not item['repeats'], 'duplicate row id', ids=sorted(item['repeats']))
+    data, result_ids, report = custody_result(item, *choices) if custody else resolve(item, choices)
 
     def unchanged():
         current = read_regular(item['path'])
@@ -524,9 +651,13 @@ def run(argv, out):
             new = sibling_ids(item['path']) - item['main_shared']  # (file name, row ID) pairs that main lacks
             sibling = sorted({key for _, key in new if key in result_ids})
             require(not sibling, 'duplicate row id', ids=sibling)
+            require(result_ids == item['parent_ids'], 'row id dropped', ids=sorted(item['parent_ids'] - result_ids))
             with staged_bytes(item['path'], data, item['mode']) as stage:
-                unchanged()
-                os.replace(stage, item['path'])
+                if custody:
+                    stage_custody(item, data, stage)
+                else:
+                    unchanged()
+                    os.replace(stage, item['path'])
                 written = True
     except Refused:
         raise
@@ -537,15 +668,16 @@ def run(argv, out):
 
 def main(argv=None):
     out = []
+    argv = sys.argv[1:] if argv is None else argv
     try:
         require(reanchor is not None, 'internal error')
-        run(sys.argv[1:] if argv is None else argv, out)
+        run(argv, out)
         print('\n'.join(out))
         return 0
     except Refused as error:
         reason = str(error) if str(error) in REASONS else 'internal error'
         try:
-            context = [field(name, value) for name, value in error.fields.items()]
+            context = [] if argv[:1] == ['custody'] else [field(name, value) for name, value in error.fields.items()]
         except Refused as unsafe:
             context, reason = [], str(unsafe)
     except Exception:

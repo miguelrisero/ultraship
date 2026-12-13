@@ -1459,6 +1459,26 @@ class ToolTests(unittest.TestCase):
                 for line in ('changed_statements=0', 'mutant_unchanged=true'):
                     self.assertIn(line, output.splitlines())
 
+    def test_adapt_vitest_changes_only_the_named_field(self):
+        for key, old, new in (('test_name_pattern', 'checks input', 'checks "input"'),
+                              ('vitest_suite', 'unit', 'component')):
+            with self.subTest(key=key):
+                self.setup_adapt('start()\nguard(x)\nend()\nadded()\n',
+                                 extra='test_name_pattern = "checks input"\nvitest_suite = "unit"\n')
+                entry = {'id': 'target', 'old': self.old, 'new': self.new, key: new}
+                self.invoke(2, 'adapt packet has unknown or missing keys',
+                            **self.freeze_adapt([{**entry, 'unknown': 'x'}]))
+                options = self.freeze_adapt([entry])
+                before, output = self.invoke(**options)
+                self.assertEqual(self.row.read_bytes(), before.replace(reanchor.basic(old).encode(),
+                                                                        reanchor.basic(new).encode(), 1))
+                self.assertEqual(self.target_row()[key], new)
+                self.assertIn('mutant_unchanged=true', output.splitlines())
+                self.assertIn('changed_statements=1', output.splitlines())
+                self.head_sha = self.commit()
+                _, output = self.invoke(**options)
+                self.assertIn('changed_statements=0', output.splitlines())
+
     def test_adapt_refuses_a_re_anchoring_mutant_unless_the_packet_repeats_the_pair_and_changes_the_test(self):
         self.setup_adapt('start()\nguard(x)\nend()\nadded()\n')
         pair = {'id': 'target', 'old': self.old, 'new': self.new}
