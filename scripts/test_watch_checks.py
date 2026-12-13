@@ -113,12 +113,10 @@ class WatchChecksTests(unittest.TestCase):
             return result
 
     def test_missing_required_aggregate_stays_pending(self):
-        # While another required context has no result, a context with no report can still start.
-        result = self.watch([snapshot([check('pass', 'build'), check('pending', 'lint')])],
-                            [required('build', 'lint', 'ci-gate · required aggregate')])
+        result = self.watch([snapshot([check('pass', 'build')])],
+                            [required('build', 'ci-gate · required aggregate')])
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
         self.assertIn('pending\tci-gate · required aggregate', result.stdout)
-        self.assertNotIn('queue-only', result.stdout)
 
     def test_all_required_contexts_pass(self):
         result = self.watch([snapshot([check('pass', 'build'), check('pass', 'rules-only')])],
@@ -295,19 +293,25 @@ class WatchChecksTests(unittest.TestCase):
         result = self.watch([snapshot([check('pass', 'build')], suites=[suite('STARTUP_FAILURE')])])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_two_required_contexts_that_never_report_fail(self):
-        # One context with no report can be a queue gate; two mean a check that never ran.
-        listed = [required('build', 'Merge Queue Gate', 'ci-gate · required aggregate')]
-        result = self.watch([snapshot([check('pass', 'build')], draft=False)], listed)
+    def test_a_required_context_outside_the_queue_only_list_is_always_awaited(self):
+        # The listed gate and an unlisted context both have no report: only the gate goes unawaited.
+        listed = [required('build', 'Merge Queue Gate', 'ci-gate')]
+        quiet = snapshot([check('pass', 'build')], draft=False)
+        result = self.watch([quiet], listed, start='600', timeout='600')
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertEqual(result.sleeps, [300, 300])
+        lines = result.stdout.splitlines()
+        self.assertIn('pending\tci-gate\t', lines)
+        self.assertIn('queue-only, not awaited: Merge Queue Gate', lines)
+        self.assertNotIn('queue-only, not awaited: ci-gate', lines)
+        # A delayed report that fails still fails the wait.
+        late = snapshot([check('pass', 'build'), check('fail', 'ci-gate')], draft=False)
+        result = self.watch([quiet, late], listed, start='600', timeout='600')
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertNotIn('queue-only', result.stdout)
-        line = result.stdout.splitlines()[-1]
-        prefix = 'required contexts never reported: '
-        self.assertTrue(line.startswith(prefix), result.stdout)
-        self.assertEqual(sorted(line[len(prefix):].split(', ')), ['Merge Queue Gate', 'ci-gate · required aggregate'])
-        self.assertIn('pass\tbuild\turl', result.stdout.splitlines())
+        self.assertEqual(result.sleeps, [300])
+        self.assertIn('fail\tci-gate\turl', result.stdout.splitlines())
 
-    def test_a_stale_queue_gate_never_holds_a_merge_and_a_red_required_check_still_does(self):
+    def test_a_queue_only_context_with_no_report_is_not_awaited_and_a_red_required_check_still_fails(self):
         # The queue gate reports only inside the merge queue, so the head has no check run and no status for it.
         listed = [required('Commit stage tests', 'ci-gate · required aggregate', 'Merge Queue Gate')]
         others = [check('pass', 'Commit stage tests', run=4), check('pass', 'ci-gate · required aggregate', run=4)]
@@ -320,38 +324,21 @@ class WatchChecksTests(unittest.TestCase):
         result = self.watch([snapshot(red, draft=False, suites=[suite('FAILURE', run=4)])], listed)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn(f'fail\tCommit stage tests\t{RUN}4/job/1', result.stdout.splitlines())
-        self.assertNotIn('queue-only', result.stdout)
-
-    def test_a_context_with_no_report_waits_while_a_workflow_run_on_the_head_is_unfinished(self):
-        listed = [required('build', 'Merge Queue Gate')]
-        running = snapshot([check('pass', 'build', run=4)], draft=False,
-                           suites=[suite('SUCCESS', run=4), suite(None, run=5, status='IN_PROGRESS')])
-        finished = snapshot([check('pass', 'build', run=4)], draft=False,
-                            suites=[suite('SUCCESS', run=4), suite('SUCCESS', run=5)])
-        result = self.watch([running], listed)
-        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
-        self.assertIn('pending\tMerge Queue Gate\t', result.stdout.splitlines())
-        self.assertNotIn('queue-only', result.stdout)
-        # The next poll after the run finishes judges the context queue-only.
-        result = self.watch([running, finished], listed, start='600', timeout='600')
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertEqual(result.sleeps, [300])
         self.assertIn('queue-only, not awaited: Merge Queue Gate', result.stdout.splitlines())
 
-    def test_a_required_context_with_a_pending_report_is_awaited(self):
-        # A check run or a status that is pending, queued or in progress is always awaited, with or without a run.
+    def test_a_queue_only_context_with_a_report_is_awaited(self):
+        # Once the gate has any report on the head, it is an ordinary required context.
         listed = [required('build', 'Merge Queue Gate')]
-        result = self.watch([snapshot([check('pass', 'build'), check('pending', 'Merge Queue Gate')], draft=False)],
-                            listed)
-        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
-        self.assertIn('pending\tMerge Queue Gate\turl', result.stdout.splitlines())
-        self.assertNotIn('queue-only', result.stdout)
-        # A same-named report that GitHub does not count is a report too, so the context stays pending.
-        result = self.watch([snapshot([check('pass', 'build'), check('pass', 'Merge Queue Gate', required=False)],
-                                      draft=False)], listed)
-        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
-        self.assertIn('pending\tMerge Queue Gate\t', result.stdout.splitlines())
-        self.assertNotIn('queue-only', result.stdout)
+        for gate, code, row in (
+                (check('pending', 'Merge Queue Gate'), 3, 'pending\tMerge Queue Gate\turl'),
+                (check('fail', 'Merge Queue Gate'), 1, 'fail\tMerge Queue Gate\turl'),
+                # A same-named report that GitHub does not count is a report too, so the context stays pending.
+                (check('pass', 'Merge Queue Gate', required=False), 3, 'pending\tMerge Queue Gate\t')):
+            with self.subTest(bucket=gate['bucket'], required=gate['isRequired']):
+                result = self.watch([snapshot([check('pass', 'build'), gate], draft=False)], listed)
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                self.assertIn(row, result.stdout.splitlines())
+                self.assertNotIn('queue-only', result.stdout)
 
     def test_a_lone_required_context_with_no_report_is_no_check_started(self):
         # With no other required report, a context with no report fails closed as no check started.

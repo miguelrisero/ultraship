@@ -5,10 +5,8 @@
 # check has no report, because no new run starts on a conflicting PR. A conflicting PR whose required checks
 # all pass exits 0 with a conflict line. A base branch that requires no check makes every check reported on the head
 # required; exit 4 when the head then reports none within the start timeout.
-# A required context is queue-only when the head has no check run and no status for it, no workflow run on the head
-# is unfinished, and every other required context has a result: it reports only in the merge queue after `/merge`.
-# One queue-only context is not awaited and prints `queue-only, not awaited: <context>`; the other contexts decide.
-# Two or more exit 1 with `required contexts never reported: <contexts>`.
+# A required context in QUEUE_ONLY_CONTEXTS is not awaited while the head has no report for it: the output prints
+# `queue-only, not awaited: <context>`, and the other required contexts decide. Once it reports, it is awaited.
 # Polls read pr_state.py snapshots as references/ci-and-locks.md#github-quota describes; PR_STATE_CMD is a test hook.
 # After a good read, the output starts with `head <SHA>`, the head that the result judges.
 # Usage: watch-checks.sh <PR URL or number> [start-timeout-seconds] [timeout-seconds]
@@ -19,6 +17,8 @@ pr="${1:?usage: watch-checks.sh <PR> [start-timeout] [timeout]}"
 start_timeout="${2:-600}"
 timeout="${3:-5400}"
 interval=300
+# The contexts a merge queue reports only after `/merge`, one per line.
+QUEUE_ONLY_CONTEXTS='Merge Queue Gate'
 waited=0
 started="$(date +%s)"
 reader=(python3 "$(dirname -- "${BASH_SOURCE[0]}")/pr_state.py")
@@ -68,6 +68,7 @@ head=
 cache=()
 while :; do # bound: the start and remaining deadlines exit the loop
   rows=
+  queued=
   note=
   conflict=
   # Only a poll that judges the checks sets it, so a failed read retries.
@@ -174,43 +175,26 @@ while :; do # bound: the start and remaining deadlines exit the loop
       [ -n "$rows" ] || missing=1
       # GitHub starts no ready-state run on a conflicting PR, so a draft-era run that skipped a job never counts.
       [ -z "$conflict" ] || [ ! -s "$skips" ] || missing=1
-      results="$rows"
       reported="$(cut -f2 <<<"$rows")"
-      # Required contexts with no counted report; unseen stays set while none of them has any report on the head.
-      absent=()
-      unseen=1
       while IFS= read -r name; do
-        if [ -n "$name" ] && ! grep -Fxq -- "$name" <<<"$reported"; then
+        # Any report on the head, counted or not, makes a queue-only context an ordinary required context.
+        if grep -Fxq -- "$name" <<<"$QUEUE_ONLY_CONTEXTS" && ! grep -Fxq -- "$name" <<<"$shown"; then
+          queued+="queue-only, not awaited: $name"$'\n'
+        elif [ -n "$name" ] && ! grep -Fxq -- "$name" <<<"$reported"; then
           rows+=$'\n'"pending"$'\t'"$name"$'\t'
           missing=1
-          absent+=("$name")
-          ! grep -Fxq -- "$name" <<<"$shown" || unseen=
         fi
       done <<<"$required"
       buckets="$(cut -f1 <<<"$rows")"
       if grep -qxE 'fail|cancel' <<<"$buckets"; then
         judged
-        printf '%s\n' "$rows"
-        exit 1
-      fi
-      # A context with no report reports only in the merge queue when no run on the head can still add it and
-      # every other required context passed. More than one such context is a check that never ran.
-      if [ "${#absent[@]}" -gt 0 ] && [ -n "$unseen" ] && [ -z "$conflict$unfinished" ] &&
-        ! grep -qvxE 'pass|skipping' <<<"$(cut -f1 <<<"$results")"; then
-        judged
-        printf '%s\n' "$results"
-        if [ "${#absent[@]}" -eq 1 ]; then
-          echo "queue-only, not awaited: ${absent[0]}"
-          exit 0
-        fi
-        printf -v names '%s, ' "${absent[@]}"
-        echo "required contexts never reported: ${names%, }"
+        printf '%s\n%s' "$rows" "$queued"
         exit 1
       fi
       # gh puts skipped and neutral conclusions in `skipping`; GitHub accepts both for a required check.
       if ! grep -qvxE 'pass|skipping' <<<"$buckets"; then
         judged
-        printf '%s\n' "$rows"
+        printf '%s\n%s' "$rows" "$queued"
         [ -z "$conflict" ] || echo "$conflict; the merge path must resolve it"
         exit 0
       fi
@@ -225,7 +209,7 @@ while :; do # bound: the start and remaining deadlines exit the loop
   [ "$elapsed" -le "$waited" ] || waited=$elapsed
   if [ "$waited" -ge "$timeout" ]; then
     judged
-    [ -z "$rows" ] || printf '%s\n' "$rows"
+    [ -z "$rows" ] || printf '%s\n%s' "$rows" "$queued"
     echo "checks still pending after ${waited}s"
     [ -z "$note" ] || echo "$note"
     if [ -s "$skips" ]; then
