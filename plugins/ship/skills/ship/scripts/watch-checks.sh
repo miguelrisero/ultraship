@@ -8,6 +8,7 @@
 # A required context in QUEUE_ONLY_CONTEXTS is not awaited while the head has no report for it: the output prints
 # `queue-only, not awaited: <context>`, and the other required contexts decide. Once it reports, it is awaited.
 # Polls read pr_state.py snapshots as references/ci-and-locks.md#github-quota describes; PR_STATE_CMD is a test hook.
+# Before exit 0, the script reads the required list once past its one-hour cache and judges the same snapshot again.
 # After a good read, the output starts with `head <SHA>`, the head that the result judges.
 # Usage: watch-checks.sh <PR URL or number> [start-timeout-seconds] [timeout-seconds]
 set -euo pipefail
@@ -64,6 +65,7 @@ good=
 known=
 every=
 listed=
+confirmed=
 head=
 cache=()
 while :; do # bound: the start and remaining deadlines exit the loop
@@ -108,7 +110,8 @@ while :; do # bound: the start and remaining deadlines exit the loop
       fi
     fi
   fi
-  if [ -n "$known" ] && [ -z "$note" ]; then
+  # A pass judges the same snapshot once more, against a required list read past the cache.
+  while [ -n "$known" ] && [ -z "$note" ]; do # bound: the second judgement has confirmed set and exits or breaks
     shown="$(cut -f2 <<<"$checks" | sed '/^$/d')"
     if [ -n "$every" ]; then
       required="$(sort -u <<<"$shown")"
@@ -195,13 +198,36 @@ while :; do # bound: the start and remaining deadlines exit the loop
       fi
       # gh puts skipped and neutral conclusions in `skipping`; GitHub accepts both for a required check.
       if ! grep -qvxE 'pass|skipping' <<<"$buckets"; then
+        if [ -z "$confirmed" ]; then
+          # The cached list can predate a newly required context that has no report yet.
+          status=0
+          fresh="$(PR_STATE_SOURCE=github "${reader[@]}" required "$repo" "$base" 2>"$err")" || status=$?
+          if [ "$status" -eq 0 ]; then
+            confirmed=1
+            listed=$fresh
+            every=
+            [ -n "$listed" ] || every=1
+            rows=
+            queued=
+            missing=
+            : >"$skips"
+            continue
+          elif [ "$status" -eq 75 ]; then
+            note="required contexts read failed: $(reason)"
+            break
+          fi
+          judged
+          echo "cannot determine required contexts: $(reason)"
+          exit 4
+        fi
         judged
         printf '%s\n' "$rows"
         [ -z "$conflict" ] || echo "$conflict; the merge path must resolve it"
         exit 0
       fi
     fi
-  fi
+    break
+  done
   if [ -n "$conflict" ] && [ -n "$missing" ]; then
     judged
     echo "$conflict; CI will not start"

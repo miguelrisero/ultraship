@@ -9,14 +9,18 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 WATCH = ROOT / 'plugins/ship/skills/ship/scripts/watch-checks.sh'
-# Each call takes the next queued answer for its subcommand; the last answer repeats.
+# Each call takes the next queued answer for its subcommand; the last answer repeats. A call that skips the caches
+# logs PR_STATE_SOURCE=github and takes its answer from the `<subcommand>.github` queue when the test gives one.
 FAKE_READER = '''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
 folder = Path(os.environ['FAKE_READER'])
+live = os.environ.get('PR_STATE_SOURCE') == 'github'
 with open(folder / 'calls', 'a') as calls:
-    calls.write(' '.join(sys.argv[1:]) + '\\n')
+    calls.write(('PR_STATE_SOURCE=github ' if live else '') + ' '.join(sys.argv[1:]) + '\\n')
 queue = folder / sys.argv[1]
+if live and (folder / (sys.argv[1] + '.github')).exists():
+    queue = folder / (sys.argv[1] + '.github')
 answers = json.loads(queue.read_text())
 answer = answers.pop(0) if len(answers) > 1 else answers[0]
 queue.write_text(json.dumps(answers))
@@ -86,7 +90,7 @@ def required(*names):
 
 
 class WatchChecksTests(unittest.TestCase):
-    def watch(self, snapshots, listed=(required('build'),), start='0', timeout='0', reset=''):
+    def watch(self, snapshots, listed=(required('build'),), start='0', timeout='0', reset='', fresh=None):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             reader = folder / 'pr_state'
@@ -101,9 +105,12 @@ class WatchChecksTests(unittest.TestCase):
             gh.chmod(0o755)
             (folder / 'snapshot').write_text(json.dumps(list(snapshots)))
             (folder / 'required').write_text(json.dumps(list(listed)))
-            env = {**os.environ, 'PATH': f'{folder}{os.pathsep}{os.environ["PATH"]}', 'PR_STATE_CMD': str(reader),
-                   'FAKE_READER': str(folder), 'FAKE_RESET': reset,
-                   'XDG_STATE_HOME': str(folder / 'state')}
+            if fresh is not None:
+                (folder / 'required.github').write_text(json.dumps(list(fresh)))
+            env = {key: value for key, value in os.environ.items() if key != 'PR_STATE_SOURCE'}
+            env.update({'PATH': f'{folder}{os.pathsep}{os.environ["PATH"]}', 'PR_STATE_CMD': str(reader),
+                        'FAKE_READER': str(folder), 'FAKE_RESET': reset,
+                        'XDG_STATE_HOME': str(folder / 'state')})
             result = subprocess.run(['bash', str(WATCH), '7349', start, timeout],
                                     env=env, capture_output=True, text=True, timeout=20)
             calls = folder / 'calls'
@@ -126,7 +133,11 @@ class WatchChecksTests(unittest.TestCase):
         self.assertEqual(result.stdout, 'head abc123\npass\tbuild\turl\npass\trules-only\turl\n')
 
     def test_one_poll_reads_one_snapshot_and_the_required_list_once_per_run(self):
+        # A pass adds one required-list read past the cache; a run that ends otherwise reads the list once.
+        fresh = 'PR_STATE_SOURCE=github required example/repo main'
         result = self.watch([snapshot([check('pass', 'build')])])
+        self.assertEqual(result.calls, ['snapshot 7349', 'required example/repo main', fresh])
+        result = self.watch([snapshot([check('pending', 'build')])])
         self.assertEqual(result.calls, ['snapshot 7349', 'required example/repo main'])
         before = int(time.time())
         result = self.watch([snapshot([check('pending', 'build')]), snapshot([check('pass', 'build')])],
@@ -136,7 +147,7 @@ class WatchChecksTests(unittest.TestCase):
         self.assertEqual(result.calls[:2], ['snapshot 7349', 'required example/repo main'])
         self.assertRegex(result.calls[2], r'^snapshot 7349 --cache-since [0-9]+$')
         self.assertLessEqual(abs(int(result.calls[2].split()[-1]) - before), 5)
-        self.assertEqual(len(result.calls), 3)
+        self.assertEqual(result.calls[3:], [fresh])
 
     def test_same_named_jobs_of_two_workflows_both_count(self):
         # The real pr_state.py keeps one report per workflow, so the failing job of the second workflow decides.
@@ -299,7 +310,9 @@ class WatchChecksTests(unittest.TestCase):
         quiet = snapshot([check('pass', 'build')], draft=False)
         result = self.watch([quiet], listed, start='600', timeout='600')
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
-        self.assertEqual(result.sleeps, [300, 300])
+        # Two polls wait one interval each. A read that crosses a second boundary takes that second off the last.
+        self.assertEqual(len(result.sleeps), 2, result.sleeps)
+        self.assertTrue(all(abs(pause - 300) <= 1 for pause in result.sleeps), result.sleeps)
         lines = result.stdout.splitlines()
         self.assertIn('pending\tci-gate\t', lines)
         self.assertIn('queue-only, not awaited: Merge Queue Gate', lines)
@@ -339,6 +352,58 @@ class WatchChecksTests(unittest.TestCase):
                 self.assertEqual(result.returncode, code, result.stdout + result.stderr)
                 self.assertIn(row, result.stdout.splitlines())
                 self.assertNotIn('queue-only', result.stdout)
+
+    def test_a_pass_on_a_cached_required_list_waits_for_a_newly_required_context(self):
+        # The cached list predates the protection change that requires ci-gate, and nothing reports ci-gate or the
+        # queue gate yet. Only the list read past the cache names ci-gate.
+        green = snapshot([check('pass', 'build')], draft=False)
+        cached = [required('build', 'Merge Queue Gate')]
+        fresh = [required('build', 'Merge Queue Gate', 'ci-gate')]
+        lists = ['required example/repo main', 'PR_STATE_SOURCE=github required example/repo main']
+        result = self.watch([green], cached, fresh=fresh)
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines[:-1], ['head abc123', 'pass\tbuild\turl', 'pending\tci-gate\t',
+                                      'queue-only, not awaited: Merge Queue Gate'])
+        self.assertRegex(lines[-1], r'^checks still pending after [0-9]+s$')
+        self.assertEqual(result.calls, ['snapshot 7349', *lists])
+        # A longer wait keeps the fresh list: a later report of ci-gate decides, with no further required read.
+        for late, code in ((green, 3), (snapshot([check('pass', 'build'), check('pass', 'ci-gate')], draft=False), 0),
+                           (snapshot([check('pass', 'build'), check('fail', 'ci-gate')], draft=False), 1)):
+            with self.subTest(code=code):
+                result = self.watch([green, late], cached, start='600', timeout='600', fresh=fresh)
+                self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                self.assertEqual([call for call in result.calls if 'required' in call], lists)
+        # No new run starts on a conflicting PR, so the newly required context never reports.
+        conflicted = snapshot([check('pass', 'build')], draft=False, mergeable='CONFLICTING', state='DIRTY')
+        result = self.watch([conflicted], cached, start='600', timeout='600', fresh=fresh)
+        self.assertEqual(result.returncode, 5, result.stdout + result.stderr)
+        self.assertIn('branch conflicts with main; CI will not start', result.stdout)
+
+    def test_a_pass_stands_when_the_fresh_required_list_matches_the_cache(self):
+        listed = [required('build', 'Merge Queue Gate')]
+        result = self.watch([snapshot([check('pass', 'build')], draft=False)], listed, fresh=listed)
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, 'head abc123\npass\tbuild\turl\nqueue-only, not awaited: Merge Queue Gate\n')
+        self.assertEqual(result.calls, ['snapshot 7349', 'required example/repo main',
+                                        'PR_STATE_SOURCE=github required example/repo main'])
+
+    def test_a_failed_fresh_required_read_never_passes(self):
+        green = [snapshot([check('pass', 'build')], draft=False)]
+        outage = {'exit': 75, 'err': 'pr_state.py: gh: Server Error (HTTP 502)\n'}
+        result = self.watch(green, fresh=[outage])
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertRegex(lines[-2], r'^checks still pending after [0-9]+s$')
+        self.assertEqual(lines[-1], 'required contexts read failed: gh: Server Error (HTTP 502)')
+        # The next poll that passes reads the list past the cache again.
+        result = self.watch(green, start='600', timeout='600', fresh=[outage, required('build')])
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(sum(call.startswith('PR_STATE_SOURCE=github required') for call in result.calls), 2)
+        hard = {'exit': 4, 'err': 'pr_state.py: HTTP 401: Bad credentials\n'}
+        result = self.watch(green, start='600', timeout='600', fresh=[hard])
+        self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, 'head abc123\ncannot determine required contexts: HTTP 401: Bad credentials\n')
 
     def test_a_lone_required_context_with_no_report_is_no_check_started(self):
         # With no other required report, a context with no report fails closed as no check started.
