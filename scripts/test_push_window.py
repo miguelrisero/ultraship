@@ -1,4 +1,5 @@
-"""push_window.py voids a push word when main gains an Alembic head or changes a PR file after the word.
+"""push_window.py voids a push word when main's history since the word gains a migration, changes an Alembic
+configuration or head, or touches a PR file.
 
 Each test builds real local repositories: a seed repository that owns main, a bare origin, and a lane clone on a
 feature branch. Main advances when the bare origin fetches the seed's main, so no test needs a network.
@@ -7,6 +8,8 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import shlex
+import shutil
 import stat
 import subprocess
 import sys
@@ -92,9 +95,9 @@ class PushWindowTest(unittest.TestCase):
     def main_sha(self):
         return self.git(self.origin, 'rev-parse', 'refs/heads/main')
 
-    def run_window(self, command, worktree=None, record_file=None):
+    def run_window(self, command, worktree=None, record_file=None, env=None):
         return subprocess.run([sys.executable, '-I', str(SCRIPT), command, str(worktree or self.lane),
-                               str(record_file or self.record_file)], env=self.env, stdin=subprocess.DEVNULL,
+                               str(record_file or self.record_file)], env=env or self.env, stdin=subprocess.DEVNULL,
                               capture_output=True, text=True, timeout=300, check=False)
 
     def recorded(self):
@@ -128,8 +131,10 @@ class PushWindowTest(unittest.TestCase):
         new = self.advance_main({f'{VERSIONS}/0003_orders.py': migration('0003', '0002')})
         result = self.run_window('check')
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(result.stdout.splitlines(),
-                         [f"push word void: main's Alembic heads changed from 0002 to 0003 (main {old}..{new})"])
+        self.assertEqual(result.stdout.splitlines(), [
+            f'push word void: main gained migration files since the word: {VERSIONS}/0003_orders.py '
+            f'(main {old}..{new})',
+            f"push word void: main's Alembic heads changed from 0002 to 0003 (main {old}..{new})"])
 
     def test_pr_file_change_on_main_voids_the_word(self):
         old = self.recorded()
@@ -146,6 +151,8 @@ class PushWindowTest(unittest.TestCase):
         result = self.run_window('check')
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(result.stdout.splitlines(), [
+            f'push word void: main gained migration files since the word: {VERSIONS}/0003_orders.py '
+            f'(main {old}..{new})',
             f"push word void: main's Alembic heads changed from 0002 to 0003 (main {old}..{new})",
             f'push word void: main changed PR files since the word: app/feature.py, app/models.py '
             f'(main {old}..{new})'])
@@ -165,8 +172,10 @@ class PushWindowTest(unittest.TestCase):
         new = self.advance_main({f'{VERSIONS}/0004_merge.py': migration('0004', ('0003a', '0003b'))})
         result = self.run_window('check')
         self.assertEqual(result.returncode, 1, result.stderr)
-        self.assertEqual(result.stdout.splitlines(),
-                         [f"push word void: main's Alembic heads changed from 0003a,0003b to 0004 (main {old}..{new})"])
+        self.assertEqual(result.stdout.splitlines(), [
+            f'push word void: main gained migration files since the word: {VERSIONS}/0004_merge.py '
+            f'(main {old}..{new})',
+            f"push word void: main's Alembic heads changed from 0003a,0003b to 0004 (main {old}..{new})"])
 
     def test_existing_record_file_is_refused(self):
         self.record_file.write_text('keep\n')
@@ -251,10 +260,103 @@ class PushWindowTest(unittest.TestCase):
                 self.assertEqual((result.returncode, result.stdout, result.stderr),
                                  (2, '', 'usage: push_window.py record|check <worktree> <record-file>\n'))
 
+    def test_migration_added_then_removed_on_main_voids_the_word(self):
+        old = self.recorded()
+        self.advance_main({f'{VERSIONS}/0003_orders.py': migration('0003', '0002')})
+        new = self.advance_main(remove=[f'{VERSIONS}/0003_orders.py'])
+        result = self.run_window('check')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            f'push word void: main gained migration files since the word: {VERSIONS}/0003_orders.py '
+            f'(main {old}..{new})'])
+
+    def test_pr_file_changed_then_restored_on_main_voids_the_word(self):
+        old = self.recorded()
+        self.advance_main({'app/models.py': 'MODELS = 3\n'})
+        new = self.advance_main({'app/models.py': 'MODELS = 1\n'})
+        result = self.run_window('check')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.splitlines(),
+                         [f'push word void: main changed PR files since the word: app/models.py (main {old}..{new})'])
+
+    def test_recorded_pr_file_the_lane_dropped_still_voids_the_word(self):
+        old = self.recorded()
+        new = self.advance_main({'app/models.py': 'MODELS = 3\n'})
+        self.commit(self.lane, {'app/models.py': 'MODELS = 1\n'})
+        result = self.run_window('check')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.splitlines(),
+                         [f'push word void: main changed PR files since the word: app/models.py (main {old}..{new})'])
+
+    def test_second_alembic_config_reusing_the_head_id_voids_the_word(self):
+        old = self.recorded()
+        new = self.advance_main({'other/alembic.ini': '[alembic]\nscript_location = %(here)s/migrations\n',
+                                 'other/migrations/versions/0001_other.py': migration('0002', None)})
+        result = self.run_window('check')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            'push word void: main gained migration files since the word: other/migrations/versions/0001_other.py '
+            f'(main {old}..{new})',
+            f"push word void: main's Alembic configurations changed: added other/alembic.ini [alembic] "
+            f'(main {old}..{new})'])
+
+    def test_heads_line_names_the_configuration_when_there_are_several(self):
+        self.advance_main({'other/alembic.ini': '[alembic]\nscript_location = %(here)s/migrations\n',
+                           'other/migrations/versions/0001_other.py': migration('a1', None)})
+        old = self.recorded()
+        new = self.advance_main({'other/migrations/versions/0002_other.py': migration('a2', 'a1')})
+        result = self.run_window('check')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            'push word void: main gained migration files since the word: other/migrations/versions/0002_other.py '
+            f'(main {old}..{new})',
+            f"push word void: main's Alembic heads changed in other/alembic.ini [alembic] from a1 to a2 "
+            f'(main {old}..{new})'])
+
+    def test_invalid_script_location_with_version_locations_exits_2(self):
+        sha = self.advance_main({INI: '[alembic]\nscript_location = %(missing)s/migrations/postgresql\n'
+                                      'version_locations = %(here)s/migrations/postgresql/versions\n'})
+        result = self.run_window('record')
+        self.assertEqual((result.returncode, result.stdout), (2, ''))
+        self.assertTrue(result.stderr.startswith(f'push window: cannot parse {INI} at {sha}: '), result.stderr)
+        self.assertIn("'missing'", result.stderr)
+        self.assertFalse(self.record_file.exists())
+
+    def test_rewritten_main_without_the_recorded_main_voids_the_word(self):
+        self.advance_main({'docs/a.md': 'a\n'})
+        old = self.recorded()
+        self.git(self.seed, 'reset', '-q', '--hard', 'HEAD~1')
+        new = self.advance_main({'docs/b.md': 'b\n'})
+        result = self.run_window('check')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            f"push word void: main's history does not contain the recorded main {old} (main {old}..{new})"])
+
+    def test_fetch_reads_only_origin_main_without_tags_or_submodules(self):
+        real = shutil.which('git', path=self.env['PATH'])
+        self.assertIsNotNone(real)
+        bin_folder = self.tmp / 'bin'
+        bin_folder.mkdir()
+        log = self.tmp / 'git-argv.log'
+        fake = bin_folder / 'git'
+        fake.write_text("#!/bin/sh\nprintf '%s\\0' \"$@\" >> \"$GIT_ARGV_LOG\"\nprintf '\\n' >> \"$GIT_ARGV_LOG\"\n"
+                        f'exec {shlex.quote(real)} "$@"\n')
+        fake.chmod(0o755)
+        env = dict(self.env, PATH=f'{bin_folder}{os.pathsep}{self.env["PATH"]}', GIT_ARGV_LOG=str(log))
+        self.assertEqual(self.run_window('record', env=env).returncode, 0)
+        self.advance_main({'README.md': 'new readme\n'})
+        self.assertEqual(self.run_window('check', env=env).returncode, 0)
+        calls = [line.split('\0')[:-1] for line in log.read_text().splitlines()]
+        fetch = ['-C', os.path.realpath(self.lane), '--no-replace-objects', '-c', 'submodule.recurse=false', 'fetch',
+                 '--quiet', '--no-tags', '--no-auto-gc', '--no-recurse-submodules', 'origin',
+                 '+refs/heads/main:refs/remotes/origin/main']
+        self.assertEqual([argv for argv in calls if 'fetch' in argv], [fetch, fetch])
+
 
 class AlembicConfigTest(unittest.TestCase):
     def folders(self, body, ini=INI):
-        return push_window.version_folders(ini, ('[alembic]\n' + body).encode(), SHA)
+        sections = push_window.version_folders(ini, ('[alembic]\n' + body).encode(), SHA)
+        return [folder for folders in sections.values() for folder in folders]
 
     def refusal(self, body, ini=INI):
         with self.assertRaises(push_window.Refusal) as caught:
