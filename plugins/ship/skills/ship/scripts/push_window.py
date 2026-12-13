@@ -36,8 +36,11 @@ Exit 2: a usage error, an unreadable record or another worktree's record, a reco
 failure, a commit without an `alembic.ini`, a script location that is not a folder, a version folder with zero
 migration files, or an unparseable config or migration.
 The reason goes to stderr. A Git failure prints only the subcommand and the exit code, because Git's output can quote
-a remote URL with its credentials. Each other printed line shows `<url>` in place of each URL, also an scp-like
-`user@host:path`. The script changes nothing in the repository except what the fetch updates.
+a remote URL with its credentials. A config or migration that cannot be parsed prints only its path, the commit, the
+exception type and the line numbers the exception carries, because a parser's text can quote the file and the file can
+hold credentials; a config refusal names an option, never its value. Each other printed line shows `<url>` in place
+of each URL, also an scp-like `user@host:path`. The script changes nothing in the repository except what the fetch
+updates.
 """
 import ast
 from collections import namedtuple
@@ -70,7 +73,7 @@ LEGACY_SPLIT = re.compile(r', *| +')
 MIGRATION_NAME = re.compile(r'(?!\.#|__init__).*\.py')
 SHA = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 FILE_MODES = ('100644', '100755')
-# A URL in a repository path or a config parse reason can carry credentials in its user information, path or query.
+# A URL in a repository path can carry credentials in its user information, path or query.
 # Printed text drops the user information, then shows `<url>` in place of each URL and each scp-like `user@host:path`.
 URL_USERINFO = re.compile(r'(://)[^/@\s]+@')
 URL = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*://\S+')
@@ -234,15 +237,33 @@ def one_line(error):
     return ' '.join(str(error).split())
 
 
-def repository_path(ini, sha, value):
-    """Resolve one configured folder to a path relative to the repository root."""
+def parse_failure(error):
+    """Name the exception type and the line numbers it carries, without its text.
+
+    A parser's text can quote the file, and a file that a commit holds can carry credentials.
+    """
+    lineno = getattr(error, 'lineno', None)
+    # A `configparser.ParsingError` lists each bad line as (line number, line).
+    numbers = [lineno] if lineno else [entry[0] for entry in getattr(error, 'errors', None) or ()
+                                       if isinstance(entry, tuple) and entry]
+    lines = sorted({number for number in numbers if type(number) is int and number > 0})
+    if not lines:
+        return type(error).__name__
+    return f'{type(error).__name__} at line{"s" if len(lines) > 1 else ""} {", ".join(map(str, lines))}'
+
+
+def repository_path(ini, sha, option, value):
+    """Resolve one folder that the option configures to a path relative to the repository root.
+
+    A refusal names the option, never the value, which can carry credentials.
+    """
     if not value.startswith('/') and ':' in value:
-        raise Refusal(f'cannot parse {ini} at {sha}: package resource {value!r}')
+        raise Refusal(f'cannot parse {ini} at {sha}: {option} names a package resource')
     full = posixpath.normpath(posixpath.join(ROOT, posixpath.dirname(ini), value))
     if full == ROOT:
         return ''
     if not full.startswith(ROOT + '/'):
-        raise Refusal(f'cannot parse {ini} at {sha}: {value!r} is outside the repository')
+        raise Refusal(f'cannot parse {ini} at {sha}: {option} names a folder outside the repository')
     return full[len(ROOT) + 1:]
 
 
@@ -261,8 +282,8 @@ def version_folders(ini, content, sha):
         for section in scripted:
             # Alembic loads the script location in every case, so it resolves and must stay in the repository even
             # when `version_locations` names the version folders.
-            default = repository_path(ini, sha, posixpath.join(parser.get(section, 'script_location').strip(),
-                                                               'versions'))
+            default = repository_path(ini, sha, 'script_location',
+                                      posixpath.join(parser.get(section, 'script_location').strip(), 'versions'))
             locations = parser.get(section, 'version_locations', fallback='').strip()
             if locations:
                 option = next((name for name in ('path_separator', 'version_path_separator')
@@ -272,17 +293,18 @@ def version_folders(ini, content, sha):
                 else:
                     separator = parser.get(section, option).strip()
                     if separator not in SEPARATORS:
-                        raise Refusal(f'cannot parse {ini} at {sha}: unknown {option} {separator!r}')
+                        raise Refusal(f'cannot parse {ini} at {sha}: {option} names an unknown separator')
                     values = locations.split(SEPARATORS[separator])
-                folders = [repository_path(ini, sha, value.strip()) for value in values if value.strip()]
+                folders = [repository_path(ini, sha, 'version_locations', value.strip())
+                           for value in values if value.strip()]
             else:
                 folders = [default]
             if not folders:
-                raise Refusal(f'cannot parse {ini} at {sha}: no version folder in [{section}]')
+                raise Refusal(f'cannot parse {ini} at {sha}: version_locations names no folder')
             recursive = parser.get(section, 'recursive_version_locations', fallback='false').strip() == 'true'
             sections[section] = Section(posixpath.dirname(default), [(folder, recursive) for folder in folders])
     except (UnicodeDecodeError, configparser.Error) as error:
-        raise Refusal(f'cannot parse {ini} at {sha}: {one_line(error)}') from None
+        raise Refusal(f'cannot parse {ini} at {sha}: {parse_failure(error)}') from None
     return sections
 
 
@@ -312,9 +334,7 @@ def migration_entry(path, content, sha):
     try:
         tree = ast.parse(content, filename=path)
     except (SyntaxError, ValueError, RecursionError) as error:
-        where = f' (line {error.lineno})' if getattr(error, 'lineno', None) else ''
-        raise Refusal(f'unparseable migration {path} at {sha}: {one_line(getattr(error, "msg", error))}{where}') \
-            from None
+        raise Refusal(f'unparseable migration {path} at {sha}: {parse_failure(error)}') from None
     nodes = {}
     for statement in tree.body:
         if isinstance(statement, ast.Assign):

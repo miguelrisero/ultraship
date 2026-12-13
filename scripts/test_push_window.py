@@ -325,10 +325,38 @@ class PushWindowTest(unittest.TestCase):
         sha = self.advance_main({INI: '[alembic]\nscript_location = %(missing)s/migrations/postgresql\n'
                                       'version_locations = %(here)s/migrations/postgresql/versions\n'})
         result = self.run_window('record')
-        self.assertEqual((result.returncode, result.stdout), (2, ''))
-        self.assertTrue(result.stderr.startswith(f'push window: cannot parse {INI} at {sha}: '), result.stderr)
-        self.assertIn("'missing'", result.stderr)
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (2, '', f'push window: cannot parse {INI} at {sha}: InterpolationMissingOptionError\n'))
         self.assertFalse(self.record_file.exists())
+
+    def test_unparseable_config_prints_no_config_text(self):
+        # The parser quotes the line without a section header, and the space in the URL ends its redaction.
+        self.recorded()
+        sha = self.advance_main({INI: 'sqlalchemy.url = postgresql://db.example/my db?password=SYNTHETIC_SECRET\n'
+                                      + ALEMBIC_INI})
+        fresh = self.tmp / 'run' / 'fresh.json'
+        for command, record_file in (('check', self.record_file), ('record', fresh)):
+            with self.subTest(command=command):
+                result = self.run_window(command, record_file=record_file)
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (2, '', f'push window: cannot parse {INI} at {sha}: MissingSectionHeaderError at '
+                                         'line 1\n'))
+                self.assertNotIn('SYNTHETIC_SECRET', result.stdout + result.stderr)
+        self.assertFalse(fresh.exists())
+
+    def test_unparseable_migration_prints_no_migration_text(self):
+        self.recorded()
+        sha = self.advance_main({f'{VERSIONS}/0003_broken.py': "revision = '0003'\ndown_revision = '0002'\n"
+                                 "URL = 'postgresql://db.example/my db?password=SYNTHETIC_SECRET\n"})
+        fresh = self.tmp / 'run' / 'fresh.json'
+        for command, record_file in (('check', self.record_file), ('record', fresh)):
+            with self.subTest(command=command):
+                result = self.run_window(command, record_file=record_file)
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (2, '', f'push window: unparseable migration {VERSIONS}/0003_broken.py at {sha}: '
+                                         'SyntaxError at line 3\n'))
+                self.assertNotIn('SYNTHETIC_SECRET', result.stdout + result.stderr)
+        self.assertFalse(fresh.exists())
 
     def test_rewritten_main_without_the_recorded_main_voids_the_word(self):
         self.advance_main({'docs/a.md': 'a\n'})
@@ -608,19 +636,41 @@ class AlembicConfigTest(unittest.TestCase):
         self.assertFalse(push_window.in_folder('alembic/versions/__pycache__/0001.py', 'alembic/versions', True))
 
     def test_unusable_configs_are_refused(self):
+        outside = 'script_location names a folder outside the repository'
         cases = {'script_location = alembic\nversion_locations = a b\npath_separator = pipe\n':
-                 "unknown path_separator 'pipe'",
-                 'script_location = myapp:migrations\n': "package resource 'myapp:migrations/versions'",
-                 'script_location = %(here)s/../../../outside\n': 'is outside the repository',
-                 'script_location = /srv/app/migrations\n': 'is outside the repository',
-                 'script_location = %(missing)s/migrations\n': 'cannot parse',
+                 'path_separator names an unknown separator',
+                 'script_location = myapp:migrations\n': 'script_location names a package resource',
+                 'script_location = %(here)s/../../../outside\n': outside,
+                 'script_location = /srv/app/migrations\n': outside,
+                 'script_location = %(missing)s/migrations\n': 'InterpolationMissingOptionError',
                  'version_locations = a\n': 'no script_location',
-                 'script_location\n': 'cannot parse'}
+                 'script_location\n': 'ParsingError at line 2'}
         for body, reason in cases.items():
             with self.subTest(body=body):
-                message = self.refusal(body)
-                self.assertTrue(message.startswith(f'cannot parse {INI} at {SHA}: '), message)
-                self.assertIn(reason, message)
+                self.assertEqual(self.refusal(body), f'cannot parse {INI} at {SHA}: {reason}')
+
+    def test_config_refusals_print_no_config_text(self):
+        cases = {b'sqlalchemy.url = postgresql://db.example/my db?password=SYNTHETIC_SECRET\n[alembic]\n'
+                 b'script_location = alembic\n': 'MissingSectionHeaderError at line 1',
+                 b'[alembic]\nscript_location = alembic\nSYNTHETIC_SECRET\npassword SYNTHETIC_SECRET\n':
+                 'ParsingError at lines 3, 4',
+                 b'[alembic]\nscript_location = alembic\nscript_location = SYNTHETIC_SECRET\n':
+                 'DuplicateOptionError at line 3',
+                 b'[alembic]\nscript_location = %SYNTHETIC_SECRET\n': 'InterpolationSyntaxError',
+                 b'[alembic]\nscript_location = \xffSYNTHETIC_SECRET\n': 'UnicodeDecodeError',
+                 b'[alembic]\nscript_location = alembic\nversion_locations = a:SYNTHETIC_SECRET\n':
+                 'version_locations names a package resource',
+                 b'[alembic]\nscript_location = alembic\nversion_locations = /SYNTHETIC_SECRET\n':
+                 'version_locations names a folder outside the repository',
+                 b'[alembic]\nscript_location = alembic\nversion_locations = a\npath_separator = SYNTHETIC_SECRET\n':
+                 'path_separator names an unknown separator',
+                 b'[SYNTHETIC_SECRET]\nscript_location = alembic\nversion_locations = ,\n':
+                 'version_locations names no folder'}
+        for content, reason in cases.items():
+            with self.subTest(content=content):
+                with self.assertRaises(push_window.Refusal) as caught:
+                    push_window.version_folders(INI, content, SHA)
+                self.assertEqual(str(caught.exception), f'cannot parse {INI} at {SHA}: {reason}')
 
 
 class MigrationEntryTest(unittest.TestCase):
@@ -639,8 +689,8 @@ class MigrationEntryTest(unittest.TestCase):
                  "revision = 'b'\ndown_revision = 3\n": 'down_revision is not a string',
                  "revision = ('b',)\ndown_revision = 'a'\n": 'revision is not a string',
                  "revision = 'b'\ndown_revision = PARENT\n": 'down_revision is not a literal',
-                 "def f(:\n": 'line 1',
-                 "revision = 'b'\x00\n": ''}
+                 "def f(:\n": 'SyntaxError at line 1',
+                 "revision = 'b'\x00\n": 'SyntaxError'}
         for source, reason in cases.items():
             with self.subTest(source=source):
                 with self.assertRaises(push_window.Refusal) as caught:
@@ -648,6 +698,17 @@ class MigrationEntryTest(unittest.TestCase):
                 message = str(caught.exception)
                 self.assertTrue(message.startswith(f'unparseable migration versions/x.py at {SHA}: '), message)
                 self.assertIn(reason, message)
+
+    def test_migration_refusals_print_no_migration_text(self):
+        # The unknown encoding error quotes the coding line, and Python gives it line 0.
+        cases = {b"# -*- coding: SYNTHETIC_SECRET -*-\nrevision = 'b'\n": 'SyntaxError',
+                 b"revision = 'b'\ndown_revision = 'a'\nURL = 'SYNTHETIC_SECRET\n": 'SyntaxError at line 3',
+                 b"revision = '\xffSYNTHETIC_SECRET'\n": 'SyntaxError at line 1'}
+        for content, reason in cases.items():
+            with self.subTest(content=content):
+                with self.assertRaises(push_window.Refusal) as caught:
+                    push_window.migration_entry('versions/x.py', content, SHA)
+                self.assertEqual(str(caught.exception), f'unparseable migration versions/x.py at {SHA}: {reason}')
 
     def test_heads_ignore_init_and_lock_files(self):
         for name in ('__init__.py', '.#0001.py', 'notes.txt', 'module.pyc'):
