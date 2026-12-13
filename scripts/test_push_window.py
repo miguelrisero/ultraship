@@ -1,5 +1,5 @@
-"""push_window.py voids a push word when main's history since the word gains a migration, changes an Alembic
-configuration or head, or touches a PR file.
+"""push_window.py voids a push word when a commit main gained since the word touches a migration file, an Alembic
+configuration or a PR file, or when main's Alembic heads change.
 
 Each test builds real local repositories: a seed repository that owns main, a bare origin, and a lane clone on a
 feature branch. Main advances when the bare origin fetches the seed's main, so no test needs a network.
@@ -140,7 +140,7 @@ class PushWindowTest(unittest.TestCase):
         result = self.run_window('check')
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(result.stdout.splitlines(), [
-            f'push word void: main gained migration files since the word: {VERSIONS}/0003_orders.py '
+            f'push word void: main changed migration files since the word: {VERSIONS}/0003_orders.py '
             f'(main {old}..{new})',
             f"push word void: main's Alembic heads changed from 0002 to 0003 (main {old}..{new})"])
 
@@ -159,7 +159,7 @@ class PushWindowTest(unittest.TestCase):
         result = self.run_window('check')
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(result.stdout.splitlines(), [
-            f'push word void: main gained migration files since the word: {VERSIONS}/0003_orders.py '
+            f'push word void: main changed migration files since the word: {VERSIONS}/0003_orders.py '
             f'(main {old}..{new})',
             f"push word void: main's Alembic heads changed from 0002 to 0003 (main {old}..{new})",
             f'push word void: main changed PR files since the word: app/feature.py, app/models.py '
@@ -181,7 +181,7 @@ class PushWindowTest(unittest.TestCase):
         result = self.run_window('check')
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(result.stdout.splitlines(), [
-            f'push word void: main gained migration files since the word: {VERSIONS}/0004_merge.py '
+            f'push word void: main changed migration files since the word: {VERSIONS}/0004_merge.py '
             f'(main {old}..{new})',
             f"push word void: main's Alembic heads changed from 0003a,0003b to 0004 (main {old}..{new})"])
 
@@ -275,7 +275,7 @@ class PushWindowTest(unittest.TestCase):
         result = self.run_window('check')
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(result.stdout.splitlines(), [
-            f'push word void: main gained migration files since the word: {VERSIONS}/0003_orders.py '
+            f'push word void: main changed migration files since the word: {VERSIONS}/0003_orders.py '
             f'(main {old}..{new})'])
 
     def test_pr_file_changed_then_restored_on_main_voids_the_word(self):
@@ -303,7 +303,7 @@ class PushWindowTest(unittest.TestCase):
         result = self.run_window('check')
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(result.stdout.splitlines(), [
-            'push word void: main gained migration files since the word: other/migrations/versions/0001_other.py '
+            'push word void: main changed migration files since the word: other/migrations/versions/0001_other.py '
             f'(main {old}..{new})',
             'push word void: main changed Alembic configuration since the word: other/alembic.ini '
             f'(main {old}..{new})'])
@@ -316,7 +316,7 @@ class PushWindowTest(unittest.TestCase):
         result = self.run_window('check')
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(result.stdout.splitlines(), [
-            'push word void: main gained migration files since the word: other/migrations/versions/0002_other.py '
+            'push word void: main changed migration files since the word: other/migrations/versions/0002_other.py '
             f'(main {old}..{new})',
             f"push word void: main's Alembic heads changed in other/alembic.ini [alembic] from a1 to a2 "
             f'(main {old}..{new})'])
@@ -358,8 +358,88 @@ class PushWindowTest(unittest.TestCase):
         self.assertEqual(self.git(self.seed, 'rev-parse', f'{new}^1', f'{new}^2').split(), [side, restored])
         result = self.run_window('check')
         self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.splitlines(),
+                         [f'push word void: main changed PR files since the word: app/models.py (main {old}..{new})'])
+
+    def test_foxtrot_merge_from_the_recorded_main_voids_the_word(self):
+        old = self.recorded()
+        # A branch from the recorded main merges main's later history as its second parent: main changes a PR file
+        # and restores it. Main fast-forwards to the merge, so the recorded main stays on its first-parent chain.
+        self.git(self.seed, 'switch', '-q', '-c', 'side', old)
+        side = self.commit(self.seed, {'docs/side.md': 'side\n'})
+        self.git(self.seed, 'switch', '-q', 'main')
+        self.commit(self.seed, {'app/models.py': 'MODELS = 3\n'})
+        restored = self.commit(self.seed, {'app/models.py': 'MODELS = 1\n'})
+        self.git(self.seed, 'switch', '-q', 'side')
+        self.git(self.seed, 'merge', '-q', '--no-ff', '--no-edit', 'main')
+        self.git(self.seed, 'switch', '-q', 'main')
+        self.git(self.seed, 'merge', '-q', '--ff-only', 'side')
+        self.publish_main()
+        new = self.main_sha()
+        self.assertEqual(self.git(self.seed, 'rev-parse', f'{new}^1', f'{new}^2').split(), [side, restored])
+        self.assertEqual(self.git(self.seed, 'rev-parse', f'{side}^1'), old)
+        result = self.run_window('check')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.splitlines(),
+                         [f'push word void: main changed PR files since the word: app/models.py (main {old}..{new})'])
+
+    def test_migration_revision_edited_then_restored_voids_the_word(self):
+        old = self.recorded()
+        self.advance_main({f'{VERSIONS}/0002_users.py': migration('0003', '0001')})
+        new = self.advance_main({f'{VERSIONS}/0002_users.py': migration('0002', '0001')})
+        result = self.run_window('check')
+        self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(result.stdout.splitlines(), [
-            f"push word void: the recorded main {old} is not on main's first-parent history (main {old}..{new})"])
+            f'push word void: main changed migration files since the word: {VERSIONS}/0002_users.py '
+            f'(main {old}..{new})'])
+
+    def test_side_branch_commit_from_before_the_word_merged_after_it_voids_the_word(self):
+        self.git(self.seed, 'switch', '-q', '-c', 'side')
+        self.commit(self.seed, {'app/models.py': 'MODELS = 3\n'})
+        self.git(self.seed, 'switch', '-q', 'main')
+        self.advance_main({'docs/a.md': 'a\n'})
+        old = self.recorded()
+        self.git(self.seed, 'merge', '-q', '--no-ff', '--no-edit', 'side')
+        self.publish_main()
+        new = self.main_sha()
+        result = self.run_window('check')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.splitlines(),
+                         [f'push word void: main changed PR files since the word: app/models.py (main {old}..{new})'])
+
+    def test_unrelated_merge_passes(self):
+        self.advance_main({'docs/guide.md': 'one\ntwo\nthree\nfour\nfive\n'})
+        self.git(self.seed, 'switch', '-q', '-c', 'side')
+        self.commit(self.seed, {'docs/guide.md': 'ONE\ntwo\nthree\nfour\nfive\n', 'docs/side.md': 'side\n'})
+        self.git(self.seed, 'switch', '-q', 'main')
+        old = self.recorded()
+        self.commit(self.seed, {'docs/guide.md': 'one\ntwo\nthree\nfour\nFIVE\n', 'README.md': 'new readme\n'})
+        self.git(self.seed, 'merge', '-q', '--no-ff', '--no-edit', 'side')
+        self.publish_main()
+        new = self.main_sha()
+        self.assertEqual(self.git(self.seed, 'show', f'{new}:docs/guide.md'), 'ONE\ntwo\nthree\nfour\nFIVE')
+        result = self.run_window('check')
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (0, f'push window: main moved {old}..{new}; no Alembic head or PR file change\n', ''))
+
+    def test_merge_that_takes_a_pr_file_from_before_the_word_voids_the_word(self):
+        # A branch keeps the PR file from before main's last change to it, and main's merge takes the branch's file.
+        # The merge matches one parent and no commit since the word changes the file, but main's file differs.
+        self.git(self.seed, 'switch', '-q', '-c', 'side')
+        self.commit(self.seed, {'docs/side.md': 'side\n'})
+        self.git(self.seed, 'switch', '-q', 'main')
+        self.advance_main({'app/models.py': 'MODELS = 3\n'})
+        old = self.recorded()
+        self.git(self.seed, 'merge', '-q', '--no-ff', '--no-commit', 'side')
+        self.git(self.seed, 'checkout', 'side', '--', 'app/models.py')
+        self.git(self.seed, 'commit', '-q', '-m', 'merge side')
+        self.publish_main()
+        new = self.main_sha()
+        self.assertEqual(self.git(self.seed, 'show', f'{new}:app/models.py'), 'MODELS = 1')
+        result = self.run_window('check')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.splitlines(),
+                         [f'push word void: main changed PR files since the word: app/models.py (main {old}..{new})'])
 
     def test_alembic_section_added_then_removed_on_main_voids_the_word(self):
         old = self.recorded()
@@ -413,6 +493,36 @@ class PushWindowTest(unittest.TestCase):
                  '--quiet', '--no-tags', '--no-auto-gc', '--no-recurse-submodules', 'origin',
                  '+refs/heads/main:refs/remotes/origin/main']
         self.assertEqual([argv for argv in calls if 'fetch' in argv], [fetch, fetch])
+
+    def test_git_error_text_prints_no_url(self):
+        real = shutil.which('git', path=self.env['PATH'])
+        self.assertIsNotNone(real)
+        self.recorded()
+        bin_folder = self.tmp / 'bin'
+        bin_folder.mkdir()
+        fake = bin_folder / 'git'
+        env = dict(self.env, PATH=f'{bin_folder}{os.pathsep}{self.env["PATH"]}')
+        # Each fetch fails with a URL that carries a synthetic credential.
+        errors = {
+            "fatal: unable to access 'https://example.invalid/repo.git?token=SYNTHETIC_SECRET': Could not resolve "
+            'host: example.invalid': "fatal: unable to access '<url> Could not resolve host: example.invalid",
+            "fatal: Authentication failed for 'https://x-access-token:SYNTHETIC_SECRET@example.invalid/repo.git/'":
+            "fatal: Authentication failed for '<url>",
+            "fatal: 'deploy@example.invalid:SYNTHETIC_SECRET/repo.git' does not appear to be a git repository":
+            'fatal: <url> does not appear to be a git repository'}
+        for number, (error, shown) in enumerate(errors.items()):
+            fake.write_text('#!/bin/sh\nfor arg in "$@"; do\n  if [ "$arg" = fetch ]; then\n'
+                            f'    printf "%s\\n" {shlex.quote(error)} >&2\n    exit 128\n  fi\ndone\n'
+                            f'exec {shlex.quote(real)} "$@"\n')
+            fake.chmod(0o755)
+            fresh = self.tmp / 'run' / f'fresh-{number}.json'
+            for command, record_file in (('check', self.record_file), ('record', fresh)):
+                with self.subTest(error=error, command=command):
+                    result = self.run_window(command, record_file=record_file, env=env)
+                    self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                     (2, '', f'push window: git fetch failed: {shown}\n'))
+                    self.assertNotIn('SYNTHETIC_SECRET', result.stderr)
+            self.assertFalse(fresh.exists())
 
 
 class AlembicConfigTest(unittest.TestCase):

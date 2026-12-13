@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Check a coordinator's push word: main's history since the word voids it when main gains a migration or touches a
-PR file.
+"""Check a coordinator's push word: the commits main gained since the word void it when they touch a migration file, an
+Alembic config or a PR file, or when main's Alembic heads change.
 
 Usage:
   push_window.py record <worktree> <record-file>
@@ -11,13 +11,16 @@ Usage:
 (`git diff --name-only <merge-base(origin/main, HEAD)> HEAD`) and the UTC time. An existing record file refuses, so
 each word needs a new record file.
 `check` runs in the push minute. It fetches `origin main` again. When main is unchanged, the window is open. When main
-moved, the word is void if main's history does not contain the recorded main, or if the recorded main is not among
-the newest 5,000 commits of main's first-parent chain. Each commit on that chain is one state of main, so main's
-first-parent commits since the record are every state main had since the word. They void the word when they:
-- add a migration file to a version folder of the recorded or the current main, also when a later commit removes it;
-- add, remove or change a file named `alembic.ini`, also when a later commit restores it;
-- change the heads of a configuration that both SHAs have;
-- touch a file in the recorded or the current PR file list, also when a later commit restores it.
+moved, the word is void if main's history does not contain the recorded main. Otherwise main gained the commits
+`<recorded main>..<main>`: each commit in main's history that is outside the recorded main's history, also a side
+branch's commit from before the word that a merge brought to main after it. The touched paths are the paths that
+each non-merge commit changes, the paths that each merge resolved differently from all its parents, and the paths
+that differ between the recorded and the current main. A path that a commit changes and a later commit restores is
+touched. The word is void when:
+- a touched path is a migration file in a version folder of the recorded or the current main;
+- a touched path is a file named `alembic.ini`;
+- a touched path is in the recorded or the current PR file list;
+- a configuration that both SHAs have has different heads at the two SHAs.
 Each reason prints on its own line.
 
 Alembic configurations (an `alembic.ini` section with a `script_location`) come from the commit's tree, without a
@@ -31,7 +34,8 @@ Exit 0: the window is open. Exit 1: the word is void; the reasons go to stdout.
 Exit 2: a usage error, an unreadable record or another worktree's record, a record that cannot be written, a Git
 failure, a commit without an `alembic.ini`, a script location that is not a folder, a version folder with zero
 migration files, or an unparseable config or migration.
-The reason goes to stderr. The script changes nothing in the repository except what the fetch updates.
+The reason goes to stderr. Each printed line shows `<url>` in place of each URL, also an scp-like `user@host:path`,
+so Git's output prints no credential. The script changes nothing in the repository except what the fetch updates.
 """
 import ast
 from collections import namedtuple
@@ -48,8 +52,6 @@ import sys
 USAGE = 'usage: push_window.py record|check <worktree> <record-file>'
 FETCH_TIMEOUT = 180
 GIT_TIMEOUT = 60
-# The recorded main must be among this many commits of main's first-parent chain.
-FIRST_PARENT_LIMIT = 5000
 # Git reads these to choose the repository, index or objects; only `-C <worktree>` may choose them here.
 REPOSITORY_ENV = frozenset((
     'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
@@ -66,8 +68,11 @@ LEGACY_SPLIT = re.compile(r', *| +')
 MIGRATION_NAME = re.compile(r'(?!\.#|__init__).*\.py')
 SHA = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 FILE_MODES = ('100644', '100755')
-# A URL in Git's error text can carry credentials; the reason keeps only the scheme and host.
+# A URL in Git's output can carry credentials in its user information, path or query. Printed text drops the user
+# information, then shows `<url>` in place of each URL and each scp-like `user@host:path`.
 URL_USERINFO = re.compile(r'(://)[^/@\s]+@')
+URL = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*://\S+')
+SCP_URL = re.compile(r'[^\s@]+@[^\s@:/]+:\S*')
 # One `alembic.ini` section: its script location and its (folder, recursive) version folders.
 Section = namedtuple('Section', 'script folders')
 # One Alembic configuration at one commit: its (folder, recursive) version folders and its sorted heads.
@@ -91,9 +96,19 @@ def run_git(worktree, args, options=(), data=None, timeout=GIT_TIMEOUT):
         raise Refusal(f'cannot run git: {error.strerror}') from None
 
 
+def redact(message):
+    """Return the message with `<url>` in place of each URL; Git's output reaches printed text through it."""
+    return SCP_URL.sub('<url>', URL.sub('<url>', URL_USERINFO.sub(r'\1', message)))
+
+
+def say(message, stream=None):
+    """Print one message to stdout, or to the stream, with each URL redacted."""
+    print(redact(message), file=stream or sys.stdout)
+
+
 def failure(args, result):
     lines = result.stderr.decode('utf-8', 'replace').strip().splitlines()
-    detail = URL_USERINFO.sub(r'\1', lines[-1]) if lines else f'exit {result.returncode}'
+    detail = redact(lines[-1]) if lines else f'exit {result.returncode}'
     return Refusal(f'git {args[0]} failed: {detail}')
 
 
@@ -135,16 +150,6 @@ def contains(top, old, new):
     return result.returncode == 0
 
 
-def on_first_parent_chain(top, old, new):
-    """Return whether commit `old` is among the newest FIRST_PARENT_LIMIT commits of `new`'s first-parent chain.
-
-    A merge can move main onto a commit whose first parent is another branch. Then the recorded main is only in a
-    merged branch's history, and main's states since the word are unknown.
-    """
-    chain = git(top, 'rev-list', '--first-parent', f'--max-count={FIRST_PARENT_LIMIT}', new)
-    return old in text(chain).split()
-
-
 def names(output):
     return {name for name in output.decode('utf-8', 'surrogateescape').split('\0') if name}
 
@@ -158,16 +163,22 @@ def pr_files(top, main, head):
     return sorted(changed_files(top, text(git(top, 'merge-base', main, head)), head))
 
 
-def main_paths(top, old, new, *flags):
-    """Return every path that main's commits from `old` to `new` changed, also when a later commit reverted it.
+def main_paths(top, old, new):
+    """Return every path that the commits main gained from `old` to `new` touch, also when a later commit restores it.
 
-    `old` is on `new`'s first-parent chain, and main's states are those first-parent commits: each push or merge to
-    main adds one. `--first-parent` walks those states, and `--diff-merges=first-parent` lists each merge's paths
-    against the main state it merged into, which is what the merge brought to main. A merged branch's own commits were
-    never main's state, so the walk skips them.
+    Main gained the commits `old..new`: each commit in `new`'s history that is outside `old`'s history, on any parent
+    line. A non-merge commit touches the paths it changes, and `--root` counts a root commit's paths too. A merge
+    touches the paths it resolved differently from all its parents (`--diff-merges=dense-combined`); it takes each
+    other path from a parent, where a commit since the word changed it or an older commit set it. The paths that
+    differ between `old` and `new` count too, so a merge that takes a path from a commit older than the word, and
+    differs from the recorded main there, touches that path.
     """
-    return names(git(top, 'log', '--no-color', '--no-ext-diff', '--no-renames', '--no-show-signature', '--first-parent',
-                     '--diff-merges=first-parent', '--format=', '--name-only', '-z', *flags, f'{old}..{new}'))
+    log = ('log', '--no-color', '--no-ext-diff', '--no-renames', '--no-show-signature', '--root', '--format=',
+           '--name-only', '-z')
+    span = f'{old}..{new}'
+    return (names(git(top, *log, '--no-merges', span))
+            | names(git(top, *log, '--merges', '--diff-merges=dense-combined', span))
+            | changed_files(top, old, new))
 
 
 def tree_entries(top, sha):
@@ -396,8 +407,7 @@ def record(worktree, path):
         with contextlib.suppress(OSError):
             os.unlink(path)
         raise Refusal(f'cannot write record {path}: {error.strerror or one_line(error)}') from None
-    print(f'push window: recorded main {main}, Alembic heads {heads_text(heads)} and {len(files)} PR files '
-          f'in {path}')
+    say(f'push window: recorded main {main}, Alembic heads {heads_text(heads)} and {len(files)} PR files in {path}')
     return 0
 
 
@@ -423,22 +433,20 @@ def check(worktree, path):
         raise Refusal(f'record {path} belongs to worktree {saved["worktree"]}')
     old, new = saved['main'], fetch_main(top)
     if new == old:
-        print(f'push window: main unchanged at {new}')
+        say(f'push window: main unchanged at {new}')
         return 0
     span = f'(main {old}..{new})'
     if not contains(top, old, new):
-        print(f"push word void: main's history does not contain the recorded main {old} {span}")
-        return 1
-    if not on_first_parent_chain(top, old, new):
-        print(f"push word void: the recorded main {old} is not on main's first-parent history {span}")
+        say(f"push word void: main's history does not contain the recorded main {old} {span}")
         return 1
     before, after = alembic_configs(top, old), alembic_configs(top, new)
-    reasons = []
-    folders = [folder for config in (*before.values(), *after.values()) for folder in config.folders]
-    gained = sorted(name for name in main_paths(top, old, new, '--diff-filter=A') if migration_path(name, folders))
-    if gained:
-        reasons.append(f'push word void: main gained migration files since the word: {", ".join(gained)} {span}')
     changed = main_paths(top, old, new)
+    reasons = []
+    # An added, changed or removed migration file can move a head, also when a later commit restores it.
+    folders = [folder for config in (*before.values(), *after.values()) for folder in config.folders]
+    migrations = sorted(name for name in changed if migration_path(name, folders))
+    if migrations:
+        reasons.append(f'push word void: main changed migration files since the word: {", ".join(migrations)} {span}')
     # Each configuration and its version folders come from the `alembic.ini` files alone, so this rule covers every
     # added, removed or changed configuration, also one that a later commit restores.
     inis = sorted(name for name in changed if posixpath.basename(name) == 'alembic.ini')
@@ -457,9 +465,9 @@ def check(worktree, path):
     if touched:
         reasons.append(f'push word void: main changed PR files since the word: {", ".join(touched)} {span}')
     if not reasons:
-        print(f'push window: main moved {old}..{new}; no Alembic head or PR file change')
+        say(f'push window: main moved {old}..{new}; no Alembic head or PR file change')
         return 0
-    print('\n'.join(reasons))
+    say('\n'.join(reasons))
     return 1
 
 
@@ -473,7 +481,7 @@ def main(argv):
     try:
         return (record if command == 'record' else check)(worktree, os.path.abspath(path))
     except Refusal as refusal:
-        print('push window: ' + str(refusal).replace('\r', ' ').replace('\n', ' '), file=sys.stderr)
+        say('push window: ' + str(refusal).replace('\r', ' ').replace('\n', ' '), sys.stderr)
         return 2
 
 
