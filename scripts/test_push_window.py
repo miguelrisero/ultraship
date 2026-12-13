@@ -1,0 +1,337 @@
+"""push_window.py voids a push word when main gains an Alembic head or changes a PR file after the word.
+
+Each test builds real local repositories: a seed repository that owns main, a bare origin, and a lane clone on a
+feature branch. Main advances when the bare origin fetches the seed's main, so no test needs a network.
+"""
+import importlib.util
+import json
+import os
+from pathlib import Path
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / 'plugins/ship/skills/ship/scripts/push_window.py'
+spec = importlib.util.spec_from_file_location('push_window', SCRIPT)
+push_window = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(push_window)
+
+SHA = 'a' * 40
+# The patricia-monorepo layout: the ini sits in backend/api and its script location names migrations/postgresql.
+INI = 'backend/api/alembic.ini'
+VERSIONS = 'backend/api/migrations/postgresql/versions'
+ALEMBIC_INI = '''\
+[alembic]
+script_location = %(here)s/migrations/postgresql
+path_separator = os
+
+[loggers]
+keys = root
+'''
+
+
+def migration(revision, down):
+    return (f'"""{revision}"""\nfrom typing import Sequence, Union\n\nfrom alembic import op\n\n'
+            f'revision: str = {revision!r}\ndown_revision: Union[str, Sequence[str], None] = {down!r}\n'
+            'branch_labels = None\ndepends_on = None\n\n\ndef upgrade() -> None:\n    pass\n')
+
+
+class PushWindowTest(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory(prefix='push-window-')
+        self.addCleanup(scratch.cleanup)
+        self.tmp = Path(scratch.name)
+        home = self.tmp / 'home'
+        home.mkdir()
+        self.env = {'PATH': os.environ.get('PATH', '/usr/bin:/bin'), 'HOME': str(home), 'LC_ALL': 'C',
+                    'TMPDIR': str(self.tmp), 'GIT_CONFIG_NOSYSTEM': '1', 'GIT_CONFIG_GLOBAL': os.devnull,
+                    'GIT_AUTHOR_NAME': 'Test', 'GIT_AUTHOR_EMAIL': 'test@example.invalid',
+                    'GIT_COMMITTER_NAME': 'Test', 'GIT_COMMITTER_EMAIL': 'test@example.invalid'}
+        self.seed = self.tmp / 'seed'
+        self.git(self.tmp, 'init', '-q', '-b', 'main', str(self.seed))
+        self.commit(self.seed, {INI: ALEMBIC_INI, f'{VERSIONS}/0001_base.py': migration('0001', None),
+                                f'{VERSIONS}/0002_users.py': migration('0002', '0001'),
+                                'app/models.py': 'MODELS = 1\n', 'README.md': 'readme\n'})
+        self.origin = self.tmp / 'origin.git'
+        self.git(self.tmp, 'clone', '-q', '--bare', str(self.seed), str(self.origin))
+        self.lane = self.tmp / 'lane'
+        self.git(self.tmp, 'clone', '-q', str(self.origin), str(self.lane))
+        self.git(self.lane, 'switch', '-q', '-c', 'feature')
+        self.commit(self.lane, {'app/models.py': 'MODELS = 2\n', 'app/feature.py': 'FEATURE = 1\n'})
+        self.record_file = self.tmp / 'run' / 'push-window.json'
+        self.record_file.parent.mkdir()
+
+    def git(self, folder, *args):
+        result = subprocess.run(['git', '-C', str(folder), *args], env=self.env, stdin=subprocess.DEVNULL,
+                                capture_output=True, text=True, timeout=60, check=False)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return result.stdout.strip()
+
+    def commit(self, repository, files, remove=(), move=None):
+        for name, content in files.items():
+            path = repository / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(content)
+        for name in remove:
+            self.git(repository, 'rm', '-q', '-r', name)
+        if move:
+            self.git(repository, 'mv', *move)
+        self.git(repository, 'add', '-A')
+        self.git(repository, 'commit', '-q', '-m', 'change')
+        return self.git(repository, 'rev-parse', 'HEAD')
+
+    def advance_main(self, files=None, remove=(), move=None):
+        """Commit on the seed's main and let the bare origin fetch it; return the new main SHA."""
+        sha = self.commit(self.seed, files or {}, remove, move)
+        self.git(self.origin, 'fetch', '-q', str(self.seed), '+refs/heads/main:refs/heads/main')
+        return sha
+
+    def main_sha(self):
+        return self.git(self.origin, 'rev-parse', 'refs/heads/main')
+
+    def run_window(self, command, worktree=None, record_file=None):
+        return subprocess.run([sys.executable, '-I', str(SCRIPT), command, str(worktree or self.lane),
+                               str(record_file or self.record_file)], env=self.env, stdin=subprocess.DEVNULL,
+                              capture_output=True, text=True, timeout=300, check=False)
+
+    def recorded(self):
+        result = self.run_window('record')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return self.main_sha()
+
+    def test_record_writes_a_private_record(self):
+        old = self.main_sha()
+        result = self.run_window('record')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, f'push window: recorded main {old}, Alembic heads 0002 and 2 PR files in '
+                                        f'{self.record_file}\n')
+        self.assertEqual(stat.S_IMODE(self.record_file.stat().st_mode), 0o600)
+        saved = json.loads(self.record_file.read_text())
+        self.assertEqual(saved['worktree'], os.path.realpath(self.lane))
+        self.assertEqual(saved['head'], self.git(self.lane, 'rev-parse', 'HEAD'))
+        self.assertEqual(saved['main'], old)
+        self.assertEqual(saved['alembic_heads'], ['0002'])
+        self.assertEqual(saved['pr_files'], ['app/feature.py', 'app/models.py'])
+        self.assertRegex(saved['recorded_at'], r'\A\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z')
+
+    def test_unchanged_main_passes(self):
+        old = self.recorded()
+        result = self.run_window('check')
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (0, f'push window: main unchanged at {old}\n', ''))
+
+    def test_new_migration_head_voids_the_word(self):
+        old = self.recorded()
+        new = self.advance_main({f'{VERSIONS}/0003_orders.py': migration('0003', '0002')})
+        result = self.run_window('check')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.splitlines(),
+                         [f"push word void: main's Alembic heads changed from 0002 to 0003 (main {old}..{new})"])
+
+    def test_pr_file_change_on_main_voids_the_word(self):
+        old = self.recorded()
+        new = self.advance_main({'app/models.py': 'MODELS = 3\n'})
+        result = self.run_window('check')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.splitlines(),
+                         [f'push word void: main changed PR files since the word: app/models.py (main {old}..{new})'])
+
+    def test_both_reasons_print_two_lines(self):
+        old = self.recorded()
+        new = self.advance_main({f'{VERSIONS}/0003_orders.py': migration('0003', '0002'),
+                                 'app/models.py': 'MODELS = 3\n', 'app/feature.py': 'FEATURE = 0\n'})
+        result = self.run_window('check')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            f"push word void: main's Alembic heads changed from 0002 to 0003 (main {old}..{new})",
+            f'push word void: main changed PR files since the word: app/feature.py, app/models.py '
+            f'(main {old}..{new})'])
+
+    def test_unrelated_main_move_passes(self):
+        old = self.recorded()
+        new = self.advance_main({'README.md': 'new readme\n', 'docs/guide.md': 'guide\n'})
+        result = self.run_window('check')
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (0, f'push window: main moved {old}..{new}; no Alembic head or PR file change\n', ''))
+
+    def test_branches_and_a_tuple_merge_migration_give_the_right_heads(self):
+        self.advance_main({f'{VERSIONS}/0003_a.py': migration('0003a', '0002'),
+                           f'{VERSIONS}/0003_b.py': migration('0003b', '0002')})
+        old = self.recorded()
+        self.assertEqual(json.loads(self.record_file.read_text())['alembic_heads'], ['0003a', '0003b'])
+        new = self.advance_main({f'{VERSIONS}/0004_merge.py': migration('0004', ('0003a', '0003b'))})
+        result = self.run_window('check')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.splitlines(),
+                         [f"push word void: main's Alembic heads changed from 0003a,0003b to 0004 (main {old}..{new})"])
+
+    def test_existing_record_file_is_refused(self):
+        self.record_file.write_text('keep\n')
+        result = self.run_window('record')
+        self.assertEqual((result.returncode, result.stdout), (2, ''))
+        self.assertEqual(result.stderr, f'push window: record file exists: {self.record_file}\n')
+        self.assertEqual(self.record_file.read_text(), 'keep\n')
+
+    def test_unparseable_migration_exits_2_and_names_the_path(self):
+        sha = self.advance_main({f'{VERSIONS}/0003_broken.py': "revision = '0003'\ndown_revision = (\n"})
+        result = self.run_window('record')
+        self.assertEqual((result.returncode, result.stdout), (2, ''))
+        self.assertTrue(result.stderr.startswith(
+            f'push window: unparseable migration {VERSIONS}/0003_broken.py at {sha}: '), result.stderr)
+        self.assertFalse(self.record_file.exists())
+
+    def test_unparseable_migration_at_check_exits_2(self):
+        self.recorded()
+        sha = self.advance_main({f'{VERSIONS}/0003_dynamic.py': "revision = make_id()\ndown_revision = '0002'\n"})
+        result = self.run_window('check')
+        self.assertEqual((result.returncode, result.stdout), (2, ''))
+        self.assertEqual(result.stderr, f'push window: unparseable migration {VERSIONS}/0003_dynamic.py at {sha}: '
+                                        'revision is not a literal\n')
+
+    def test_no_alembic_config_exits_2(self):
+        sha = self.advance_main(remove=[INI])
+        result = self.run_window('record')
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (2, '', f'push window: no Alembic config at {sha}\n'))
+        self.assertFalse(self.record_file.exists())
+
+    def test_zero_migration_files_at_record_exits_2(self):
+        sha = self.advance_main({f'{VERSIONS}/README': 'no migrations\n'},
+                                remove=[f'{VERSIONS}/0001_base.py', f'{VERSIONS}/0002_users.py'])
+        result = self.run_window('record')
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (2, '', f'push window: zero migration files in {VERSIONS} at {sha}\n'))
+        self.assertFalse(self.record_file.exists())
+
+    def test_zero_migration_files_after_main_empties_the_folder_exits_2(self):
+        self.recorded()
+        sha = self.advance_main(remove=[VERSIONS])
+        result = self.run_window('check')
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (2, '', f'push window: zero migration files in {VERSIONS} at {sha}\n'))
+
+    def test_zero_migration_files_after_main_moves_the_folder_exits_2(self):
+        self.recorded()
+        sha = self.advance_main(move=['backend/api/migrations', 'backend/api/schema'])
+        result = self.run_window('check')
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (2, '', f'push window: zero migration files in {VERSIONS} at {sha}\n'))
+
+    def test_record_from_another_worktree_exits_2(self):
+        self.recorded()
+        other = self.tmp / 'other'
+        self.git(self.tmp, 'clone', '-q', str(self.origin), str(other))
+        result = self.run_window('check', worktree=other)
+        self.assertEqual((result.returncode, result.stdout), (2, ''))
+        self.assertEqual(result.stderr, f'push window: record {self.record_file} belongs to worktree '
+                                        f'{os.path.realpath(self.lane)}\n')
+
+    def test_unreadable_record_exits_2(self):
+        for content in ('not json\n', '{"version": 1}\n'):
+            with self.subTest(content=content):
+                self.record_file.write_text(content)
+                result = self.run_window('check')
+                self.assertEqual((result.returncode, result.stdout), (2, ''))
+                self.assertTrue(result.stderr.startswith(f'push window: unreadable record {self.record_file}: '),
+                                result.stderr)
+        self.record_file.unlink()
+        result = self.run_window('check')
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('unreadable record', result.stderr)
+
+    def test_usage_errors_exit_2(self):
+        for args in ([], ['record', str(self.lane)], ['push', str(self.lane), str(self.record_file)],
+                     ['check', '', str(self.record_file)]):
+            with self.subTest(args=args):
+                result = subprocess.run([sys.executable, '-I', str(SCRIPT), *args], env=self.env,
+                                        stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (2, '', 'usage: push_window.py record|check <worktree> <record-file>\n'))
+
+
+class AlembicConfigTest(unittest.TestCase):
+    def folders(self, body, ini=INI):
+        return push_window.version_folders(ini, ('[alembic]\n' + body).encode(), SHA)
+
+    def refusal(self, body, ini=INI):
+        with self.assertRaises(push_window.Refusal) as caught:
+            self.folders(body, ini)
+        return str(caught.exception)
+
+    def test_script_location_gives_its_versions_folder(self):
+        self.assertEqual(self.folders('script_location = %(here)s/migrations/postgresql\n'), [(VERSIONS, False)])
+        self.assertEqual(self.folders('script_location = migrations/postgresql\n'), [(VERSIONS, False)])
+        self.assertEqual(self.folders('script_location = alembic\n', ini='alembic.ini'), [('alembic/versions', False)])
+
+    def test_version_locations_split_on_the_configured_separator(self):
+        locations = {'space': 'a b', 'newline': 'a\n  b', 'os': 'a' + os.pathsep + 'b', ':': 'a:b', ';': 'a;b',
+                     ',': 'a,b'}
+        for separator, value in locations.items():
+            with self.subTest(separator=separator):
+                body = f'script_location = alembic\nversion_locations = {value}\npath_separator = {separator}\n'
+                self.assertEqual(self.folders(body, ini='alembic.ini'), [('a', False), ('b', False)])
+        legacy = 'script_location = alembic\nversion_locations = %(here)s/a, %(here)s/b c\n'
+        self.assertEqual(self.folders(legacy, ini='alembic.ini'), [('a', False), ('b', False), ('c', False)])
+        older = 'script_location = alembic\nversion_locations = a;b\nversion_path_separator = ;\n'
+        self.assertEqual(self.folders(older, ini='alembic.ini'), [('a', False), ('b', False)])
+
+    def test_recursive_version_locations(self):
+        body = 'script_location = alembic\nrecursive_version_locations = true\n'
+        self.assertEqual(self.folders(body, ini='alembic.ini'), [('alembic/versions', True)])
+        self.assertTrue(push_window.in_folder('alembic/versions/2026/0001.py', 'alembic/versions', True))
+        self.assertFalse(push_window.in_folder('alembic/versions/2026/0001.py', 'alembic/versions', False))
+        self.assertFalse(push_window.in_folder('alembic/versions/__pycache__/0001.py', 'alembic/versions', True))
+
+    def test_unusable_configs_are_refused(self):
+        cases = {'script_location = alembic\nversion_locations = a b\npath_separator = pipe\n':
+                 "unknown path_separator 'pipe'",
+                 'script_location = myapp:migrations\n': "package resource 'myapp:migrations/versions'",
+                 'script_location = %(here)s/../../../outside\n': 'is outside the repository',
+                 'script_location = /srv/app/migrations\n': 'is outside the repository',
+                 'script_location = %(missing)s/migrations\n': 'cannot parse',
+                 'version_locations = a\n': 'no script_location',
+                 'script_location\n': 'cannot parse'}
+        for body, reason in cases.items():
+            with self.subTest(body=body):
+                message = self.refusal(body)
+                self.assertTrue(message.startswith(f'cannot parse {INI} at {SHA}: '), message)
+                self.assertIn(reason, message)
+
+
+class MigrationEntryTest(unittest.TestCase):
+    def entry(self, source):
+        return push_window.migration_entry('versions/x.py', source.encode(), SHA)
+
+    def test_down_revision_forms(self):
+        self.assertEqual(self.entry("revision = 'b'\ndown_revision = 'a'\n"), ('b', ('a',)))
+        self.assertEqual(self.entry("revision = 'a'\ndown_revision = None\n"), ('a', ()))
+        self.assertEqual(self.entry("revision = 'm'\ndown_revision = ('a', 'b')\n"), ('m', ('a', 'b')))
+        self.assertEqual(self.entry("revision: str = 'm'\ndown_revision: list = ['a', 'b']\n"), ('m', ('a', 'b')))
+
+    def test_unusable_migrations_are_refused(self):
+        cases = {"revision = 'b'\n": 'no module-level down_revision',
+                 "down_revision = 'a'\n": 'no module-level revision',
+                 "revision = 'b'\ndown_revision = 3\n": 'down_revision is not a string',
+                 "revision = ('b',)\ndown_revision = 'a'\n": 'revision is not a string',
+                 "revision = 'b'\ndown_revision = PARENT\n": 'down_revision is not a literal',
+                 "def f(:\n": 'line 1',
+                 "revision = 'b'\x00\n": ''}
+        for source, reason in cases.items():
+            with self.subTest(source=source):
+                with self.assertRaises(push_window.Refusal) as caught:
+                    self.entry(source)
+                message = str(caught.exception)
+                self.assertTrue(message.startswith(f'unparseable migration versions/x.py at {SHA}: '), message)
+                self.assertIn(reason, message)
+
+    def test_heads_ignore_init_and_lock_files(self):
+        for name in ('__init__.py', '.#0001.py', 'notes.txt', 'module.pyc'):
+            self.assertIsNone(push_window.MIGRATION_NAME.fullmatch(name), name)
+        self.assertIsNotNone(push_window.MIGRATION_NAME.fullmatch('0001_base.py'))
+
+
+if __name__ == '__main__':
+    unittest.main()
