@@ -611,6 +611,43 @@ class CustodyTests(Case):
         return ['custody', self.path, digest(self.path), '--pr', self.fields['pr_url'],
                 '--decision', self.decision, '--decision-sha256', digest(self.decision)]
 
+    def advance_main(self):
+        # The new tip has a different row blob and a different merge base with the lane.
+        tip = self.git('commit-tree', 'HEAD^{tree}', '-p', 'MERGE_HEAD', '-p', 'HEAD', '-m', 'advance main')
+        self.git('update-ref', 'refs/remotes/origin/main', tip.stdout.decode().strip())
+
+    def test_custody_stages_pinned_merge_after_main_advances(self):
+        # Only the pinned main parent already shares B with the sibling.
+        self.path, _ = self.conflict({ROWS: (BASE, BASE + table('A'), BASE + table('B')),
+                                      OTHER: (PROJECT, PROJECT, PROJECT + table('B'))})
+        args = self.args(head=self.git('rev-parse', 'HEAD').stdout.decode().strip(),
+                         merge_head=self.git('rev-parse', 'MERGE_HEAD').stdout.decode().strip())
+        self.advance_main()
+        code, out = self.tool(*args)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(self.path.read_bytes(), self.data)
+        self.assertEqual(self.git('show', ':' + ROWS).stdout, self.data)
+
+    def test_custody_refuses_stage_three_from_the_new_tip(self):
+        args = self.args()
+        self.advance_main()
+        blob = self.git('rev-parse', 'origin/main:' + ROWS).stdout.decode().strip()
+        subprocess.run(['git', '-C', str(self.repo), 'update-index', '--index-info'], check=True, env=self.env,
+                       input=f'100644 {blob} 3\t{ROWS}\n'.encode(), capture_output=True)
+        before = self.git('ls-files', '-u', '--', ROWS).stdout
+        self.assert_refused(args, 'index stages differ from the merge commits')
+        self.assertEqual(self.git('ls-files', '-u', '--', ROWS).stdout, before)
+
+    def test_custody_refuses_merge_parent_outside_main_history(self):
+        args = self.args()
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        self.assert_refused(args, 'custody parents differ')
+
+    def test_apply_and_list_require_the_current_main_tip(self):
+        self.advance_main()
+        self.assert_refused(['apply', *self.apply_args(self.path, 'both')], 'MERGE_HEAD must name origin/main alone')
+        self.assert_refused(['list', self.path], 'MERGE_HEAD must name origin/main alone')
+
     def test_exact_bytes_and_only_the_target_staged(self):
         extra = self.repo / 'unrelated'
         extra.write_text(SENTINEL)
