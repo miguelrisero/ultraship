@@ -2264,14 +2264,15 @@ class RowCustodyTests(unittest.TestCase):
         self.row.touch()
         self.decision = self.home / '.vk-worktrees/.bettercoding-workspaces/w/.scratch/coc/rows/decision.json'
         self.decision.parent.mkdir(parents=True)
-        self.decision.write_text('{}')
+        self.pr = 'https://github.com/o/r/pull/42'
+        self.decision.write_text(json.dumps({'pr_url': self.pr}))
         self.decision.chmod(0o400)
         digest = hashlib.sha256(self.decision.read_bytes()).hexdigest()
-        self.fields = {'pr': 'https://github.com/o/r/pull/42', 'agent_id': 'w1', 'row_file': str(self.row),
+        self.fields = {'pr': self.pr, 'agent_id': 'w1', 'row_file': str(self.row),
                        'decision': str(self.decision), 'decision_sha256': digest, 'expires_at': self.expiry(600)}
         tool = HOOK.parents[1] / 'skills/ship/scripts/row_conflict.py'
-        self.command = (f'python3 -I {tool} custody {self.row} {"a" * 64} --decision {self.decision} '
-                        f'--decision-sha256 {digest}')
+        self.command = (f'python3 -I {tool} custody {self.row} {"a" * 64} --pr {self.pr} '
+                        f'--decision {self.decision} --decision-sha256 {digest}')
 
     def expiry(self, seconds):
         return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() + seconds))
@@ -2303,6 +2304,15 @@ class RowCustodyTests(unittest.TestCase):
                         self.command.replace('/rows/', '/rows/../rows/')):
             with self.subTest(command=command):
                 self.assertTrue(self.refused(command))
+
+    def test_custody_refuses_another_pr(self):
+        other = 'https://github.com/o/r/pull/43'
+        self.admit(pr=other)
+        self.assertTrue(self.refused())
+        self.assertTrue(self.refused(self.command.replace(self.pr, other)))
+        self.admit()
+        self.assertTrue(self.refused(self.command.replace(self.pr, other)))
+        self.assertTrue(self.refused(self.command.replace(f' --pr {self.pr}', '')))
 
     def test_admission_record_is_private_current_and_matches(self):
         self.assertTrue(self.refused())

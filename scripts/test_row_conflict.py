@@ -608,8 +608,8 @@ class CustodyTests(Case):
 
     def args(self, **fields):
         self.freeze(self.decision, json.dumps({**self.fields, **fields}).encode())
-        return ['custody', self.path, digest(self.path), '--decision', self.decision,
-                '--decision-sha256', digest(self.decision)]
+        return ['custody', self.path, digest(self.path), '--pr', self.fields['pr_url'],
+                '--decision', self.decision, '--decision-sha256', digest(self.decision)]
 
     def test_exact_bytes_and_only_the_target_staged(self):
         extra = self.repo / 'unrelated'
@@ -629,6 +629,39 @@ class CustodyTests(Case):
                 args = self.args(head=self.git('rev-parse', 'HEAD').stdout.decode().strip(),
                                  merge_head=self.git('rev-parse', 'MERGE_HEAD').stdout.decode().strip())
                 self.assert_refused(args, 'duplicate row id')
+
+    def test_custody_refuses_another_pr(self):
+        self.assert_refused(self.args(pr_url='https://github.com/o/r/pull/43'), 'custody decision invalid')
+        args = self.args()
+        self.assert_refused([*args[:3], *args[5:]], 'invalid arguments')
+
+    def test_replaced_result_restores_all_stages_and_conflict_bytes(self):
+        before = self.git('ls-files', '-u', '-z', '--', ROWS).stdout
+        replace = os.replace
+        swapped = False
+
+        def swap_result(source, target):
+            nonlocal swapped
+            if target == self.path and not swapped:
+                swapped = True
+                replacement = self.repo / 'replacement'
+                replacement.write_bytes(self.data + b'# unapproved\n')
+                replace(replacement, source)
+            replace(source, target)
+
+        read = rc.read_regular
+        staged = []
+
+        def observe_index(path):
+            if swapped and path == self.path:
+                staged.append(self.git('show', ':' + ROWS).stdout)
+            return read(path)
+
+        with (patch.dict(os.environ, self.env), patch.object(rc.os, 'replace', swap_result),
+              patch.object(rc, 'read_regular', observe_index)):
+            self.assert_refused(self.args(), 'custody result invalid', run=self.in_process)
+        self.assertEqual(staged, [self.data])
+        self.assertEqual(self.git('ls-files', '-u', '-z', '--', ROWS).stdout, before)
 
     def test_failed_add_restores_the_conflict(self):
         lock = self.repo / '.git/index.lock'
@@ -683,7 +716,7 @@ class CustodyTests(Case):
             self.assert_refused(self.args(result={'path': str(path), 'sha256': digest(path)}), 'custody result invalid')
         args = self.args()
         self.freeze(outside, self.decision.read_bytes())
-        self.assert_refused([*args[:4], outside, *args[5:]], 'custody decision invalid')
+        self.assert_refused([*args[:6], outside, *args[7:]], 'custody decision invalid')
         (self.folder / 'hardlink').hardlink_to(self.decision)
         self.assert_refused(args, 'custody decision invalid')
         self.freeze(self.result, self.data + b' ' * (1024 * 1024))

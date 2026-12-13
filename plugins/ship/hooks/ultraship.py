@@ -3041,13 +3041,14 @@ def row_conflict_gate(data, command):
     path = r'/[A-Za-z0-9_./:@+,-]+'
     exact = re.fullmatch(re.escape('python3 -I ' + tool) + r' (?:list(?: ' + path + r')+|apply ' + path
                          + r' [0-9a-f]{64}(?: --hunk [1-9][0-9]*=(?:ours|theirs|both))*|custody ' + path
-                         + r' [0-9a-f]{64} --decision ' + path + r' --decision-sha256 [0-9a-f]{64})', command)
+                         + r' [0-9a-f]{64} --pr ' + ROW_REVIEW_PR.pattern + r' --decision ' + path
+                         + r' --decision-sha256 [0-9a-f]{64})', command, re.ASCII)
     words = command.split(' ')
     if not exact or not all(map(protected_row_path, words[4:] if words[3] == 'list' else words[4:5])):
         deny('Row conflict gate: a command that names row_conflict must be one literal invocation, `python3 -I ' + tool
              + ' list <abs row file>...` or `python3 -I ' + tool + ' apply <abs row file> <file_sha256> --hunk '
              '<n>=ours|theirs|both ...` or `python3 -I ' + tool + ' custody <abs row file> <file_sha256> '
-             '--decision <abs> --decision-sha256 <hex>`, with canonical absolute paths. '
+             '--pr <url> --decision <abs> --decision-sha256 <hex>`, with canonical absolute paths. '
              'To stage, test or read the resolver, name its folder or run unittest discover.')
     step = words[3]
     agent_type = data.get('agent_type') or ''
@@ -3060,17 +3061,28 @@ def row_conflict_gate(data, command):
         fields, unmet = row_record(data, 'row-custody')
         if fields is None:
             deny(unmet)
-        target, decision, digest = words[4], words[7], words[9]
+        target, pr, decision, digest = words[4], words[7], words[9], words[11]
         expected = {'pr', 'agent_id', 'row_file', 'decision', 'decision_sha256', 'expires_at'}
-        if (fields.keys() != expected or fields['row_file'] != target or fields['decision'] != decision
-                or fields['decision_sha256'] != digest or not regular_file(target) or not target.endswith('.toml')):
-            deny(unmet + 'the row file, decision path and digest match the custody command.')
+        if (fields.keys() != expected or fields['pr'] != pr or fields['row_file'] != target
+                or fields['decision'] != decision or fields['decision_sha256'] != digest
+                or not regular_file(target) or not target.endswith('.toml')):
+            deny(unmet + 'the PR, row file, decision path and digest match the custody command.')
         managed = Path.home() / '.vk-worktrees/.bettercoding-workspaces'
         if (not canonical_row_path(decision) or not link_free_path(decision) or not regular_file(decision)
                 or re.search(PROTECTED_ROW, decision, re.I) or Path(decision).is_relative_to(STATE.resolve())
                 or not Path(decision).is_relative_to(managed)
                 or Path(decision).relative_to(managed).parts[1:4] != ('.scratch', 'coc', 'rows')):
             deny(unmet + 'the decision is a canonical file under a managed workspace’s .scratch/coc/rows/.')
+        try:
+            with os.fdopen(os.open(decision, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), 'rb') as handle:
+                raw = handle.read(1024 * 1024 + 1)
+            if len(raw) > 1024 * 1024:
+                deny(unmet + 'the custody decision is at most 1 MiB.')
+            packet = json.loads(raw.decode('utf-8'), object_pairs_hook=unique_review_record_fields)
+        except (OSError, ValueError, RecursionError):
+            packet = None
+        if not isinstance(packet, dict) or packet.get('pr_url') != fields['pr']:
+            deny(unmet + 'the custody decision’s `pr_url` matches `pr`.')
 
 
 def writer_row_merge_denial(command, cwd):

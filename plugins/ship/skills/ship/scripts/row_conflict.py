@@ -223,11 +223,10 @@ def git_in(folder):
     env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_TRACE')}
     env.update(GIT_NO_LAZY_FETCH='1', GIT_ALLOW_PROTOCOL='', GIT_TRACE2='0', GIT_TRACE2_EVENT='0', GIT_TRACE2_PERF='0')
 
-    def git(*words, codes=(0,)):
+    def git(*words, codes=(0,), input=b''):
         try:
             done = subprocess.run(['git', '--no-replace-objects', '--literal-pathspecs', '-c', 'core.fsmonitor=false',
-                                   '-C', str(folder), *words], stdin=subprocess.DEVNULL, capture_output=True, env=env,
-                                  timeout=120)
+                                   '-C', str(folder), *words], input=input, capture_output=True, env=env, timeout=120)
         except (OSError, subprocess.SubprocessError):
             raise Refused('git command failed') from None
         require(done.returncode in codes, 'git command failed')
@@ -250,7 +249,8 @@ def analyze(path, custody=False):
     bases = git('merge-base', '--all', 'HEAD', main).split()
     require(len(bases) == 1, 'merge base is not unique')
     stages = {}
-    for entry in filter(None, git('ls-files', '-u', '-z', '--', relative).split(b'\0')):
+    unmerged = git('ls-files', '-u', '-z', '--', relative)
+    for entry in filter(None, unmerged.split(b'\0')):
         info, _, name = entry.partition(b'\t')
         mode, oid, stage = info.split()
         require(name == relative.encode() and stage not in stages, 'row file is not unmerged')
@@ -305,7 +305,7 @@ def analyze(path, custody=False):
              'repeats': {key for stage in (b'2', b'3') for key, count in parents[stage].items() if count > 1},
              'main_shared': {pair for pair in main_sibling_ids(git, main, relative) if pair[1] in parents[b'3']}}
     if custody:  # A frozen whole file needs the conflict proof, but no per-block renderings.
-        return dict(found, git=git, relative=relative, head=head.decode(), merge_head=main.decode())
+        return dict(found, git=git, relative=relative, head=head.decode(), merge_head=main.decode(), unmerged=unmerged)
     try:
         source = lines(data.decode('utf-8'))
     except UnicodeDecodeError:
@@ -526,7 +526,7 @@ def custody_bytes(path, digest, reason):
         raise Refused(reason) from None
 
 
-def custody_result(item, decision, digest):
+def custody_result(item, pr, decision, digest):
     invalid = 'custody decision invalid'
     raw = custody_bytes(decision, digest, invalid)
     try:
@@ -536,8 +536,7 @@ def custody_result(item, decision, digest):
     keys = {'schema', 'pr_url', 'row_file', 'head', 'merge_head', 'result', 'decided_by'}
     require(isinstance(fields, dict) and fields.keys() == keys
             and type(fields['schema']) is int and fields['schema'] == 1
-            and isinstance(fields['pr_url'], str)
-            and re.fullmatch(r'https://github\.com/[\w.-]+/[\w.-]+/pull/\d+', fields['pr_url'], re.ASCII)
+            and fields['pr_url'] == pr and re.fullmatch(r'https://github\.com/[\w.-]+/[\w.-]+/pull/\d+', pr, re.ASCII)
             and fields['row_file'] == item['relative']
             and isinstance(fields['decided_by'], str) and fields['decided_by'].strip()
             and isinstance(fields['result'], dict) and fields['result'].keys() == {'path', 'sha256'}, invalid)
@@ -555,14 +554,37 @@ def custody_result(item, decision, digest):
     return data, set(counts), [field('file_sha256', result['sha256']), field('ids', sorted(counts))]
 
 
+def stage_custody(item, data):
+    """Publish only the verified bytes, or put the conflict back under the folder lock."""
+    git, relative, path = item['git'], item['relative'], item['path']
+    try:
+        oid = git('hash-object', '-w', '--stdin', input=data).strip()
+        # Keep refusing clean filters or newline conversions that change the approved bytes.
+        require(git('hash-object', '--path=' + relative, '--stdin', input=data).strip() == oid,
+                'custody result invalid')
+        mode = '100755' if item['mode'] & stat.S_IXUSR else '100644'
+        git('update-index', '--cacheinfo', mode, oid, relative)
+        require(git('cat-file', 'blob', ':' + relative) == data and read_regular(path) == data,
+                'custody result invalid')
+    except BaseException:
+        try:
+            # Clear stage zero and restore the three validated entries in one index transaction.
+            remove = b'0 ' + b'0' * len(item['head']) + b'\t' + relative.encode() + b'\0'
+            git('update-index', '-z', '--index-info', input=remove + item['unmerged'])
+        finally:
+            with staged_bytes(path, item['data'], item['mode']) as original:
+                os.replace(original, path)
+        raise
+
+
 def parse_arguments(argv):
     """`list` takes row files; each write takes one row file, its digest and choices or a frozen decision."""
     require(len(argv) > 1 and argv[0] in ('list', 'apply', 'custody'), 'invalid arguments')
     paths, digest, choices = argv[1:], None, {}
     if argv[0] == 'custody':
-        require(len(argv) == 7 and DIGEST.fullmatch(argv[2]) and argv[3] == '--decision'
-                and argv[5] == '--decision-sha256' and DIGEST.fullmatch(argv[6]), 'invalid arguments')
-        paths, digest, choices = [argv[1]], argv[2], (argv[4], argv[6])
+        require(len(argv) == 9 and DIGEST.fullmatch(argv[2]) and argv[3] == '--pr' and argv[5] == '--decision'
+                and argv[7] == '--decision-sha256' and DIGEST.fullmatch(argv[8]), 'invalid arguments')
+        paths, digest, choices = [argv[1]], argv[2], (argv[4], argv[6], argv[8])
     elif argv[0] == 'apply':
         require(len(argv) % 2 == 1 and DIGEST.fullmatch(argv[2]), 'invalid arguments')
         paths, digest = argv[1:2], argv[2]
@@ -612,22 +634,10 @@ def run(argv, out):
                     current = analyze(item['path'], custody=True)
                     require(current['head'] == item['head'] and current['merge_head'] == item['merge_head'],
                             'custody parents differ')
-                    git, relative = item['git'], item['relative']
-                    # A clean filter or newline conversion must not change the approved bytes in the index.
-                    require(git('hash-object', '--path=' + relative, '--', str(stage))
-                            == git('hash-object', '--no-filters', '--', str(stage)), 'custody result invalid')
                 unchanged()
                 os.replace(stage, item['path'])
                 if custody:
-                    try:
-                        git('add', '--', relative)
-                    except Refused:
-                        if read_regular(item['path']) == data:
-                            with staged_bytes(item['path'], item['data'], item['mode']) as original:
-                                os.replace(original, item['path'])
-                        raise
-                    require(git('cat-file', 'blob', ':' + relative) == data and read_regular(item['path']) == data,
-                            'custody result invalid')
+                    stage_custody(item, data)
                 written = True
     except Refused:
         raise
