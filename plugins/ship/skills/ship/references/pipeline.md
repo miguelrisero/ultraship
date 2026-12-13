@@ -138,7 +138,7 @@ Critical areas: billing, authentication, authorization, tenant isolation, migrat
 Sum additions and deletions in `git diff --numstat <base>...<head>` against the PR base, excluding tests, docs, generated files and lockfiles.
 Recheck the trigger when the base or head changes.
 
-1. Count Better Review on the PR through [Babysit](../../babysit/SKILL.md#better-review) at step 10.
+1. Count Better Review on the PR through [Babysit](../../babysit/SKILL.md#better-review) at step 10. When the repository had no `better-review/review` check on any PR in the last 30 days, record `not-run - Better Review not installed on <repo>`.
 2. Run `ship:review` for a deep multi-agent review of the whole diff at the head or an ancestor plus a delta to the head.
 3. Run `ship:review simplify` for the `/simplify` cleanup pass over the diff.
 4. Use the independent [completion-gate review](../SKILL.md#completion-gate-review) of the whole diff by a fresh session with no commits in the PR.

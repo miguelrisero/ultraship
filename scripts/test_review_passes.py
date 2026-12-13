@@ -40,3 +40,17 @@ class ReviewPassesTests(unittest.TestCase):
         self.assertIn('Passes 1–4 have status `ran`, and pass 5 has its fixed not-run row', gate)
         self.assertIn('An `incomplete` or `not-run` row for passes 1–4 blocks merge', gate)
         self.assertIn('last line names the current head with zero unread units or only the last fix commit unread', gate)
+
+    def test_pass_one_exception_holds_only_where_better_review_is_not_installed(self):
+        skill = (SHIP / 'SKILL.md').read_text()
+        gate = skill.split('## Completion gate\n', 1)[1].split('### Completion-gate review\n', 1)[0]
+        pipeline = (SHIP / 'references/pipeline.md').read_text()
+        step = pipeline.split('## 5. Review passes\n', 1)[1].split('## 6. Select findings\n', 1)[0]
+        not_installed = ('pass 1 is the fixed row `not-run - Better Review not installed on <repo>` when the repository '
+                         'had no `better-review/review` check on any PR in the last 30 days')
+        # A repository without Better Review satisfies condition 7 with that pass 1 row.
+        self.assertIn(not_installed, gate)
+        self.assertIn('record `not-run - Better Review not installed on <repo>`', step)
+        # A repository with Better Review still blocks on a not-run pass 1.
+        self.assertIn('Where Better Review is installed, a `not-run` pass 1 still blocks merge.', gate)
+        self.assertEqual(gate.count('Only exception'), 1)

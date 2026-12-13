@@ -93,6 +93,7 @@ All conditions must hold on the current pushed head SHA:
    A legacy inventory table without a `row` column produces an advisory finding; new inventories carry the `row` column.
 7. When the [review passes trigger](references/pipeline.md#5-review-passes) applies, the PR has one ledger comment with a row for each of the five passes.
    Passes 1–4 have status `ran`, and pass 5 has its fixed not-run row. An `incomplete` or `not-run` row for passes 1–4 blocks merge.
+   Only exception: pass 1 is the fixed row `not-run - Better Review not installed on <repo>` when the repository had no `better-review/review` check on any PR in the last 30 days. Where Better Review is installed, a `not-run` pass 1 still blocks merge.
    Its last line names the current head with zero unread units or only the last fix commit unread.
 
 For `merge.method=ready`, include [Babysit's Done evidence](../babysit/SKILL.md#done) and run [customer readiness](references/pr-state.md#customer-readiness) once after verification.
