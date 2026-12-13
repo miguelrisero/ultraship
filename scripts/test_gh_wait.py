@@ -64,10 +64,9 @@ exit "$code"
 # The fake sleep records its argument and returns at once; the fake timeout records its cap and runs the command.
 FAKE_SLEEP = '#!/bin/sh\nprintf \'%s\\n\' "$1" >> "$GH_FAKE/sleeps"\n'
 FAKE_TIMEOUT = '#!/bin/sh\nprintf \'%s\\n\' "$1" >> "$GH_FAKE/caps"\nshift\nexec "$@"\n'
-# The fake watch-checks.sh records its arguments and environment, then exits with FAKE_EXIT.
+# The fake watch-checks.sh records its arguments, then exits with FAKE_EXIT.
 FAKE_WATCH = '''#!/usr/bin/env bash
 printf '%s\\n' "$@" > "$GH_FAKE/watch-args"
-printf '%s\\n' "$WATCH_CHECKS_IGNORE" > "$GH_FAKE/watch-env"
 echo 'watch-checks output'
 exit "$FAKE_EXIT"
 '''
@@ -340,12 +339,10 @@ class GhWaitTests(unittest.TestCase):
         args = ['12', '0', '0']
         for code in (0, 1, 2, 3, 4, 5):
             with self.subTest(code=code):
-                result, calls = self.wait(['checks', *args], script=script,
-                                          FAKE_EXIT=str(code), WATCH_CHECKS_IGNORE='Merge Queue Gate')
+                result, calls = self.wait(['checks', *args], script=script, FAKE_EXIT=str(code))
                 self.assert_exit(result, code, 'checks ' + ' '.join(args))
                 self.assertEqual(result.stdout.splitlines()[0], 'watch-checks output')
                 self.assertEqual(self.lines('watch-args'), args)
-                self.assertEqual(self.lines('watch-env'), ['Merge Queue Gate'])
                 self.assertEqual(calls, [])
 
     def test_checks_stops_its_child_when_stopped(self):

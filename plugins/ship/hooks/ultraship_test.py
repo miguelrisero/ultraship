@@ -261,7 +261,7 @@ class ShipPackagingTests(unittest.TestCase):
         marketplace = json.loads((ship.parents[1] / '.claude-plugin/marketplace.json').read_text())
         entry, = [item for item in marketplace['plugins'] if item['name'] == 'ship']
         self.assertEqual(manifest['version'], entry['version'])
-        self.assertEqual(manifest['version'], '1.23.9')
+        self.assertEqual(manifest['version'], '1.23.10')
         self.assertEqual((marketplace['name'], manifest['name'], entry['source']),
                          ('ultraship', 'ship', './plugins/ship'))
         self.assertEqual(manifest['repository'], 'https://github.com/miguelrisero/ultraship')

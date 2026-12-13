@@ -24,7 +24,9 @@ class CIQuotaTests(unittest.TestCase):
         self.assertIn('timeout="${3:-5400}"', text)
         self.assertIn('reader=(python3 "$(dirname -- "${BASH_SOURCE[0]}")/pr_state.py")', text)
         self.assertEqual(text.count('"${reader[@]}" snapshot'), 1)
-        self.assertEqual(text.count('"${reader[@]}" required'), 1)
+        # One required-list read through the cache, and one past it before a pass.
+        self.assertEqual(text.count('"${reader[@]}" required'), 2)
+        self.assertEqual(text.count('PR_STATE_SOURCE=github "${reader[@]}" required'), 1)
         self.assertIn("printf '%s\\n' \"$rows\"", text)
         for forbidden in ('gh run watch', 'check-runs'):
             self.assertNotIn(forbidden, text)
@@ -37,7 +39,7 @@ class CIQuotaTests(unittest.TestCase):
             directory = Path(tmp)
             reader = directory / 'pr_state'
             reader.write_text('''#!/bin/sh
-printf '%s\\n' "$*" >> "$CALLS"
+printf '%s\\n' "${PR_STATE_SOURCE:+PR_STATE_SOURCE=$PR_STATE_SOURCE }$*" >> "$CALLS"
 case "$1" in
   snapshot) printf '%s\\n' "$SNAPSHOT" ;;
   required) printf 'build\\n' ;;
@@ -57,15 +59,17 @@ esac
                             'mergeStateStatus': 'CLEAN',
                             'readyAt': '2026-11-30T10:00:00Z', 'rollupState': None, 'checks': checks,
                             'suites': []}
-                env = {**os.environ, 'PR_STATE_CMD': str(reader), 'CALLS': str(calls),
-                       'SNAPSHOT': json.dumps(snapshot), 'WATCH_CHECKS_IGNORE': ''}
+                env = {key: value for key, value in os.environ.items() if key != 'PR_STATE_SOURCE'}
+                env.update({'PR_STATE_CMD': str(reader), 'CALLS': str(calls), 'SNAPSHOT': json.dumps(snapshot)})
                 result = subprocess.run(
                     ['bash', str(SHIP / 'skills/ship/scripts/watch-checks.sh'), '123', '0', '0'],
                     env=env, capture_output=True, text=True, timeout=10,
                 )
                 self.assertEqual(result.returncode, expected, result.stderr)
-                # One poll: one live snapshot read and one required-context read.
-                self.assertEqual(calls.read_text().splitlines(), ['snapshot 123', 'required example/repo main'])
+                # One poll: one live snapshot read and one required-context read. A pass adds one required-context
+                # read past the cache.
+                self.assertEqual(calls.read_text().splitlines(), ['snapshot 123', 'required example/repo main'] + (
+                    ['PR_STATE_SOURCE=github required example/repo main'] if expected == 0 else []))
                 if bucket in ('pass', 'fail', 'cancel'):
                     self.assertEqual(result.stdout, 'head abc123\n' + row + '\n')
 
