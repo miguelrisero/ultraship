@@ -56,6 +56,18 @@ class ExplicitFeaturePushTests(unittest.TestCase):
         self.assertIn('An advance of remote main stays a merge-time check.', push)
         self.assertNotIn('git ls-remote --exit-code origin refs/heads/main', push)
 
+    def test_pinned_custody_requires_integration_and_row_review_before_push(self):
+        ship = ROOT / 'plugins/ship'
+        pipeline = (ship / 'skills/ship/references/pipeline.md').read_text()
+        driver = (ship / 'agents/driver.md').read_text()
+        before_push = pipeline.split('## 9. Push and PR\n', 1)[1].split('\n3. ', 1)[0]
+        custody = driver.split('**Main merge conflict.**', 1)[1].split('- Custody:', 1)[1].split('\n- ', 1)[0]
+        rule = ('If `custody` prints `main_tip=no`, merge the current `origin/main` tip before any push, '
+                'even with a recorded base. Resolve any new row conflict with the row tools. '
+                'Repeat the independent row review at the integrated head under ')
+        self.assertIn(rule + '[step 7](../../../agents/driver.md#lane-owned-row-route).', before_push)
+        self.assertIn(rule + 'step 7.', custody)
+
     def test_credential_gate_precedes_url_capture_and_hook_workload_requires_admission(self):
         text = (ROOT / 'plugins/ship/skills/ship/references/pipeline.md').read_text()
         push = text.split('## 9. Push and PR\n', 1)[1].split('\n## ', 1)[0]

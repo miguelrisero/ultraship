@@ -37,7 +37,7 @@ TYPES = {'int': '[0-9]+', 'flag': 'yes|no', 'hex': '[0-9a-f]{64}', 'choice': 'ou
 FIELDS = {'file_sha256': 'hex', 'blocks': 'int', 'block': 'int', 'lines': 'int', 'markers': 'int', 'split': 'flag',
           'ours_ids': 'ids', 'theirs_ids': 'ids', 'base_ids': 'ids', 'shared_ids': 'ids', 'differing_ids': 'ids',
           'choice': 'choice', 'kept_ids': 'ids', 'dropped_ids': 'ids', 'changed_ids': 'ids', 'outside_equal': 'flag',
-          'parse': 'flag', 'written': 'flag', 'ids': 'ids'}
+          'parse': 'flag', 'written': 'flag', 'ids': 'ids', 'main_tip': 'flag'}
 BLOCK_FIELDS = {'block', 'lines', 'markers', 'split', 'ours_ids', 'theirs_ids', 'base_ids', 'shared_ids',
                 'differing_ids', 'choice', 'kept_ids', 'dropped_ids', 'changed_ids'}
 PROJECT = f'[project]\nname = "{SENTINEL}"\n'
@@ -611,12 +611,83 @@ class CustodyTests(Case):
         return ['custody', self.path, digest(self.path), '--pr', self.fields['pr_url'],
                 '--decision', self.decision, '--decision-sha256', digest(self.decision)]
 
+    def advance_main(self):
+        # The new tip has a different row blob and a different merge base with the lane.
+        tip = self.git('commit-tree', 'HEAD^{tree}', '-p', 'MERGE_HEAD', '-p', 'HEAD', '-m', 'advance main')
+        self.git('update-ref', 'refs/remotes/origin/main', tip.stdout.decode().strip())
+
+    def test_custody_stages_pinned_merge_after_main_advances(self):
+        # Only the pinned main parent already shares B with the sibling.
+        self.path, _ = self.conflict({ROWS: (BASE, BASE + table('A'), BASE + table('B')),
+                                      OTHER: (PROJECT, PROJECT, PROJECT + table('B'))})
+        args = self.args(head=self.git('rev-parse', 'HEAD').stdout.decode().strip(),
+                         merge_head=self.git('rev-parse', 'MERGE_HEAD').stdout.decode().strip())
+        self.advance_main()
+        code, out = self.tool(*args)
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out, ['file_sha256=' + digest(self.result), 'ids=A,B,X,Y', 'main_tip=no', 'written=yes'])
+        self.assertEqual(self.path.read_bytes(), self.data)
+        self.assertEqual(self.git('show', ':' + ROWS).stdout, self.data)
+
+    def test_main_merge_after_pinned_custody_keeps_retirement_and_removes_duplicate(self):
+        self.path, other = self.conflict({ROWS: (BASE, BASE + table('A'), BASE + table('B')),
+                                          OTHER: (PROJECT, PROJECT, PROJECT + table('B'))})
+        self.freeze(self.result, (BASE + table('B') + table('A')).encode())
+        args = self.args(head=self.git('rev-parse', 'HEAD').stdout.decode().strip(),
+                         merge_head=self.git('rev-parse', 'MERGE_HEAD').stdout.decode().strip(),
+                         result={'path': str(self.result), 'sha256': digest(self.result)})
+        tip = self.git('commit-tree', 'MERGE_HEAD^{tree}', '-p', 'MERGE_HEAD', '-m', 'advance main')
+        self.git('update-ref', 'refs/remotes/origin/main', tip.stdout.decode().strip())
+        code, out = self.tool(*args)
+        self.assertEqual(code, 0, out)
+        self.assertIn('main_tip=no', out)
+        self.git('commit', '-qm', 'merge pinned parent')
+        self.assertEqual(ids_by_kind(other), {'row': ['B']})
+
+        self.git('checkout', '-q', '--detach', 'origin/main')
+        self.path.write_text(BASE + table('B', 'retired') + table('C'))
+        other.write_text(PROJECT)
+        self.git('commit', '-qam', 'retire B and remove its sibling copy')
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        self.git('checkout', '-q', 'lane')
+        self.assertEqual(self.git('merge', '-q', 'origin/main', check=False).returncode, 1)
+        self.assertEqual(other.read_text(), PROJECT)
+        apply = self.apply_args(self.path, 'both')
+        other.write_text(PROJECT + table('B'))
+        self.assert_refused(['apply', *apply], 'duplicate row id', 'ids=B')
+        other.write_text(PROJECT)
+        self.applied(apply)
+        self.git('add', '--', ROWS)
+        self.git('commit', '-qm', 'merge current main')
+        self.assertEqual(ids_by_kind(self.path), {'row': ['X', 'Y', 'A', 'C'], 'retired': ['B']})
+        self.assertEqual(self.git('show', 'HEAD:' + OTHER).stdout, PROJECT.encode())
+
+    def test_custody_refuses_stage_three_from_the_new_tip(self):
+        args = self.args()
+        self.advance_main()
+        blob = self.git('rev-parse', 'origin/main:' + ROWS).stdout.decode().strip()
+        subprocess.run(['git', '-C', str(self.repo), 'update-index', '--index-info'], check=True, env=self.env,
+                       input=f'100644 {blob} 3\t{ROWS}\n'.encode(), capture_output=True)
+        before = self.git('ls-files', '-u', '--', ROWS).stdout
+        self.assert_refused(args, 'index stages differ from the merge commits')
+        self.assertEqual(self.git('ls-files', '-u', '--', ROWS).stdout, before)
+
+    def test_custody_refuses_merge_parent_outside_main_history(self):
+        args = self.args()
+        self.git('update-ref', 'refs/remotes/origin/main', 'HEAD')
+        self.assert_refused(args, 'custody parents differ')
+
+    def test_apply_and_list_require_the_current_main_tip(self):
+        self.advance_main()
+        self.assert_refused(['apply', *self.apply_args(self.path, 'both')], 'MERGE_HEAD must name origin/main alone')
+        self.assert_refused(['list', self.path], 'MERGE_HEAD must name origin/main alone')
+
     def test_exact_bytes_and_only_the_target_staged(self):
         extra = self.repo / 'unrelated'
         extra.write_text(SENTINEL)
         code, out = self.tool(*self.args())
         self.assertEqual(code, 0, out)
-        self.assertEqual(out, ['file_sha256=' + digest(self.result), 'ids=A,B,X,Y', 'written=yes'])
+        self.assertEqual(out, ['file_sha256=' + digest(self.result), 'ids=A,B,X,Y', 'main_tip=yes', 'written=yes'])
         self.assertEqual(self.path.read_bytes(), self.data)
         self.assertEqual(self.git('show', ':' + ROWS).stdout, self.data)
         self.assertEqual(self.git('diff', '--cached', '--name-only').stdout, (ROWS + '\n').encode())
@@ -649,6 +720,11 @@ class CustodyTests(Case):
 
         with patch.dict(os.environ, self.env), patch.object(rc, 'git_in', wrap):
             return self.in_process(*self.args())
+
+    def test_custody_reports_main_advance_at_the_staging_recheck(self):
+        code, out = self.during_git(('hash-object', '--path=' + ROWS), self.advance_main)
+        self.assertEqual(code, 0, out)
+        self.assertIn('main_tip=no', out)
 
     def test_custody_refuses_merge_quit_during_hashing(self):
         before = self.git('ls-files', '-s', '-z', '--', ROWS).stdout

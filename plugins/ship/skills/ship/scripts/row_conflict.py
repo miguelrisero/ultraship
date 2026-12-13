@@ -226,13 +226,13 @@ def git_in(folder):
     env = {key: value for key, value in os.environ.items() if not key.startswith('GIT_TRACE')}
     env.update(GIT_NO_LAZY_FETCH='1', GIT_ALLOW_PROTOCOL='', GIT_TRACE2='0', GIT_TRACE2_EVENT='0', GIT_TRACE2_PERF='0')
 
-    def git(*words, codes=(0,), input=b''):
+    def git(*words, codes=(0,), input=b'', failure='git command failed'):
         try:
             done = subprocess.run(['git', '--no-replace-objects', '--literal-pathspecs', '-c', 'core.fsmonitor=false',
                                    '-C', str(folder), *words], input=input, capture_output=True, env=env, timeout=120)
         except (OSError, subprocess.SubprocessError):
             raise Refused('git command failed') from None
-        require(done.returncode in codes, 'git command failed')
+        require(done.returncode in codes, failure)
         return done.stdout
     return git
 
@@ -247,9 +247,16 @@ def analyze(path, custody=False):
     require(not git('for-each-ref', '--count=1', '--format=%(refname)', 'refs/replace'), 'replace refs present')
     main = git('rev-parse', '--verify', '-q', 'refs/remotes/origin/main^{commit}', codes=(0, 1)).strip()
     require(main, 'origin/main missing')
-    merge_head = os.fsdecode(git('rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD').rstrip(b'\n'))
-    require(read_regular(merge_head) == main + b'\n', 'MERGE_HEAD must name origin/main alone')
-    bases = git('merge-base', '--all', 'HEAD', main).split()
+    merge_path = os.fsdecode(git('rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD').rstrip(b'\n'))
+    head, merge_head = b'HEAD', main
+    if custody:
+        head = git('rev-parse', '--verify', 'HEAD').strip()
+        merge_head = git('rev-parse', '--verify', '-q', 'MERGE_HEAD^{commit}', failure='custody parents differ').strip()
+        require(read_regular(merge_path) == merge_head + b'\n', 'custody parents differ')
+        git('merge-base', '--is-ancestor', merge_head, main, failure='custody parents differ')
+    else:
+        require(read_regular(merge_path) == main + b'\n', 'MERGE_HEAD must name origin/main alone')
+    bases = git('merge-base', '--all', head, merge_head).split()
     require(len(bases) == 1, 'merge base is not unique')
     stages = {}
     unmerged = git('ls-files', '-u', '-z', '--', relative)
@@ -259,8 +266,7 @@ def analyze(path, custody=False):
         require(name == relative.encode() and stage not in stages, 'row file is not unmerged')
         stages[stage] = mode, oid
     require(stages.keys() == {b'1', b'2', b'3'}, 'row file is not unmerged')
-    head = git('rev-parse', '--verify', 'HEAD').strip() if custody else b'HEAD'
-    for stage, commit in ((b'1', bases[0]), (b'2', head), (b'3', main)):
+    for stage, commit in ((b'1', bases[0]), (b'2', head), (b'3', merge_head)):
         mode, oid = stages[stage]
         require(mode in (b'100644', b'100755') and git('ls-tree', '-z', commit, '--', relative)
                 == b'%s blob %s\t%s\0' % (mode, oid, relative.encode()), 'index stages differ from the merge commits')
@@ -296,7 +302,7 @@ def analyze(path, custody=False):
         # `git merge` runs merge-ort with a histogram diff, which `git merge-file` lacks before Git 2.44.
         for style in STYLES:
             tree = git('-c', 'merge.conflictStyle=' + style, 'merge-tree', '--write-tree', '--no-messages',
-                       b'--merge-base=' + bases[0], 'HEAD', main, codes=(0, 1)).split(b'\n', 1)[0]
+                       b'--merge-base=' + bases[0], head, merge_head, codes=(0, 1)).split(b'\n', 1)[0]
             yield git('cat-file', 'blob', tree + b':' + relative.encode(), codes=(0, 128))
     require(any(labels.sub(rb'\1', merged) == image for merged in images()),
             'working file differs from the Git conflict image')
@@ -306,10 +312,10 @@ def analyze(path, custody=False):
              'parent_ids': parents[b'2'].keys() | parents[b'3'].keys(),
              'shared': parents[b'2'].keys() & parents[b'3'].keys(),
              'repeats': {key for stage in (b'2', b'3') for key, count in parents[stage].items() if count > 1},
-             'main_shared': {pair for pair in main_sibling_ids(git, main, relative) if pair[1] in parents[b'3']}}
+             'main_shared': {pair for pair in main_sibling_ids(git, merge_head, relative) if pair[1] in parents[b'3']}}
     if custody:  # A frozen whole file needs the conflict proof, but no per-block renderings.
-        return dict(found, git=git, relative=relative, head=head.decode(), merge_head=main.decode(),
-                    merge_path=merge_head, unmerged=unmerged)
+        return dict(found, git=git, relative=relative, head=head.decode(), merge_head=merge_head.decode(),
+                    merge_path=merge_path, unmerged=unmerged, main_tip=merge_head == main)
     try:
         source = lines(data.decode('utf-8'))
     except UnicodeDecodeError:
@@ -507,7 +513,7 @@ def sibling_ids(path):
 
 
 def main_sibling_ids(git, main, relative):
-    """(file name, row ID) pairs of the other regular row files in the folder of origin/main's tree."""
+    """(file name, row ID) pairs of the other regular row files in the merged main parent's folder."""
     folder, name = posixpath.split(relative)
     found = set()
     for entry in filter(None, git('ls-tree', '-z', main + b':' + os.fsencode(folder)).split(b'\0')):
@@ -587,6 +593,7 @@ def stage_custody(item, data, stage):
         staged = True
         require(git('cat-file', 'blob', ':' + relative) == data and read_regular(path) == data,
                 'custody result invalid')
+        return current['main_tip']
     except BaseException:
         with staged_bytes(path, item['data'], item['mode']) as original:
             expected = entry if staged else item['unmerged']
@@ -654,7 +661,8 @@ def run(argv, out):
             require(result_ids == item['parent_ids'], 'row id dropped', ids=sorted(item['parent_ids'] - result_ids))
             with staged_bytes(item['path'], data, item['mode']) as stage:
                 if custody:
-                    stage_custody(item, data, stage)
+                    main_tip = stage_custody(item, data, stage)
+                    report.append(field('main_tip', main_tip))
                 else:
                     unchanged()
                     os.replace(stage, item['path'])
