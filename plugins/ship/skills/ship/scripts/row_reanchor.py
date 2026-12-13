@@ -18,7 +18,8 @@ import tomllib
 import uuid
 
 PAIR_BYTES = 1024 * 1024
-ADAPT_KEYS = {'id', 'old', 'new', 'test', 'expect', 'failure_contains', 'claim'}
+ADAPT_METADATA = {'test', 'test_name_pattern', 'vitest_suite', 'failure_contains', 'claim'}
+ADAPT_KEYS = {'id', 'old', 'new', 'expect'} | ADAPT_METADATA
 FULL_SHA = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 # Only these same-mutant refusals show that the PR removed, moved or rewrote the mutant site, or that main lacks one copy.
 ADAPT_NEEDS = {'base old count must be 1', 'edit site missing at head', 'anchor does not map to its base equal block',
@@ -467,7 +468,7 @@ def adapt_need(row, fields, base, head):
     # Compare the mutated head texts: a smaller pair can write the same mutant as the derived pair.
     if head.replace(fields['old'], fields['new'], 1) != head.replace(*pair, 1):
         return False
-    require(any(key in fields and fields[key] != row.get(key) for key in ('test', 'failure_contains', 'claim'))
+    require(any(fields[key] != row.get(key) for key in ADAPT_METADATA & fields.keys())
             and ('expect' not in fields or fields['expect'] == row.get('expect')),
             'the same mutant re-anchors at head; use the plain re-anchor route')
     return True
