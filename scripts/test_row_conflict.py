@@ -47,6 +47,7 @@ def table(row_id, kind='row', **fields):
 
 
 BASE = PROJECT + table('X') + table('Y')
+MAIN_DUPS = table('B01') + table('B02')  # IDs that main already repeats across sibling row files
 
 
 def two_blocks(row_id):
@@ -376,6 +377,36 @@ class ApplyTests(Case):
             resolve_sibling, paths, events[:] = False, self.conflict(files), []
             self.assertEqual(self.in_process('apply', *self.apply_args(paths[0], 'both'))[0], 0)
             self.assertEqual(events, ['lock', 'scan', 'replace', 'unlock'])
+
+    def main_duplicates(self, rows_lane=table('A'), other_main=''):
+        """Main and its merge base repeat B01 and B02 in a sibling; the lane and main each append to the row file."""
+        return self.conflict({ROWS: (BASE + MAIN_DUPS, BASE + MAIN_DUPS + rows_lane, BASE + MAIN_DUPS + table('B')),
+                              OTHER: (PROJECT + MAIN_DUPS, PROJECT + MAIN_DUPS, PROJECT + MAIN_DUPS + other_main)})
+
+    def test_main_sibling_duplicates_pass_every_choice(self):
+        for choice, added in (('theirs', table('B')), ('ours', table('A')), ('both', table('A') + table('B'))):
+            with self.subTest(choice=choice):
+                path, other = self.main_duplicates()
+                result, = self.applied(self.apply_args(path, choice))
+                self.assertEqual((result['_blocks'][0]['choice'], result['written']), (choice, 'yes'))
+                self.assertEqual(path.read_text(), BASE + MAIN_DUPS + added)
+                self.assertEqual(other.read_text(), PROJECT + MAIN_DUPS)
+
+    def test_a_new_sibling_duplicate_beside_main_duplicates_is_refused(self):
+        for choice in ('ours', 'both'):  # main adds A to the sibling, and these choices keep the lane's A
+            with self.subTest(choice=choice):
+                path, _ = self.main_duplicates(other_main=table('A'))
+                self.assert_refused(['apply', *self.apply_args(path, choice)], 'duplicate row id', 'ids=A')
+        path, _ = self.main_duplicates(other_main=table('A'))
+        self.applied(self.apply_args(path, 'theirs'))
+        self.assertEqual(path.read_text(), BASE + MAIN_DUPS + table('B'))
+
+    def test_a_duplicate_inside_the_result_is_refused_beside_main_duplicates(self):
+        path, _ = self.main_duplicates(rows_lane=table('B01', old='o2'))
+        self.assertEqual(len(self.listed(path)[0]['_blocks']), 1)
+        self.assert_refused(['apply', *self.apply_args(path, 'ours')], 'duplicate row id', 'ids=B01')
+        self.applied(self.apply_args(path, 'theirs'))
+        self.assertEqual(path.read_text(), BASE + MAIN_DUPS + table('B'))
 
     def test_a6_table_kind_transitions(self):
         for first, second in itertools.permutations(KINDS, 2):

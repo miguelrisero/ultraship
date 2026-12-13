@@ -2,13 +2,15 @@
 """Resolve the conflict blocks of protected mutation row files in an origin/main merge, with one choice per block.
 
 `list` prints each block's row IDs. `apply` writes one row file with `ours`, `theirs` or `both` per block; `both` keeps
-the complete tables of both sides once per ID. Output holds counts, yes/no, choices, SHA-256 digests and the row IDs
-of the parent commits only, never row text.
+the complete tables of both sides once per ID. `apply` refuses a row ID that the result repeats, and a row ID that the
+result shares with a sibling row file unless origin/main's file already shares it with origin/main's siblings.
+Output holds counts, yes/no, choices, SHA-256 digests and the row IDs of the parent commits only, never row text.
 """
 import hashlib
 import importlib.util
 import os
 from pathlib import Path
+import posixpath
 import re
 import stat
 import subprocess
@@ -258,16 +260,17 @@ def analyze(path):
         mode, oid = stages[stage]
         require(mode in (b'100644', b'100755') and git('ls-tree', '-z', commit, '--', relative)
                 == b'%s blob %s\t%s\0' % (mode, oid, relative.encode()), 'index stages differ from the merge commits')
-    verified = set()  # a printed ID must name a table of a parent; reconstruction can expose string contents
+    parents = {}  # a printed ID must name a table of a parent; reconstruction can expose string contents
     for stage in stages:
         blob = git('cat-file', 'blob', stages[stage][1])
         require(not MARKER_LINE.search(blob), 'parent holds marker-like lines')
         try:
-            verified |= table_ids(tomllib.loads(blob.decode('utf-8')))
+            parents[stage] = table_ids(tomllib.loads(blob.decode('utf-8')))
         except UnicodeDecodeError:
             raise Refused('row file is not UTF-8') from None
         except tomllib.TOMLDecodeError:
             raise Refused('row file does not parse') from None
+    verified = set().union(*parents.values())
     attribute = git('check-attr', '-z', 'conflict-marker-size', '--', relative).split(b'\0')
     require(len(attribute) == 4 and attribute[1] == b'conflict-marker-size', 'git command failed')
     # Git uses 7 when the attribute is unspecified, unset or not positive; a size over 999 refuses as a differing image.
@@ -304,7 +307,8 @@ def analyze(path):
     for start, end in spans:
         require(all(unit[0] for side in (ours, theirs) for unit in side.within(start, end)), 'conflict outside row tables')
     return {'path': path, 'data': data, 'digest': hashlib.sha256(data).hexdigest(), 'source': source, 'blocks': blocks,
-            'verified': verified, 'ours': ours, 'theirs': theirs, 'base': base, 'spans': spans, 'mode': stat.S_IMODE(os.lstat(path).st_mode)}
+            'verified': verified, 'ours': ours, 'theirs': theirs, 'base': base, 'spans': spans, 'mode': stat.S_IMODE(os.lstat(path).st_mode),
+            'main_shared': parents[b'3'] & main_sibling_ids(git, main, relative)}
 
 
 def parse_blocks(source, size):
@@ -434,17 +438,34 @@ def resolve(found, choices):
     return result.encode('utf-8'), set(by_id), out + [field('outside_equal', True), field('parse', True)]
 
 
+def file_ids(data):
+    """Row IDs of a sibling row file; a file that holds conflict markers or does not parse has none."""
+    try:
+        return table_ids(tomllib.loads(data.decode('utf-8')) if data and not MARKER_LINE.search(data) else {})
+    except (UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return set()
+
+
 def sibling_ids(path):
-    """Row IDs of the other row files in the folder; files that hold conflict markers or do not parse are skipped."""
+    """Row IDs of the other row files in the working tree folder."""
     found = set()
     for entry in sorted(os.scandir(path.parent), key=lambda item: item.name):
         if not entry.name.endswith('.toml') or entry.name == path.name or not entry.is_file(follow_symlinks=False):
             continue
-        data = read_regular(entry.path)
-        try:
-            found |= table_ids(tomllib.loads(data.decode('utf-8')) if data and not MARKER_LINE.search(data) else {})
-        except (UnicodeDecodeError, tomllib.TOMLDecodeError):
-            continue
+        found |= file_ids(read_regular(entry.path))
+    return found
+
+
+def main_sibling_ids(git, main, relative):
+    """Row IDs of the other regular row files in the folder of origin/main's tree."""
+    folder, name = posixpath.split(relative)
+    found = set()
+    for entry in filter(None, git('ls-tree', '-z', main + b':' + os.fsencode(folder)).split(b'\0')):
+        info, _, entry_name = entry.partition(b'\t')
+        mode, kind, oid = info.split()
+        if kind == b'blob' and mode in (b'100644', b'100755') and entry_name.endswith(b'.toml') \
+                and entry_name != os.fsencode(name):
+            found |= file_ids(git('cat-file', 'blob', oid))
     return found
 
 
@@ -490,7 +511,7 @@ def run(argv, out):
     try:
         with folder_lock(item['path'].parent):  # held from the sibling scan through the replace
             unchanged()
-            sibling = sorted(result_ids & sibling_ids(item['path']))
+            sibling = sorted((result_ids & sibling_ids(item['path'])) - item['main_shared'])  # new duplicates only
             require(not sibling, 'duplicate row id', ids=sibling)
             with staged_bytes(item['path'], data, item['mode']) as stage:
                 unchanged()
