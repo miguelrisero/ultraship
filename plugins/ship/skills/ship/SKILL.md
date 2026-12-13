@@ -91,6 +91,8 @@ All conditions must hold on the current pushed head SHA:
    Missing or failed browser evidence blocks merge. CI and review supply zero substitute browser evidence.
 6. The [claim rows check](scripts/claim_rows.py) exits 0 on that head: save the PR body with `gh pr view <PR-URL> --json body --jq .body` to `<run-scratch>/claims/body.md` and each overflow claim comment body (§9 overflow claim rows, which keep the `row` cell) to its own file under `<run-scratch>/claims/`, run `git -C <abs worktree> fetch origin main`, then run `python3 "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/claim_rows.py" --worktree <abs worktree> --head <head SHA> --body-file <run-scratch>/claims/body.md` with one more `--body-file` for each comment file, and re-run it after any push or body edit.
    A legacy inventory table without a `row` column produces an advisory finding; new inventories carry the `row` column.
+7. When the [review passes trigger](references/pipeline.md#5-review-passes) applies, the PR has one ledger comment with a status for each of the five passes.
+   Its last line names the current head with zero unread units or only the last fix commit unread.
 
 For `merge.method=ready`, include [Babysit's Done evidence](../babysit/SKILL.md#done) and run [customer readiness](references/pr-state.md#customer-readiness) once after verification.
 This rule covers full and light runs. Report only the successful handoff: `pull request ready`, URL, SHA and customer maintainer action.
