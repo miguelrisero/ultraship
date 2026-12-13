@@ -20,11 +20,10 @@ Use the UTC time at dispatch. The peak window starts at 08:00Z and ends before 2
 | Lane-owned protected-row review | `reviewer--opus`, `reviewer--astra` | `reviewer--opus`, `reviewer--astra` | `reviewer--luna` |
 
 Give every triage seat, including `reviewer--sonnet`, the [Babysit triage contract](../../babysit/SKILL.md#one-round) with per-item dispositions.
-Resolve each seat's model from its agent definition.
-Apply the contributor rule to slice, verification, completion-gate and lane-owned protected-row reviewers and to billing and authorization verifiers.
-Use the [commit record](pipeline.md#commit-record) on the run board for the reviewed range.
-Skip each seat whose resolved model contributed to any commit in that range. Keep the chain order for the eligible seats.
-Take the billing and authorization verifier from the chain `verifier--opus`, `verifier--astra`, `verifier--sonnet`. Hold the verification when a commit that the lane added to the reviewed range has a missing attribution in the commit record, or when no eligible registered verifier remains. Resume it when the commit record attributes every such commit and an eligible registered verifier is available.
+Require session independence for slice, verification, completion-gate and lane-owned protected-row reviewers and for billing and authorization verifiers.
+Dispatch a fresh session that wrote no commit in the reviewed range. The session may use the writer's model.
+Start from the frozen diff with no writer context. Never continue a writer session or let the driver review or verify its own commits.
+Take the billing and authorization verifier from the chain `verifier--opus`, `verifier--astra`, `verifier--sonnet`. Hold verification until an eligible registered verifier is available.
 Use `reviewer--astra` for the completion-gate review only when `reviewer--opus` is unavailable or ineligible.
 Use `reviewer--luna` as the last fallback for both [important planning](pipeline.md#important-planning) rounds, after the refutation chain and after the verification reviewer chain.
 Use `driver--astra` only when `ship:driver` is unavailable.
@@ -39,7 +38,7 @@ If an owner-selected Fable or Sol seat is unavailable, use the applicable chain.
 
 For completion-gate and lane-owned protected-row review, use the applicable [chain above](#peak-window-rule).
 Try `reviewer--sol` first only when the owner names Sol for that lane or brief.
-Apply the contributor rule to every candidate, including owner selections and fallbacks.
+Require session independence for every candidate, including owner selections and fallbacks.
 Treat each seat under an active runway hold as unavailable.
 For row review, require a reviewer independent of both the PR author and the writer.
 Skip unavailable or ineligible seats in order. Use `reviewer--luna` only as the last eligible fallback.
