@@ -38,9 +38,9 @@ migration files, or an unparseable config or migration.
 The reason goes to stderr. A Git failure prints only the subcommand and the exit code, because Git's output can quote
 a remote URL with its credentials. A config or migration that cannot be parsed prints only its path, the commit, the
 exception type and the line numbers the exception carries, because a parser's text can quote the file and the file can
-hold credentials; a config refusal names an option, never its value. Each other printed line shows `<url>` in place
-of each URL, also an scp-like `user@host:path`. The script changes nothing in the repository except what the fetch
-updates.
+hold credentials; a config refusal names an option, never its value, and a folder refusal names the ini, the section
+and the option, never the folder that the value builds. Each other printed line shows `<url>` in place of each URL,
+also an scp-like `user@host:path`. The script changes nothing in the repository except what the fetch updates.
 """
 import ast
 from collections import namedtuple
@@ -81,8 +81,9 @@ SCP_URL = re.compile(r'[^\s@]+@[^\s@:/]+:\S*')
 # Git commands that list paths run with these options, so the repository's Git config cannot hide a submodule path or
 # quote a path.
 PATH_CONFIG = ('-c', 'diff.ignoreSubmodules=none', '-c', 'core.quotePath=false')
-# One `alembic.ini` section: its script location and its (folder, recursive) version folders.
-Section = namedtuple('Section', 'script folders')
+# One `alembic.ini` section: its script location, the option that names its version folders (`version_locations` or
+# `script_location`), and its (folder, recursive) version folders.
+Section = namedtuple('Section', 'script option folders')
 # One Alembic configuration at one commit: its (folder, recursive) version folders and its sorted heads.
 Config = namedtuple('Config', 'folders heads')
 
@@ -302,7 +303,9 @@ def version_folders(ini, content, sha):
             if not folders:
                 raise Refusal(f'cannot parse {ini} at {sha}: version_locations names no folder')
             recursive = parser.get(section, 'recursive_version_locations', fallback='false').strip() == 'true'
-            sections[section] = Section(posixpath.dirname(default), [(folder, recursive) for folder in folders])
+            sections[section] = Section(posixpath.dirname(default),
+                                        'version_locations' if locations else 'script_location',
+                                        [(folder, recursive) for folder in folders])
     except (UnicodeDecodeError, configparser.Error) as error:
         raise Refusal(f'cannot parse {ini} at {sha}: {parse_failure(error)}') from None
     return sections
@@ -376,19 +379,22 @@ def alembic_configs(top, sha):
     texts = read_blobs(top, entries, inis, sha)
     found = {}
     for ini in inis:
-        for section, (script, folders) in version_folders(ini, texts[ini], sha).items():
+        for section, (script, option, folders) in version_folders(ini, texts[ini], sha).items():
+            # A folder refusal names the ini, the section and the option, never a folder built from the option's
+            # value: an indented line continues the value, so the value can carry credentials.
+            label = f'{ini} [{section}]'
             paths = set()
             for folder in folders:
                 # A version folder that holds a migration file is a folder in the tree.
                 files = {path for path in entries if migration_path(path, [folder])}
                 if not files:
-                    raise Refusal(f'zero migration files in {folder[0] or "."} at {sha}')
+                    raise Refusal(f'zero migration files for {label} {option} at {sha}')
                 paths |= files
             # Alembic loads the script location as a folder, also when `version_locations` names the version folders.
             # The empty path is the repository root.
             if script and script not in directories:
-                raise Refusal(f'{script} is not a directory at {sha}')
-            found[f'{ini} [{section}]'] = (tuple(folders), paths)
+                raise Refusal(f'{label} script_location is not a directory at {sha}')
+            found[label] = (tuple(folders), paths)
     every = sorted(set().union(*(paths for _, paths in found.values())))
     contents = read_blobs(top, entries, every, sha)
     parsed = {path: migration_entry(path, contents[path], sha) for path in every}

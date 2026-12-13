@@ -220,7 +220,7 @@ class PushWindowTest(unittest.TestCase):
                                 remove=[f'{VERSIONS}/0001_base.py', f'{VERSIONS}/0002_users.py'])
         result = self.run_window('record')
         self.assertEqual((result.returncode, result.stdout, result.stderr),
-                         (2, '', f'push window: zero migration files in {VERSIONS} at {sha}\n'))
+                         (2, '', f'push window: zero migration files for {INI} [alembic] script_location at {sha}\n'))
         self.assertFalse(self.record_file.exists())
 
     def test_zero_migration_files_after_main_empties_the_folder_exits_2(self):
@@ -228,14 +228,14 @@ class PushWindowTest(unittest.TestCase):
         sha = self.advance_main(remove=[VERSIONS])
         result = self.run_window('check')
         self.assertEqual((result.returncode, result.stdout, result.stderr),
-                         (2, '', f'push window: zero migration files in {VERSIONS} at {sha}\n'))
+                         (2, '', f'push window: zero migration files for {INI} [alembic] script_location at {sha}\n'))
 
     def test_zero_migration_files_after_main_moves_the_folder_exits_2(self):
         self.recorded()
         sha = self.advance_main(move=['backend/api/migrations', 'backend/api/schema'])
         result = self.run_window('check')
         self.assertEqual((result.returncode, result.stdout, result.stderr),
-                         (2, '', f'push window: zero migration files in {VERSIONS} at {sha}\n'))
+                         (2, '', f'push window: zero migration files for {INI} [alembic] script_location at {sha}\n'))
 
     def test_record_from_another_worktree_exits_2(self):
         self.recorded()
@@ -532,8 +532,42 @@ class PushWindowTest(unittest.TestCase):
                                  'backend/api/env.txt': 'not a folder\n'})
         result = self.run_window('record')
         self.assertEqual((result.returncode, result.stdout, result.stderr),
-                         (2, '', f'push window: backend/api/env.txt is not a directory at {sha}\n'))
+                         (2, '', f'push window: {INI} [alembic] script_location is not a directory at {sha}\n'))
         self.assertFalse(self.record_file.exists())
+
+    def assert_folder_refusal_prints_no_config_value(self, ini, reason):
+        """Main gains the ini after the word; check and a new record each exit 2 with the reason and no value."""
+        self.recorded()
+        sha = self.advance_main({INI: ini})
+        fresh = self.tmp / 'run' / 'fresh.json'
+        for command, record_file in (('check', self.record_file), ('record', fresh)):
+            with self.subTest(command=command):
+                result = self.run_window(command, record_file=record_file)
+                self.assertEqual((result.returncode, result.stdout, result.stderr),
+                                 (2, '', f'push window: {reason} at {sha}\n'))
+                self.assertNotIn('SYNTHETIC_SECRET', result.stdout + result.stderr)
+        self.assertFalse(fresh.exists())
+
+    def test_indented_credential_under_script_location_prints_no_value(self):
+        # The indented line continues the script location, so its version folder holds zero migration files.
+        self.assert_folder_refusal_prints_no_config_value(
+            '[alembic]\nscript_location = migrations\n    password = SYNTHETIC_SECRET\n',
+            f'zero migration files for {INI} [alembic] script_location')
+
+    def test_indented_credential_under_script_location_with_version_locations_prints_no_value(self):
+        # The version folder holds the migrations, and the continued script location is not a folder in the tree.
+        self.assert_folder_refusal_prints_no_config_value(
+            '[alembic]\nscript_location = migrations\n    password = SYNTHETIC_SECRET\n'
+            'version_locations = %(here)s/migrations/postgresql/versions\n',
+            f'{INI} [alembic] script_location is not a directory')
+
+    def test_indented_credential_under_version_locations_prints_no_value(self):
+        # The indented line continues the version locations, and `os` splits them only on the OS path separator.
+        self.assert_folder_refusal_prints_no_config_value(
+            '[alembic]\nscript_location = %(here)s/migrations/postgresql\n'
+            'version_locations = %(here)s/migrations/postgresql/versions\n    password = SYNTHETIC_SECRET\n'
+            'path_separator = os\n',
+            f'zero migration files for {INI} [alembic] version_locations')
 
     def test_record_write_failure_exits_2_and_leaves_no_file(self):
         # The script reconfigures its streams, so they are text wrappers over bytes.
