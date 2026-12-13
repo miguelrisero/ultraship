@@ -179,22 +179,24 @@ while :; do # bound: the start and remaining deadlines exit the loop
       while IFS= read -r name; do
         # Any report on the head, counted or not, makes a queue-only context an ordinary required context.
         if grep -Fxq -- "$name" <<<"$QUEUE_ONLY_CONTEXTS" && ! grep -Fxq -- "$name" <<<"$shown"; then
-          queued+="queue-only, not awaited: $name"$'\n'
+          queued+=$'\n'"queue-only, not awaited: $name"
         elif [ -n "$name" ] && ! grep -Fxq -- "$name" <<<"$reported"; then
           rows+=$'\n'"pending"$'\t'"$name"$'\t'
           missing=1
         fi
       done <<<"$required"
       buckets="$(cut -f1 <<<"$rows")"
+      # The output lists the queue-only contexts after the rows that decide the result.
+      rows+="$queued"
       if grep -qxE 'fail|cancel' <<<"$buckets"; then
         judged
-        printf '%s\n%s' "$rows" "$queued"
+        printf '%s\n' "$rows"
         exit 1
       fi
       # gh puts skipped and neutral conclusions in `skipping`; GitHub accepts both for a required check.
       if ! grep -qvxE 'pass|skipping' <<<"$buckets"; then
         judged
-        printf '%s\n%s' "$rows" "$queued"
+        printf '%s\n' "$rows"
         [ -z "$conflict" ] || echo "$conflict; the merge path must resolve it"
         exit 0
       fi
@@ -209,7 +211,7 @@ while :; do # bound: the start and remaining deadlines exit the loop
   [ "$elapsed" -le "$waited" ] || waited=$elapsed
   if [ "$waited" -ge "$timeout" ]; then
     judged
-    [ -z "$rows" ] || printf '%s\n%s' "$rows" "$queued"
+    [ -z "$rows" ] || printf '%s\n' "$rows"
     echo "checks still pending after ${waited}s"
     [ -z "$note" ] || echo "$note"
     if [ -s "$skips" ]; then
