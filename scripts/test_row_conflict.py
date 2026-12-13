@@ -256,12 +256,25 @@ class ApplyTests(Case):
 
     def test_identical_retired_tables_in_separate_blocks(self):
         shared = table('R', 'retired') + table('S', 'retired')
-        for choices in (('both', 'both'), ('ours', 'theirs')):
-            with self.subTest(choices=choices):
-                path = self.separated(shared, shared)
-                self.applied(self.apply_args(path, *choices))
-                self.assertEqual(ids_by_kind(path), {'row': ['B', 'X', 'Y', 'A'] if choices[0] == 'both' else ['X', 'Y'],
-                                                      'retired': ['R', 'S']})
+        path = self.separated(shared, shared)
+        self.assert_refused(['apply', *self.apply_args(path, 'ours', 'theirs')], 'row id dropped', 'ids=A,B')
+        self.applied(self.apply_args(path, 'both', 'both'))
+        self.assertEqual(ids_by_kind(path), {'row': ['B', 'X', 'Y', 'A'], 'retired': ['R', 'S']})
+
+    def test_shared_tables_require_exact_bytes(self):
+        shared = table('R', 'retired')
+        lines = shared.splitlines(keepends=True)
+        lines[-2], lines[-1] = lines[-1], lines[-2]
+        for difference, other in (('whitespace', ' \t\n' + shared), ('comment', f'# {SENTINEL}\n' + shared),
+                                  ('field order', ''.join(lines))):
+            with self.subTest(difference=difference, blocks=1):
+                path, = self.conflict({ROWS: (BASE, BASE + shared + table('A'), BASE + table('B') + other)}, 'diff3')
+                self.assert_refused(['apply', *self.apply_args(path, 'both')], 'row id differs on both sides',
+                                    'block=1', 'ids=R')
+            with self.subTest(difference=difference, blocks=2):
+                path = self.separated(shared, other)
+                self.assert_refused(['apply', *self.apply_args(path, 'both', 'both')], 'row id differs on both sides',
+                                    'ids=R')
 
     def test_identical_row_in_a_block_and_a_clean_merge(self):
         shared = table('K')
@@ -281,6 +294,23 @@ class ApplyTests(Case):
         path, = self.conflict({ROWS: (BASE, BASE + table('A') * 2, BASE + table('B'))}, 'diff3')
         self.assert_refused(['apply', *self.apply_args(path, 'both')], 'duplicate row id', 'ids=A')
 
+    def test_unchosen_parent_repeats_a_selected_id(self):
+        once = BASE + table('A')
+        twice = BASE + table('A', old='other') + table('A', 'retired')
+        for choice, lane, main in (('ours', once, twice), ('theirs', twice, once)):
+            with self.subTest(choice=choice):
+                path, = self.conflict({ROWS: (BASE, lane, main)}, 'diff3')
+                self.assert_refused(['apply', *self.apply_args(path, choice)], 'duplicate row id', 'ids=A')
+
+    def test_ours_refuses_to_drop_ids_only_theirs_has(self):
+        main = BASE + table('R', 'retired') + table('H', 'hand_run')
+        path, = self.conflict({ROWS: (BASE, BASE + table('A'), main)}, 'diff3')
+        self.assert_refused(['apply', *self.apply_args(path, 'ours')], 'row id dropped', 'ids=H,R')
+
+    def test_both_refuses_a_clean_deletion_outside_the_block(self):
+        path, = self.conflict({ROWS: (BASE, PROJECT + table('Y') + table('A'), BASE + table('B'))})
+        self.assert_refused(['apply', *self.apply_args(path, 'both')], 'row id dropped', 'ids=X')
+
     def test_t5_differing_shared_id_refuses_both_and_passes_one_side(self):
         files = {ROWS: (BASE, PROJECT + table('X', old='o2') + table('Y'), PROJECT + table('X', old='o3') + table('Y'))}
         path, = self.conflict(files)
@@ -293,10 +323,10 @@ class ApplyTests(Case):
                 self.assertEqual((block['kept_ids'], block['dropped_ids'], block['changed_ids']), ('X', '', 'X'))
                 self.assertEqual(path.read_text(), files[ROWS][1 if choice == 'ours' else 2])
 
-    def test_t6_ours_drops_the_main_row_and_claim_rows_refuses_it(self):
+    def test_t6_ours_and_claim_rows_refuse_a_missing_main_row(self):
         path = self.t1()
-        block, = self.applied(self.apply_args(path, 'ours'))[0]['_blocks']
-        self.assertEqual((block['kept_ids'], block['dropped_ids'], block['changed_ids']), ('A', 'B', ''))
+        self.assert_refused(['apply', *self.apply_args(path, 'ours')], 'row id dropped', 'ids=B')
+        path.write_text(BASE + table('A'))  # exercise the independent claim check on a lossy merge
         self.git('add', '--', ROWS)
         self.git('commit', '-q', '--no-edit')
         head = self.git('rev-parse', 'HEAD').stdout.decode().strip()
@@ -308,11 +338,9 @@ class ApplyTests(Case):
         self.assertRegex(done.stdout, rf'^refused: {ROWS}#B from the main merge base [0-9a-f]{{12}} is missing')
         self.assertNotIn(SENTINEL, done.stdout + done.stderr)
 
-    def test_t7_theirs_prints_the_unclaimed_lane_loss(self):
+    def test_t7_theirs_refuses_the_unclaimed_lane_loss(self):
         path = self.t1()
-        block, = self.applied(self.apply_args(path, 'theirs'))[0]['_blocks']
-        self.assertEqual((block['kept_ids'], block['dropped_ids'], block['changed_ids']), ('B', 'A', ''))
-        self.assertEqual(path.read_text(), BASE + table('B'))
+        self.assert_refused(['apply', *self.apply_args(path, 'theirs')], 'row id dropped', 'ids=A')
 
     def test_t12_row_and_retired_table_with_one_id(self):
         path, = self.conflict({ROWS: (BASE, BASE + table('Z'), BASE + table('Z', kind='retired'))})
@@ -357,10 +385,14 @@ class ApplyTests(Case):
                             'block=2')
         self.assert_refused(['apply', *self.apply_args(path, 'theirs', 'both')], 'mixed choices in one table span',
                             'block=1')
+        self.assert_refused(['apply', *self.apply_args(path, 'ours', 'theirs')], 'row id dropped', 'ids=B')
+        lane = BASE + two_blocks('A')
+        main = BASE + two_blocks('A').replace('id =', 'id  =').replace('tA', 'tB')
+        path, = self.conflict({ROWS: (BASE, lane, main)})
         result, = self.applied(self.apply_args(path, 'ours', 'theirs'))
         self.assertEqual([(block['choice'], block['kept_ids'], block['dropped_ids'], block['changed_ids'])
-                          for block in result['_blocks']], [('ours', 'A', 'B', ''), ('theirs', '', '', 'A')])
-        self.assertEqual(path.read_text(), BASE + two_blocks('A').replace('tA', 'tB'))
+                          for block in result['_blocks']], [('ours', 'A', '', 'A'), ('theirs', 'A', '', 'A')])
+        self.assertEqual(path.read_text(), main.replace('id  = "A"', 'id = "A"'))
 
     def test_c1_both_on_two_blocks_in_one_table_keeps_each_table_once(self):
         path, = self.conflict({ROWS: (BASE, BASE + two_blocks('A'), BASE + two_blocks('B'))})
@@ -377,10 +409,10 @@ class ApplyTests(Case):
 
     def test_b1_two_files_take_different_choices_in_two_calls(self):
         paths = self.conflict({ROWS: (BASE, BASE + table('A'), BASE + table('B')),
-                               OTHER: (PROJECT, PROJECT + table('P'), PROJECT + table('Q'))})
+                               OTHER: (PROJECT, PROJECT + table('P'), PROJECT + table('P', old='other'))})
         first, = self.applied(self.apply_args(paths[0], 'both'))
         second, = self.applied(self.apply_args(paths[1], 'ours'))
-        self.assertEqual((first['_blocks'][0]['kept_ids'], second['_blocks'][0]['dropped_ids']), ('A,B', 'Q'))
+        self.assertEqual((first['_blocks'][0]['kept_ids'], second['_blocks'][0]['changed_ids']), ('A,B', 'P'))
         self.assertEqual((paths[0].read_text(), paths[1].read_text()),
                          (BASE + table('A') + table('B'), PROJECT + table('P')))
 
@@ -397,7 +429,7 @@ class ApplyTests(Case):
                                OTHER: (PROJECT, PROJECT + table('P'), PROJECT + table('K'))})
         self.applied(self.apply_args(paths[0], 'both'))  # the sibling still holds markers, so it is skipped
         self.assert_refused(['apply', *self.apply_args(paths[1], 'both')], 'duplicate row id', 'ids=K')
-        self.applied(self.apply_args(paths[1], 'ours'))
+        self.assert_refused(['apply', *self.apply_args(paths[1], 'ours')], 'row id dropped', 'ids=K')
 
     def test_c2_the_sibling_scan_and_the_replace_run_under_the_folder_lock(self):
         files = {ROWS: (BASE, BASE + table('K'), BASE + table('B')),
@@ -436,9 +468,9 @@ class ApplyTests(Case):
                               OTHER: (PROJECT + MAIN_DUPS, PROJECT + MAIN_DUPS, PROJECT + MAIN_DUPS + other_main)})
 
     def test_main_sibling_duplicates_pass_every_choice(self):
-        for choice, added in (('theirs', table('B')), ('ours', table('A')), ('both', table('A') + table('B'))):
+        for choice, added in (('theirs', table('B')), ('ours', table('B', old='other')), ('both', table('A') + table('B'))):
             with self.subTest(choice=choice):
-                path, other = self.main_duplicates()
+                path, other = self.main_duplicates(rows_lane=table('A') if choice == 'both' else table('B', old='other'))
                 result, = self.applied(self.apply_args(path, choice))
                 self.assertEqual((result['_blocks'][0]['choice'], result['written']), (choice, 'yes'))
                 self.assertEqual(path.read_text(), BASE + MAIN_DUPS + added)
@@ -450,15 +482,13 @@ class ApplyTests(Case):
                 path, _ = self.main_duplicates(other_main=table('A'))
                 self.assert_refused(['apply', *self.apply_args(path, choice)], 'duplicate row id', 'ids=A')
         path, _ = self.main_duplicates(other_main=table('A'))
-        self.applied(self.apply_args(path, 'theirs'))
-        self.assertEqual(path.read_text(), BASE + MAIN_DUPS + table('B'))
+        self.assert_refused(['apply', *self.apply_args(path, 'theirs')], 'row id dropped', 'ids=A')
 
     def test_a_duplicate_inside_the_result_is_refused_beside_main_duplicates(self):
         path, _ = self.main_duplicates(rows_lane=table('B01', old='o2'))
         self.assertEqual(len(self.listed(path)[0]['_blocks']), 1)
         self.assert_refused(['apply', *self.apply_args(path, 'ours')], 'duplicate row id', 'ids=B01')
-        self.applied(self.apply_args(path, 'theirs'))
-        self.assertEqual(path.read_text(), BASE + MAIN_DUPS + table('B'))
+        self.assert_refused(['apply', *self.apply_args(path, 'theirs')], 'duplicate row id', 'ids=B01')
 
     def test_a_third_sibling_duplicate_beside_a_main_duplicate_is_refused(self):
         # Main adds K to the row file and to its sibling; the lane adds L to the row file and K to a third file.
@@ -470,8 +500,7 @@ class ApplyTests(Case):
                 path = self.conflict(files)[0]
                 self.assert_refused(['apply', *self.apply_args(path, choice)], 'duplicate row id', 'ids=K')
         path = self.conflict(files)[0]
-        self.applied(self.apply_args(path, 'ours'))
-        self.assertEqual(path.read_text(), BASE + table('L'))
+        self.assert_refused(['apply', *self.apply_args(path, 'ours')], 'row id dropped', 'ids=K')
 
     def test_a_duplicate_in_a_third_file_after_the_lane_deletes_the_main_sibling_is_refused(self):
         # Main keeps K in the row file and in its sibling; the lane deletes the sibling and adds K to a third file.
@@ -493,8 +522,7 @@ class ApplyTests(Case):
                 path = self.conflict(files)[0]
                 self.assert_refused(['apply', *self.apply_args(path, choice)], 'duplicate row id', 'ids=K')
         path = self.conflict(files)[0]
-        self.applied(self.apply_args(path, 'theirs'))
-        self.assertEqual(path.read_text(), BASE + table('B'))
+        self.assert_refused(['apply', *self.apply_args(path, 'theirs')], 'row id dropped', 'ids=K')
 
     def test_an_unreadable_sibling_refuses_the_resolution(self):
         files = {ROWS: (BASE, BASE + table('K'), BASE + table('B')), OTHER: (PROJECT + table('K'),) * 3}
@@ -524,9 +552,11 @@ class ApplyTests(Case):
                         self.assert_refused(['apply', *self.apply_args(path, choice)], 'sibling row file unreadable',
                                             run=self.in_process)
                     self.assertEqual(other.read_text(), PROJECT + table('K'))
-        path, _ = self.conflict(files)
-        self.applied(self.apply_args(path, 'theirs'))
-        self.assertEqual(path.read_text(), BASE + table('B'))
+        path, other = self.conflict(files)
+        self.assert_refused(['apply', *self.apply_args(path, 'theirs')], 'row id dropped', 'ids=K')
+        other.write_text(PROJECT)
+        self.applied(self.apply_args(path, 'both'))
+        self.assertEqual(path.read_text(), BASE + table('K') + table('B'))
 
     def test_a6_table_kind_transitions(self):
         for first, second in itertools.permutations(KINDS, 2):
