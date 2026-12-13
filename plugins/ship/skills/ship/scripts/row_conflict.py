@@ -7,6 +7,9 @@ It refuses differing copies, repeats within a parent, and IDs shared with a sibl
 already shares them with origin/main's sibling of that name. A sibling row file that cannot be read refuses `apply`.
 `custody` writes and stages one frozen CoC result for the verified merge parents.
 Output holds counts, yes/no, choices, SHA-256 digests and the row IDs of the parent commits only, never row text.
+Threat model: one writer per worktree, as the lane route requires; the folder lock serializes the row tools, and Git's
+index lock keeps each index write whole. A second Git process writing the same index during a run is outside this
+model: the re-checks narrow that window but do not close it, and step 7 reviews the result at the exact head.
 """
 from collections import Counter
 import hashlib
