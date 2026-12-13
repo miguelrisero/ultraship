@@ -315,7 +315,7 @@ def analyze(path, custody=False):
              'main_shared': {pair for pair in main_sibling_ids(git, merge_head, relative) if pair[1] in parents[b'3']}}
     if custody:  # A frozen whole file needs the conflict proof, but no per-block renderings.
         return dict(found, git=git, relative=relative, head=head.decode(), merge_head=merge_head.decode(),
-                    merge_path=merge_path, unmerged=unmerged)
+                    merge_path=merge_path, unmerged=unmerged, main_tip=merge_head == main)
     try:
         source = lines(data.decode('utf-8'))
     except UnicodeDecodeError:
@@ -593,6 +593,7 @@ def stage_custody(item, data, stage):
         staged = True
         require(git('cat-file', 'blob', ':' + relative) == data and read_regular(path) == data,
                 'custody result invalid')
+        return current['main_tip']
     except BaseException:
         with staged_bytes(path, item['data'], item['mode']) as original:
             expected = entry if staged else item['unmerged']
@@ -660,7 +661,8 @@ def run(argv, out):
             require(result_ids == item['parent_ids'], 'row id dropped', ids=sorted(item['parent_ids'] - result_ids))
             with staged_bytes(item['path'], data, item['mode']) as stage:
                 if custody:
-                    stage_custody(item, data, stage)
+                    main_tip = stage_custody(item, data, stage)
+                    report.append(field('main_tip', main_tip))
                 else:
                     unchanged()
                     os.replace(stage, item['path'])

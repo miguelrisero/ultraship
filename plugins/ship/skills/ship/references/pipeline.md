@@ -178,6 +178,7 @@ Apply the [writer brief rules](#3-slices) to every writer dispatched here.
    Merge that commit into the feature branch. Match it to the sole `MERGE_HEAD` during conflict resolution.
    Resolve conflicts and rerun the affected tests that the brief admits.
    Require an empty `refs/replace` namespace when collecting evidence.
+   If `custody` prints `main_tip=no`, merge the current `origin/main` tip before any push, even with a recorded base. Resolve any new row conflict with the row tools. Repeat the independent row review at the integrated head under [step 7](../../../agents/driver.md#lane-owned-row-route).
 2. Record the feature head SHA and the fetched base SHA used for that head. Reuse the recorded base if this round needs no merge.
    If the branch has no base record, use step 1 to establish one and run the applicable checks.
    Bind the test results to that feature head. Record pending checks for an authorized [ready-state exception](../../babysit/SKILL.md#ready-state-integration-check).
