@@ -133,8 +133,8 @@ def verify(found, verified, advisory=False):
 
 def table_ids(document):
     """Count the string IDs of a parsed document's row, hand_run and retired tables."""
-    tables = [table for kind in KINDS if isinstance(document.get(kind), list) for table in document[kind]]
-    return Counter(table['id'] for table in tables if isinstance(table, dict) and isinstance(table.get('id'), str))
+    return Counter(table['id'] for kind in KINDS if isinstance(document.get(kind), list)
+                   for table in document[kind] if isinstance(table, dict) and isinstance(table.get('id'), str))
 
 
 def table_text(source, unit):
@@ -269,7 +269,7 @@ def analyze(path, custody=False):
             text = blob.decode('utf-8')
             parents[stage] = table_ids(tomllib.loads(text))
             if custody and stage in (b'2', b'3'):
-                verify(inventory(text)[0], parents[stage])
+                verified_inventory(text, parents[stage])
         except UnicodeDecodeError:
             raise Refused('row file is not UTF-8') from None
         except tomllib.TOMLDecodeError:
@@ -356,15 +356,16 @@ def list_file(found):
     ours, theirs, base = found['ours'], found['theirs'], found['base']
     for number, (block, span) in enumerate(zip(found['blocks'], found['spans'])):
         mine, other = ours.touched(*ours.ranges[number]), theirs.touched(*theirs.ranges[number])
+        mine_ids, other_ids = ids(mine), ids(other)
         texts = {unit[1]: table_text(ours.lines, unit) for unit in mine}
-        shared = [key for key in ids(mine) if key in ids(other)]
+        shared = texts.keys() & other_ids
+        differing = {unit[1] for unit in other if unit[1] in shared and texts[unit[1]] != table_text(theirs.lines, unit)}
         out += [field('block', number + 1), field('lines', block['start'] + 1), field('markers', block['markers']),
-                field('split', span != (block['start'], block['end'])), field('ours_ids', ids(mine)),
-                field('theirs_ids', ids(other)),
+                field('split', span != (block['start'], block['end'])),
+                field('ours_ids', mine_ids), field('theirs_ids', other_ids),
                 field('base_ids', ids(base.touched(*base.ranges[number])) if base else []),
-                field('shared_ids', shared),
-                field('differing_ids', [key for key in shared if any(
-                    texts[key] != table_text(theirs.lines, unit) for unit in other if unit[1] == key)])]
+                field('shared_ids', [key for key in mine_ids if key in shared]),
+                field('differing_ids', [key for key in mine_ids if key in differing])]
     return out
 
 
@@ -384,13 +385,18 @@ def splice(source, replaced):
     return result
 
 
+def verified_inventory(text, parent_ids):
+    tables, document = inventory(text)
+    verify(tables, parent_ids)
+    return tables, document
+
+
 def unique_tables(found, tables, **context):
     """Keep the first copy only when each parent supplies the ID once and the table bytes match."""
     kept, repeats, differing = {}, set(), set()
-    for unit, text in tables:
-        key = unit[1]
+    for (_, key, start, _), text in tables:
         if key not in kept:
-            kept[key] = (unit, text)
+            kept[key] = (start, text)
         elif key not in found['shared']:
             repeats.add(key)
         elif kept[key][1] != text:
@@ -429,18 +435,15 @@ def resolve(found, choices):
     replaced.sort()
     result = splice(source, replaced)
     require(not MARKER_LINE.search(result.encode()), 'malformed conflict markers')
-    after, document = inventory(result)
-    verify(after, found['parent_ids'])
+    after, document = verified_inventory(result, found['parent_ids'])
     # Separate spans, single-side choices and clean Git additions meet only in the assembled file.
     keys = ids(after)
     if len(keys) != len(set(keys)):
         result_lines = lines(result)
         kept = unique_tables(found, ((unit, table_text(result_lines, unit)) for unit in after if unit[0]))
-        starts = {unit[2] for unit, _ in kept.values()}
-        redundant = [(start, end, '') for kind, _, start, end in after if kind and start not in starts]
+        redundant = [(start, end, '') for kind, key, start, end in after if kind and start != kept[key][0]]
         result = splice(result_lines, redundant)
-        after, document = inventory(result)
-        verify(after, found['parent_ids'])
+        after, document = verified_inventory(result, found['parent_ids'])
         require(ids(after) == list(kept), 'table inventory differs from the parsed document')
     result_lines, by_id, counts = lines(result), {}, {kind: 0 for kind in KINDS}
     for unit in after:
@@ -545,8 +548,7 @@ def custody_result(item, pr, decision, digest):
     data = custody_bytes(result['path'], result['sha256'], 'custody result invalid')
     require(not MARKER_LINE.search(data), 'custody result invalid')
     try:
-        tables, document = inventory(data.decode('utf-8'))
-        verify(tables, item['parent_ids'])
+        _, document = verified_inventory(data.decode('utf-8'), item['parent_ids'])
     except (Refused, ValueError, RecursionError):
         raise Refused('custody result invalid') from None
     counts = table_ids(document)
