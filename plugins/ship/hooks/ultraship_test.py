@@ -261,7 +261,7 @@ class ShipPackagingTests(unittest.TestCase):
         marketplace = json.loads((ship.parents[1] / '.claude-plugin/marketplace.json').read_text())
         entry, = [item for item in marketplace['plugins'] if item['name'] == 'ship']
         self.assertEqual(manifest['version'], entry['version'])
-        self.assertEqual(manifest['version'], '1.23.13')
+        self.assertEqual(manifest['version'], '1.23.14')
         self.assertEqual((marketplace['name'], manifest['name'], entry['source']),
                          ('ultraship', 'ship', './plugins/ship'))
         self.assertEqual(manifest['repository'], 'https://github.com/miguelrisero/ultraship')
@@ -1774,7 +1774,9 @@ class WriterGuardedWriteTests(unittest.TestCase):
 class OwnerDataGuardTests(unittest.TestCase):
     """Bash never deletes, moves or overwrites session transcripts and tool results, for any caller."""
     rule = ('Files under ~/.claude/projects are owner data: never delete, move or overwrite them, '
-            'also after a remote copy. Read them, or copy them out.')
+            'also after a remote copy. Read them, or copy them out. A command that names ~/.claude makes '
+            'each write target the hook cannot resolve count as inside: resolve the folder in an earlier '
+            'command, then write the target as a literal absolute path.')
     callers = ('', 'ship:driver', 'ship:writer--sol', 'general-purpose')
     forms = ('rm {p}', 'rm -f -- {p}', 'unlink {p}', "sh -c 'unlink {p}'", 'shred -u {p}', 'truncate -s 0 {p}',
              'find {p} -delete', 'find -L {p} -delete', 'find {p} -name x -exec rm -f {{}} \\;', 'mv {p} {repo}/moved',
@@ -1927,6 +1929,18 @@ class OwnerDataGuardTests(unittest.TestCase):
                 self.assert_passed([command])
                 self.assert_refused([f'cat ~/.claude/{path}; ' + command
                                      for path in ('projects/x', 'settings.json', 'skills/x')])
+
+    def test_a_literal_target_is_the_retry_for_a_derived_one(self):
+        # The refusal names this retry: a council seat that writes through `$(realpath …)` beside a cache script is
+        # refused, and the same seat with the resolved folder written as a literal absolute path passes.
+        scratch = self.repo / '.scratch/slides-lab'
+        scratch.mkdir(parents=True)
+        seat = self.home / '.claude/plugins/cache/better-plugin/council/8.0.0/skills/council/scripts/agy-seat.sh'
+        run = (f'w={seat}; p=\'Return only a JSON object.\'; AGY_SEAT_WRITE=0 bash "$w" "$r" "$r/blind" '
+               'gemini-4-neon-xhigh "$p" > "$r/ballots/scorer-01.raw" 2> "$r/ballots/scorer-01.err"')
+        self.assert_refused([f'r=$(realpath .scratch/slides-lab); {run}'])
+        self.assert_passed([f'r={scratch}; {run}'])
+        self.assert_refused([f'r={self.results}; {run}'])
 
     def test_every_form_is_refused_for_an_absolute_path(self):
         self.assert_refused([form.format(p=self.output, repo=self.repo) for form in self.forms])
