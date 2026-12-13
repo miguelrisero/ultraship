@@ -14,9 +14,10 @@ each word needs a new record file.
 moved, the word is void if main's history does not contain the recorded main. Otherwise main gained the commits
 `<recorded main>..<main>`: each commit in main's history that is outside the recorded main's history, also a side
 branch's commit from before the word that a merge brought to main after it. The touched paths are the paths that
-each non-merge commit changes, the paths that each merge resolved differently from all its parents, and the paths
-that differ between the recorded and the current main. A path that a commit changes and a later commit restores is
-touched. The word is void when:
+each non-merge commit changes, the paths that each merge resolved differently from all its parents, the paths that
+each merge changes against its first parent, and the paths that differ between the recorded and the current main. A
+path that a commit changes and a later commit restores is touched. Each Git command that lists paths shows a
+submodule's path too, whatever the repository's Git config says. The word is void when:
 - a touched path is a migration file in a version folder of the recorded or the current main;
 - a touched path is a file named `alembic.ini`;
 - a touched path is in the recorded or the current PR file list;
@@ -34,8 +35,9 @@ Exit 0: the window is open. Exit 1: the word is void; the reasons go to stdout.
 Exit 2: a usage error, an unreadable record or another worktree's record, a record that cannot be written, a Git
 failure, a commit without an `alembic.ini`, a script location that is not a folder, a version folder with zero
 migration files, or an unparseable config or migration.
-The reason goes to stderr. Each printed line shows `<url>` in place of each URL, also an scp-like `user@host:path`,
-so Git's output prints no credential. The script changes nothing in the repository except what the fetch updates.
+The reason goes to stderr. A Git failure prints only the subcommand and the exit code, because Git's output can quote
+a remote URL with its credentials. Each other printed line shows `<url>` in place of each URL, also an scp-like
+`user@host:path`. The script changes nothing in the repository except what the fetch updates.
 """
 import ast
 from collections import namedtuple
@@ -68,11 +70,14 @@ LEGACY_SPLIT = re.compile(r', *| +')
 MIGRATION_NAME = re.compile(r'(?!\.#|__init__).*\.py')
 SHA = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 FILE_MODES = ('100644', '100755')
-# A URL in Git's output can carry credentials in its user information, path or query. Printed text drops the user
-# information, then shows `<url>` in place of each URL and each scp-like `user@host:path`.
+# A URL in a repository path or a config parse reason can carry credentials in its user information, path or query.
+# Printed text drops the user information, then shows `<url>` in place of each URL and each scp-like `user@host:path`.
 URL_USERINFO = re.compile(r'(://)[^/@\s]+@')
 URL = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*://\S+')
 SCP_URL = re.compile(r'[^\s@]+@[^\s@:/]+:\S*')
+# Git commands that list paths run with these options, so the repository's Git config cannot hide a submodule path or
+# quote a path.
+PATH_CONFIG = ('-c', 'diff.ignoreSubmodules=none', '-c', 'core.quotePath=false')
 # One `alembic.ini` section: its script location and its (folder, recursive) version folders.
 Section = namedtuple('Section', 'script folders')
 # One Alembic configuration at one commit: its (folder, recursive) version folders and its sorted heads.
@@ -97,7 +102,7 @@ def run_git(worktree, args, options=(), data=None, timeout=GIT_TIMEOUT):
 
 
 def redact(message):
-    """Return the message with `<url>` in place of each URL; Git's output reaches printed text through it."""
+    """Return the message with `<url>` in place of each URL; each printed line passes through it."""
     return SCP_URL.sub('<url>', URL.sub('<url>', URL_USERINFO.sub(r'\1', message)))
 
 
@@ -107,9 +112,8 @@ def say(message, stream=None):
 
 
 def failure(args, result):
-    lines = result.stderr.decode('utf-8', 'replace').strip().splitlines()
-    detail = redact(lines[-1]) if lines else f'exit {result.returncode}'
-    return Refusal(f'git {args[0]} failed: {detail}')
+    # Git's stderr and stdout can quote a remote URL with its credentials, so the reason holds neither.
+    return Refusal(f'git {args[0]} failed (exit {result.returncode})')
 
 
 def git(worktree, *args, options=(), data=None, timeout=GIT_TIMEOUT):
@@ -154,9 +158,9 @@ def names(output):
     return {name for name in output.decode('utf-8', 'surrogateescape').split('\0') if name}
 
 
-def changed_files(top, old, new, *flags):
-    return names(git(top, 'diff', '--no-color', '--no-ext-diff', '--no-renames', '--name-only', '-z', *flags,
-                     old, new))
+def changed_files(top, old, new):
+    return names(git(top, 'diff', '--no-color', '--no-ext-diff', '--no-renames', '--ignore-submodules=none',
+                     '--name-only', '-z', old, new, options=PATH_CONFIG))
 
 
 def pr_files(top, main, head):
@@ -168,16 +172,17 @@ def main_paths(top, old, new):
 
     Main gained the commits `old..new`: each commit in `new`'s history that is outside `old`'s history, on any parent
     line. A non-merge commit touches the paths it changes, and `--root` counts a root commit's paths too. A merge
-    touches the paths it resolved differently from all its parents (`--diff-merges=dense-combined`); it takes each
-    other path from a parent, where a commit since the word changed it or an older commit set it. The paths that
-    differ between `old` and `new` count too, so a merge that takes a path from a commit older than the word, and
-    differs from the recorded main there, touches that path.
+    touches the paths it resolved differently from all its parents (`--diff-merges=dense-combined`) and the paths it
+    changes against its first parent (`--diff-merges=first-parent`), so two merges that take a path from different
+    parents and end at the recorded file touch it. The paths that differ between `old` and `new` count too, so a merge
+    that takes a path from a commit older than the word, and differs from the recorded main there, touches that path.
     """
-    log = ('log', '--no-color', '--no-ext-diff', '--no-renames', '--no-show-signature', '--root', '--format=',
-           '--name-only', '-z')
+    log = ('log', '--no-color', '--no-ext-diff', '--no-renames', '--no-show-signature', '--ignore-submodules=none',
+           '--root', '--format=', '--name-only', '-z')
     span = f'{old}..{new}'
-    return (names(git(top, *log, '--no-merges', span))
-            | names(git(top, *log, '--merges', '--diff-merges=dense-combined', span))
+    return (names(git(top, *log, '--no-merges', span, options=PATH_CONFIG))
+            | names(git(top, *log, '--merges', '--diff-merges=dense-combined', span, options=PATH_CONFIG))
+            | names(git(top, *log, '--merges', '--diff-merges=first-parent', span, options=PATH_CONFIG))
             | changed_files(top, old, new))
 
 

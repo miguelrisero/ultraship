@@ -441,6 +441,54 @@ class PushWindowTest(unittest.TestCase):
         self.assertEqual(result.stdout.splitlines(),
                          [f'push word void: main changed PR files since the word: app/models.py (main {old}..{new})'])
 
+    def test_two_merges_that_take_a_pr_file_from_each_parent_void_the_word(self):
+        # Before the word, main merges a branch that changes the PR file and keeps main's file.
+        self.git(self.seed, 'switch', '-q', '-c', 'side')
+        self.commit(self.seed, {'app/models.py': 'MODELS = 3\n'})
+        self.git(self.seed, 'switch', '-q', 'main')
+        self.git(self.seed, 'merge', '-q', '--no-ff', '--no-commit', 'side')
+        self.git(self.seed, 'checkout', 'main', '--', 'app/models.py')
+        self.git(self.seed, 'commit', '-q', '-m', 'merge side')
+        self.publish_main()
+        old = self.recorded()
+        # After the word, one merge takes the branch's file and the next merge takes the recorded file back. Each merge
+        # matches one parent, no commit since the word changes the file, and main's file matches the recorded file.
+        self.git(self.seed, 'switch', '-q', '-c', 'second', 'side')
+        self.commit(self.seed, {'docs/second.md': 'second\n'})
+        self.git(self.seed, 'switch', '-q', '-c', 'third', old)
+        self.commit(self.seed, {'docs/third.md': 'third\n'})
+        self.git(self.seed, 'switch', '-q', 'main')
+        for branch in ('second', 'third'):
+            self.git(self.seed, 'merge', '-q', '--no-ff', '--no-commit', branch)
+            self.git(self.seed, 'checkout', branch, '--', 'app/models.py')
+            self.git(self.seed, 'commit', '-q', '-m', f'merge {branch}')
+        self.publish_main()
+        new = self.main_sha()
+        self.assertEqual(self.git(self.seed, 'show', f'{new}^1:app/models.py'), 'MODELS = 3')
+        self.assertEqual(self.git(self.seed, 'show', f'{new}:app/models.py'), 'MODELS = 1')
+        result = self.run_window('check')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.splitlines(),
+                         [f'push word void: main changed PR files since the word: app/models.py (main {old}..{new})'])
+
+    def test_ignored_submodules_config_still_lists_a_submodule_pr_file(self):
+        # The lane's Git config hides submodule changes, and the feature branch and main each commit a different
+        # revision of the same submodule.
+        self.git(self.lane, 'config', 'diff.ignoreSubmodules', 'all')
+        self.git(self.lane, 'update-index', '--add', '--cacheinfo', f'160000,{"1" * 40},vendor/lib')
+        self.git(self.lane, 'commit', '-q', '-m', 'feature submodule')
+        old = self.recorded()
+        self.assertEqual(json.loads(self.record_file.read_text())['pr_files'],
+                         ['app/feature.py', 'app/models.py', 'vendor/lib'])
+        self.git(self.seed, 'update-index', '--add', '--cacheinfo', f'160000,{"2" * 40},vendor/lib')
+        self.git(self.seed, 'commit', '-q', '-m', 'main submodule')
+        self.publish_main()
+        new = self.main_sha()
+        result = self.run_window('check')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.splitlines(),
+                         [f'push word void: main changed PR files since the word: vendor/lib (main {old}..{new})'])
+
     def test_alembic_section_added_then_removed_on_main_voids_the_word(self):
         old = self.recorded()
         self.advance_main({INI: ALEMBIC_INI + '\n[second]\nscript_location = %(here)s/migrations/postgresql\n'})
@@ -502,16 +550,16 @@ class PushWindowTest(unittest.TestCase):
         bin_folder.mkdir()
         fake = bin_folder / 'git'
         env = dict(self.env, PATH=f'{bin_folder}{os.pathsep}{self.env["PATH"]}')
-        # Each fetch fails with a URL that carries a synthetic credential.
-        errors = {
+        # Each fetch fails with a URL that carries a synthetic credential, on its stdout and its stderr.
+        errors = (
             "fatal: unable to access 'https://example.invalid/repo.git?token=SYNTHETIC_SECRET': Could not resolve "
-            'host: example.invalid': "fatal: unable to access '<url> Could not resolve host: example.invalid",
-            "fatal: Authentication failed for 'https://x-access-token:SYNTHETIC_SECRET@example.invalid/repo.git/'":
-            "fatal: Authentication failed for '<url>",
-            "fatal: 'deploy@example.invalid:SYNTHETIC_SECRET/repo.git' does not appear to be a git repository":
-            'fatal: <url> does not appear to be a git repository'}
-        for number, (error, shown) in enumerate(errors.items()):
+            'host: example.invalid',
+            "fatal: unable to access 'https://example.invalid/my repo.git?token=SYNTHETIC_SECRET': URL rejected",
+            "fatal: Authentication failed for 'https://x-access-token:SYNTHETIC_SECRET@example.invalid/repo.git/'",
+            "fatal: 'deploy@example.invalid:SYNTHETIC_SECRET/repo.git' does not appear to be a git repository")
+        for number, error in enumerate(errors):
             fake.write_text('#!/bin/sh\nfor arg in "$@"; do\n  if [ "$arg" = fetch ]; then\n'
+                            f'    printf "%s\\n" {shlex.quote(error)}\n'
                             f'    printf "%s\\n" {shlex.quote(error)} >&2\n    exit 128\n  fi\ndone\n'
                             f'exec {shlex.quote(real)} "$@"\n')
             fake.chmod(0o755)
@@ -520,8 +568,8 @@ class PushWindowTest(unittest.TestCase):
                 with self.subTest(error=error, command=command):
                     result = self.run_window(command, record_file=record_file, env=env)
                     self.assertEqual((result.returncode, result.stdout, result.stderr),
-                                     (2, '', f'push window: git fetch failed: {shown}\n'))
-                    self.assertNotIn('SYNTHETIC_SECRET', result.stderr)
+                                     (2, '', 'push window: git fetch failed (exit 128)\n'))
+                    self.assertNotIn('SYNTHETIC_SECRET', result.stdout + result.stderr)
             self.assertFalse(fresh.exists())
 
 
