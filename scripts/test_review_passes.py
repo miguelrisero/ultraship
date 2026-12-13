@@ -10,8 +10,9 @@ class ReviewPassesTests(unittest.TestCase):
         step = pipeline.split('## 5. Review passes\n', 1)[1].split('## 6. Select findings\n', 1)[0]
         for phrase in (
             'For every PR, run passes 2 and 3 in parallel on the same frozen SHA',
-            'Require passes 1–4 and the five-row ledger when the PR changes more than 200 product lines or touches a critical area',
-            'billing, authorization, tenant isolation, migrations, security policy, or protected mutation rows',
+            'Require passes 1–4 with status `ran`, and the five-row ledger, when the PR changes more than 200 product lines '
+            'or touches a critical area',
+            'billing, authentication, authorization, tenant isolation, migrations, security policy, or protected mutation rows',
             'Sum additions and deletions in `git diff --numstat <base>...<head>`',
             'excluding tests, docs, generated files and lockfiles',
             '1. Count Better Review on the PR',
@@ -35,5 +36,7 @@ class ReviewPassesTests(unittest.TestCase):
         skill = (SHIP / 'SKILL.md').read_text()
         gate = skill.split('## Completion gate\n', 1)[1].split('### Completion-gate review\n', 1)[0]
         self.assertIn('When the [review passes trigger](references/pipeline.md#5-review-passes) applies', gate)
-        self.assertIn('one ledger comment with a status for each of the five passes', gate)
+        self.assertIn('one ledger comment with a row for each of the five passes', gate)
+        self.assertIn('Passes 1–4 have status `ran`, and pass 5 has its fixed not-run row', gate)
+        self.assertIn('An `incomplete` or `not-run` row for passes 1–4 blocks merge', gate)
         self.assertIn('last line names the current head with zero unread units or only the last fix commit unread', gate)

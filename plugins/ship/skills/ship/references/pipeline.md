@@ -133,8 +133,8 @@ Freeze the branch head. Run `ship:panel high` on the branch diff against the con
 ## 5. Review passes
 
 For every PR, run passes 2 and 3 in parallel on the same frozen SHA.
-Require passes 1–4 and the five-row ledger when the PR changes more than 200 product lines or touches a critical area.
-Critical areas: billing, authorization, tenant isolation, migrations, security policy, or protected mutation rows.
+Require passes 1–4 with status `ran`, and the five-row ledger, when the PR changes more than 200 product lines or touches a critical area.
+Critical areas: billing, authentication, authorization, tenant isolation, migrations, security policy, or protected mutation rows.
 Sum additions and deletions in `git diff --numstat <base>...<head>` against the PR base, excluding tests, docs, generated files and lockfiles.
 Recheck the trigger when the base or head changes.
 
