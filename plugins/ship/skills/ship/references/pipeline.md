@@ -130,9 +130,30 @@ For each slice, in order:
 
 Freeze the branch head. Run `ship:panel high` on the branch diff against the conformance snapshot.
 
-## 5. Simplify and deep review
+## 5. Review passes
 
-Freeze the branch head. Run `ship:review simplify` and `ship:review` on the same SHA, in parallel.
+For every PR, run passes 2 and 3 in parallel on the same frozen SHA.
+Require passes 1–4 with status `ran`, and the five-row ledger, when the PR changes more than 200 product lines or touches a critical area.
+Critical areas: billing, authentication, authorization, tenant isolation, migrations, security policy, or protected mutation rows.
+Sum additions and deletions in `git diff --numstat <base>...<head>` against the PR base, excluding tests, docs, generated files and lockfiles.
+Recheck the trigger when the base or head changes.
+
+1. Count Better Review on the PR through [Babysit](../../babysit/SKILL.md#better-review) at step 10.
+2. Run `ship:review` for a deep multi-agent review of the whole diff at the head or an ancestor plus a delta to the head.
+3. Run `ship:review simplify` for the `/simplify` cleanup pass over the diff.
+4. Use the independent [completion-gate review](../SKILL.md#completion-gate-review) of the whole diff by a fresh session with no commits in the PR.
+5. Record the fixed CodeRabbit row below. Never run CodeRabbit.
+
+Fix findings in new commits. Only the last fix commit may stay unreviewed for the ledger. Keep all exact-head reviews.
+
+For triggered PRs, maintain one ledger comment from step 9 onward. Refresh it after each pass and push. Use one row per pass:
+
+```text
+pass | seat (engine + effort, session) | range reviewed base..sha | status (ran / incomplete / not-run + reason) | findings and disposition (fixed in <sha> / rejected + reason)
+5 | CodeRabbit | — | not-run - CodeRabbit decommissioned by owner policy, 28 Sep | —
+```
+
+End with `Ledger at <head>: NO REVIEW OWED - 0 unread units` or `Ledger at <head>: unread commits: <sha list>`.
 
 ## 6. Select findings
 
