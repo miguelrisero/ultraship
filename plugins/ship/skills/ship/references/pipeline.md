@@ -188,6 +188,11 @@ Apply the [writer brief rules](#3-slices) to every writer dispatched here.
    If `HEAD` changes, establish evidence for the new head before pushing. Apply any explicit evidence carry-forward rule.
    An advance of remote main stays a merge-time check.
 
+   - When a push needs a coordinator's push word, the lane runs
+     `python3 -I "${CLAUDE_PLUGIN_ROOT}/skills/ship/scripts/push_window.py" record <worktree> <run-scratch>/push-window-<yyyymmddThhmmssZ>.json`
+     when it receives the relayed word, and `push_window.py check` with the same arguments in the push minute.
+     The file name carries the UTC time the lane receives the word, so each relayed word gets a new record file.
+     Push only on exit 0. Exit 1 voids the word, so ask the coordinator again with the printed reasons.
    - Revalidate the [site binding](owner-decisions.md#site-binding) for this push.
      With a profile, require the exact owner of the brief's intended repository in `org.allow`.
      Keep the independent approved push URL check for that same repository.
