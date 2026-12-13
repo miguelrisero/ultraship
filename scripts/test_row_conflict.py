@@ -5,6 +5,7 @@ import hashlib
 import importlib.util
 import io
 import itertools
+import json
 import os
 from pathlib import Path
 import re
@@ -581,6 +582,113 @@ class ApplyTests(Case):
         self.assertEqual(len(self.listed(path)[0]['_blocks']), 1)
         self.applied(self.apply_args(path, 'ours'))
         self.assertEqual(path.read_text(), lane.replace(*main_y))
+
+
+class CustodyTests(Case):
+    def setUp(self):
+        super().setUp()
+        self.env['HOME'] = str(self.root)
+        self.env['XDG_STATE_HOME'] = str(self.root / 'state')
+        self.path = self.t1()
+        self.folder = self.root / '.vk-worktrees/.bettercoding-workspaces/lane/.scratch/coc/rows'
+        self.folder.mkdir(parents=True)
+        self.decision = self.folder / 'decision.json'
+        self.result = self.folder / 'resolved.toml'
+        self.data = (BASE + table('A') + table('B', 'retired')).replace('\n', '\r\n').encode()
+        self.freeze(self.result, self.data)
+        self.fields = {'schema': 1, 'pr_url': 'https://github.com/o/r/pull/42', 'row_file': ROWS,
+                       'head': self.git('rev-parse', 'HEAD').stdout.decode().strip(),
+                       'merge_head': self.git('rev-parse', 'MERGE_HEAD').stdout.decode().strip(),
+                       'result': {'path': str(self.result), 'sha256': digest(self.result)}, 'decided_by': 'CoC'}
+
+    def freeze(self, path, data):
+        path.unlink(missing_ok=True)
+        path.write_bytes(data)
+        path.chmod(0o400)
+
+    def args(self, **fields):
+        self.freeze(self.decision, json.dumps({**self.fields, **fields}).encode())
+        return ['custody', self.path, digest(self.path), '--decision', self.decision,
+                '--decision-sha256', digest(self.decision)]
+
+    def test_exact_bytes_and_only_the_target_staged(self):
+        extra = self.repo / 'unrelated'
+        extra.write_text(SENTINEL)
+        code, out = self.tool(*self.args())
+        self.assertEqual(code, 0, out)
+        self.assertEqual(out, ['file_sha256=' + digest(self.result), 'ids=A,B,X,Y', 'written=yes'])
+        self.assertEqual(self.path.read_bytes(), self.data)
+        self.assertEqual(self.git('show', ':' + ROWS).stdout, self.data)
+        self.assertEqual(self.git('diff', '--cached', '--name-only').stdout, (ROWS + '\n').encode())
+        self.assert_clean_folder(self.path)
+
+    def test_custody_refuses_parent_or_sibling_repeats(self):
+        for lane, sibling in ((BASE + table('A') * 2, PROJECT), (BASE + table('A'), PROJECT + table('A'))):
+            with self.subTest(sibling=sibling != PROJECT):
+                self.path, _ = self.conflict({ROWS: (BASE, lane, BASE + table('B')), OTHER: (sibling,) * 3})
+                args = self.args(head=self.git('rev-parse', 'HEAD').stdout.decode().strip(),
+                                 merge_head=self.git('rev-parse', 'MERGE_HEAD').stdout.decode().strip())
+                self.assert_refused(args, 'duplicate row id')
+
+    def test_failed_add_restores_the_conflict(self):
+        lock = self.repo / '.git/index.lock'
+        lock.touch()
+        self.assert_refused(self.args(), 'git command failed')
+        self.assertTrue(self.git('ls-files', '-u', '--', ROWS).stdout)
+
+    def test_custody_rechecks_the_git_image(self):
+        self.path.write_bytes(self.path.read_bytes() + b'# edited\n')
+        self.assert_refused(self.args(), 'working file differs from the Git conflict image')
+
+    def test_digest_and_permissions(self):
+        args = self.args()
+        self.assert_refused([*args[:-1], '0' * 64], 'custody decision invalid')
+        self.assert_refused([*args[:2], '0' * 64, *args[3:]], 'row file digest differs')
+        self.decision.chmod(0o600)
+        self.assert_refused(args, 'custody decision invalid')
+        args = self.args()
+        self.result.chmod(0o444 | 0o020)
+        self.assert_refused(args, 'custody result invalid')
+        self.assertTrue(self.git('ls-files', '-u', '--', ROWS).stdout)
+
+    def test_decision_fields_and_parents(self):
+        for fields in ({'schema': True}, {'decided_by': ' '}, {'extra': 1}, {'row_file': OTHER},
+                       {'pr_url': SENTINEL}, {'result': {**self.fields['result'], 'patch': SENTINEL}}):
+            with self.subTest(field=next(iter(fields))):
+                self.assert_refused(self.args(**fields), 'custody decision invalid')
+        for field in ('head', 'merge_head'):
+            with self.subTest(field=field):
+                self.assert_refused(self.args(**{field: '0' * 40}), 'custody parents differ')
+        args = self.args()
+        self.freeze(self.decision, b'{"schema":1,' + self.decision.read_bytes()[1:])
+        self.assert_refused([*args[:-1], digest(self.decision)], 'custody decision invalid')
+
+    def test_result_validation(self):
+        result = self.fields['result']
+        self.assert_refused(self.args(result={**result, 'sha256': '0' * 64}), 'custody result invalid')
+        for data, reason in ((b'[[', 'custody result invalid'), (self.data + b'<<<<<<< HEAD\n', 'custody result invalid'),
+                             ((BASE + table('A')).encode(), 'row id dropped'),
+                             (self.data + table('A').encode(), 'duplicate row id'),
+                             (self.data + table('EXTRA').encode(), 'custody result invalid')):
+            with self.subTest(reason=reason):
+                self.freeze(self.result, data)
+                self.assert_refused(self.args(result={**result, 'sha256': digest(self.result)}), reason)
+
+    def test_frozen_paths_and_sizes(self):
+        outside = self.root / 'elsewhere'
+        self.freeze(outside, self.data)
+        alias = self.folder / 'alias'
+        alias.symlink_to(self.result)
+        for path in (outside, alias):
+            self.assert_refused(self.args(result={'path': str(path), 'sha256': digest(path)}), 'custody result invalid')
+        args = self.args()
+        self.freeze(outside, self.decision.read_bytes())
+        self.assert_refused([*args[:4], outside, *args[5:]], 'custody decision invalid')
+        (self.folder / 'hardlink').hardlink_to(self.decision)
+        self.assert_refused(args, 'custody decision invalid')
+        self.freeze(self.result, self.data + b' ' * (1024 * 1024))
+        self.assert_refused(self.args(result={'path': str(self.result), 'sha256': digest(self.result)}),
+                            'custody result invalid')
 
 
 class ProofTests(Case):

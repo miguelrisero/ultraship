@@ -5,11 +5,13 @@
 the complete tables of both sides. Across the file, `apply` keeps every parent ID and merges only byte-identical copies.
 It refuses differing copies, repeats within a parent, and IDs shared with a sibling row file unless origin/main's file
 already shares them with origin/main's sibling of that name. A sibling row file that cannot be read refuses `apply`.
+`custody` writes and stages one frozen CoC result for the verified merge parents.
 Output holds counts, yes/no, choices, SHA-256 digests and the row IDs of the parent commits only, never row text.
 """
 from collections import Counter
 import hashlib
 import importlib.util
+import json
 import os
 from pathlib import Path
 import posixpath
@@ -45,7 +47,7 @@ REASONS = frozenset((
     'repeated hunk', 'mixed choices in one table span', 'row id differs on both sides', 'row table ends without a newline',
     'result does not parse', 'table inventory differs from the parsed document', 'emitted table differs from its side',
     'duplicate row id', 'row id dropped', 'sibling row file unreadable', 'row file changed during apply', 'write failed',
-    'internal error'))
+    'custody decision invalid', 'custody parents differ', 'custody result invalid', 'internal error'))
 
 
 class Refused(Exception):
@@ -233,7 +235,7 @@ def git_in(folder):
     return git
 
 
-def analyze(path):
+def analyze(path, custody=False):
     """Prove that the file is Git's unedited conflict image of the origin/main merge, then map its blocks to tables."""
     root = os.fsdecode(git_in(path.parent)('rev-parse', '--show-toplevel').rstrip(b'\n'))
     require(path.is_relative_to(root), 'git command failed')
@@ -254,7 +256,8 @@ def analyze(path):
         require(name == relative.encode() and stage not in stages, 'row file is not unmerged')
         stages[stage] = mode, oid
     require(stages.keys() == {b'1', b'2', b'3'}, 'row file is not unmerged')
-    for stage, commit in ((b'1', bases[0]), (b'2', b'HEAD'), (b'3', main)):
+    head = git('rev-parse', '--verify', 'HEAD').strip() if custody else b'HEAD'
+    for stage, commit in ((b'1', bases[0]), (b'2', head), (b'3', main)):
         mode, oid = stages[stage]
         require(mode in (b'100644', b'100755') and git('ls-tree', '-z', commit, '--', relative)
                 == b'%s blob %s\t%s\0' % (mode, oid, relative.encode()), 'index stages differ from the merge commits')
@@ -263,7 +266,10 @@ def analyze(path):
         blob = git('cat-file', 'blob', stages[stage][1])
         require(not MARKER_LINE.search(blob), 'parent holds marker-like lines')
         try:
-            parents[stage] = table_ids(tomllib.loads(blob.decode('utf-8')))
+            text = blob.decode('utf-8')
+            parents[stage] = table_ids(tomllib.loads(text))
+            if custody and stage in (b'2', b'3'):
+                verify(inventory(text)[0], parents[stage])
         except UnicodeDecodeError:
             raise Refused('row file is not UTF-8') from None
         except tomllib.TOMLDecodeError:
@@ -291,6 +297,15 @@ def analyze(path):
             yield git('cat-file', 'blob', tree + b':' + relative.encode(), codes=(0, 128))
     require(any(labels.sub(rb'\1', merged) == image for merged in images()),
             'working file differs from the Git conflict image')
+    # Renderings include clean edits from both sides. Only stages 2 and 3 supply the parent IDs.
+    found = {'path': path, 'data': data, 'digest': hashlib.sha256(data).hexdigest(),
+             'mode': stat.S_IMODE(os.lstat(path).st_mode),
+             'parent_ids': parents[b'2'].keys() | parents[b'3'].keys(),
+             'shared': parents[b'2'].keys() & parents[b'3'].keys(),
+             'repeats': {key for stage in (b'2', b'3') for key, count in parents[stage].items() if count > 1},
+             'main_shared': {pair for pair in main_sibling_ids(git, main, relative) if pair[1] in parents[b'3']}}
+    if custody:  # A frozen whole file needs the conflict proof, but no per-block renderings.
+        return dict(found, git=git, relative=relative, head=head.decode(), merge_head=main.decode())
     try:
         source = lines(data.decode('utf-8'))
     except UnicodeDecodeError:
@@ -304,13 +319,7 @@ def analyze(path):
     spans = [enclosing(block, blocks, (ours, theirs)) for block in blocks]
     for start, end in spans:
         require(all(unit[0] for side in (ours, theirs) for unit in side.within(start, end)), 'conflict outside row tables')
-    return {'path': path, 'data': data, 'digest': hashlib.sha256(data).hexdigest(), 'source': source, 'blocks': blocks,
-            'ours': ours, 'theirs': theirs, 'base': base, 'spans': spans, 'mode': stat.S_IMODE(os.lstat(path).st_mode),
-            # Renderings include clean edits from both sides. Only stages 2 and 3 supply the parent IDs.
-            'parent_ids': parents[b'2'].keys() | parents[b'3'].keys(),
-            'shared': parents[b'2'].keys() & parents[b'3'].keys(),
-            'repeats': {key for stage in (b'2', b'3') for key, count in parents[stage].items() if count > 1},
-            'main_shared': {pair for pair in main_sibling_ids(git, main, relative) if pair[1] in parents[b'3']}}
+    return dict(found, source=source, blocks=blocks, ours=ours, theirs=theirs, base=base, spans=spans)
 
 
 def parse_blocks(source, size):
@@ -394,7 +403,6 @@ def unique_tables(found, tables, **context):
 def resolve(found, choices):
     """Build the resolved text and its report lines; raise before any write on a failed check."""
     blocks, source, ours, theirs = found['blocks'], found['source'], found['ours'], found['theirs']
-    require(not found['repeats'], 'duplicate row id', ids=sorted(found['repeats']))
     require(choices.keys() == set(range(1, len(blocks) + 1)), 'hunk choices do not match blocks')
     groups = []
     for start, end in sorted(span for number, span in enumerate(found['spans'], 1) if choices[number] == 'both'):
@@ -504,11 +512,58 @@ def main_sibling_ids(git, main, relative):
     return found
 
 
+def custody_bytes(path, digest, reason):
+    """Read only frozen inputs under a managed workspace's CoC rows folder."""
+    managed = Path.home() / '.vk-worktrees/.bettercoding-workspaces'
+    state = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') / 'ultraship'
+    try:
+        require(isinstance(path, str) and isinstance(digest, str) and DIGEST.fullmatch(digest), reason)
+        parts = Path(path).relative_to(managed).parts
+        require(len(parts) >= 5 and parts[1:4] == ('.scratch', 'coc', 'rows')
+                and '/tests/mutation/' not in path.casefold() and not Path(path).is_relative_to(state.resolve()), reason)
+        return reanchor.frozen_bytes(path, digest, 'custody')
+    except (OSError, ValueError, RuntimeError, reanchor.Refused):
+        raise Refused(reason) from None
+
+
+def custody_result(item, decision, digest):
+    invalid = 'custody decision invalid'
+    raw = custody_bytes(decision, digest, invalid)
+    try:
+        fields = json.loads(raw.decode('utf-8'), object_pairs_hook=reanchor.unique_keys)
+    except (ValueError, RecursionError, reanchor.Refused):
+        raise Refused(invalid) from None
+    keys = {'schema', 'pr_url', 'row_file', 'head', 'merge_head', 'result', 'decided_by'}
+    require(isinstance(fields, dict) and fields.keys() == keys
+            and type(fields['schema']) is int and fields['schema'] == 1
+            and isinstance(fields['pr_url'], str)
+            and re.fullmatch(r'https://github\.com/[\w.-]+/[\w.-]+/pull/\d+', fields['pr_url'], re.ASCII)
+            and fields['row_file'] == item['relative']
+            and isinstance(fields['decided_by'], str) and fields['decided_by'].strip()
+            and isinstance(fields['result'], dict) and fields['result'].keys() == {'path', 'sha256'}, invalid)
+    require(fields['head'] == item['head'] and fields['merge_head'] == item['merge_head'], 'custody parents differ')
+    result = fields['result']
+    data = custody_bytes(result['path'], result['sha256'], 'custody result invalid')
+    require(not MARKER_LINE.search(data), 'custody result invalid')
+    try:
+        tables, document = inventory(data.decode('utf-8'))
+        verify(tables, item['parent_ids'])
+    except (Refused, ValueError, RecursionError):
+        raise Refused('custody result invalid') from None
+    counts = table_ids(document)
+    require(all(count == 1 for count in counts.values()), 'duplicate row id')
+    return data, set(counts), [field('file_sha256', result['sha256']), field('ids', sorted(counts))]
+
+
 def parse_arguments(argv):
-    """`list` takes row files; `apply` takes one row file, its digest and the hunk choices."""
-    require(len(argv) > 1 and argv[0] in ('list', 'apply'), 'invalid arguments')
+    """`list` takes row files; each write takes one row file, its digest and choices or a frozen decision."""
+    require(len(argv) > 1 and argv[0] in ('list', 'apply', 'custody'), 'invalid arguments')
     paths, digest, choices = argv[1:], None, {}
-    if argv[0] == 'apply':
+    if argv[0] == 'custody':
+        require(len(argv) == 7 and DIGEST.fullmatch(argv[2]) and argv[3] == '--decision'
+                and argv[5] == '--decision-sha256' and DIGEST.fullmatch(argv[6]), 'invalid arguments')
+        paths, digest, choices = [argv[1]], argv[2], (argv[4], argv[6])
+    elif argv[0] == 'apply':
         require(len(argv) % 2 == 1 and DIGEST.fullmatch(argv[2]), 'invalid arguments')
         paths, digest = argv[1:2], argv[2]
         for flag, value in zip(argv[3::2], argv[4::2]):
@@ -526,7 +581,8 @@ def parse_arguments(argv):
 
 def run(argv, out):
     step, paths, digest, choices = parse_arguments(argv)
-    found = [analyze(Path(path)) for path in paths]
+    custody = step == 'custody'
+    found = [analyze(Path(path), custody) for path in paths]
     if step == 'list':
         seen = set()
         for item in found:
@@ -537,7 +593,8 @@ def run(argv, out):
         return
     item, = found
     require(item['digest'] == digest, 'row file digest differs')
-    data, result_ids, report = resolve(item, choices)
+    require(not item['repeats'], 'duplicate row id', ids=sorted(item['repeats']))
+    data, result_ids, report = custody_result(item, *choices) if custody else resolve(item, choices)
 
     def unchanged():
         current = read_regular(item['path'])
@@ -551,8 +608,26 @@ def run(argv, out):
             require(not sibling, 'duplicate row id', ids=sibling)
             require(result_ids == item['parent_ids'], 'row id dropped', ids=sorted(item['parent_ids'] - result_ids))
             with staged_bytes(item['path'], data, item['mode']) as stage:
+                if custody:
+                    current = analyze(item['path'], custody=True)
+                    require(current['head'] == item['head'] and current['merge_head'] == item['merge_head'],
+                            'custody parents differ')
+                    git, relative = item['git'], item['relative']
+                    # A clean filter or newline conversion must not change the approved bytes in the index.
+                    require(git('hash-object', '--path=' + relative, '--', str(stage))
+                            == git('hash-object', '--no-filters', '--', str(stage)), 'custody result invalid')
                 unchanged()
                 os.replace(stage, item['path'])
+                if custody:
+                    try:
+                        git('add', '--', relative)
+                    except Refused:
+                        if read_regular(item['path']) == data:
+                            with staged_bytes(item['path'], item['data'], item['mode']) as original:
+                                os.replace(original, item['path'])
+                        raise
+                    require(git('cat-file', 'blob', ':' + relative) == data and read_regular(item['path']) == data,
+                            'custody result invalid')
                 written = True
     except Refused:
         raise
@@ -563,15 +638,16 @@ def run(argv, out):
 
 def main(argv=None):
     out = []
+    argv = sys.argv[1:] if argv is None else argv
     try:
         require(reanchor is not None, 'internal error')
-        run(sys.argv[1:] if argv is None else argv, out)
+        run(argv, out)
         print('\n'.join(out))
         return 0
     except Refused as error:
         reason = str(error) if str(error) in REASONS else 'internal error'
         try:
-            context = [field(name, value) for name, value in error.fields.items()]
+            context = [] if argv[:1] == ['custody'] else [field(name, value) for name, value in error.fields.items()]
         except Refused as unsafe:
             context, reason = [], str(unsafe)
     except Exception:

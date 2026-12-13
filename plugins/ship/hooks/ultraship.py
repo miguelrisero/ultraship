@@ -23,7 +23,7 @@ STATE = Path(os.environ.get('XDG_STATE_HOME') or Path.home() / '.local/state') /
 ROW_REVIEW_PR = re.compile(r'https://github\.com/[\w.-]+/[\w.-]+/pull/\d+', re.ASCII)
 ROW_REVIEW_MAX_AHEAD = 4 * 3600
 PROTECTED_ROW = r'(?<![\w.-])tests/mutation(/|$)'
-ROW_RECORD_FOLDERS = ('row-review', 'row-reanchor')
+ROW_RECORD_FOLDERS = ('row-review', 'row-reanchor', 'row-custody')
 # ponytail: a command-string match, so a writer can still reach these through a script it writes,
 # an alias or function, `eval`, or encoded text such as `$'\x70ush'` or base64.
 # Upgrade path: run writers in a sandbox without push credentials.
@@ -2950,7 +2950,10 @@ def row_record(data, folder, workspace_fallback=False):
                 or status.st_mode & 0o022 or status.st_size > 65536):
             return None, unmet + 'it is a regular file that you own, not group or world writable, at most 64 KiB.'
         try:
-            pairs = unique_review_record_fields if folder == 'row-review' else None
+            if folder == 'row-custody' and (stat.S_IMODE(status.st_mode) != 0o600 or status.st_nlink != 1
+                                            or not link_free_path(str(record))):
+                return None, unmet + 'the record has mode 600, one link and a link-free path.'
+            pairs = unique_review_record_fields if folder in ('row-review', 'row-custody') else None
             fields = json.loads(handle.read(65537), object_pairs_hook=pairs)
         except Exception:
             fields = None
@@ -3033,23 +3036,41 @@ def row_reanchor_gate(data, command):
 
 
 def row_conflict_gate(data, command):
-    """Admit only the exact row conflict command: `apply` for a ship writer; `list` also for a driver or the main session."""
+    """Only a writer may apply choices or a driver-admitted custody decision."""
     tool = str(Path(__file__).resolve().parents[1] / 'skills/ship/scripts/row_conflict.py')
     path = r'/[A-Za-z0-9_./:@+,-]+'
-    exact = re.fullmatch(re.escape('python3 -I ' + tool) + r' (?:(list)(?: ' + path + r')+|(apply) ' + path
-                         + r' [0-9a-f]{64}(?: --hunk [1-9][0-9]*=(?:ours|theirs|both))*)', command)
-    if not exact or not all(protected_row_path(word) for word in command.split(' ')[4:] if word.startswith('/')):
+    exact = re.fullmatch(re.escape('python3 -I ' + tool) + r' (?:list(?: ' + path + r')+|apply ' + path
+                         + r' [0-9a-f]{64}(?: --hunk [1-9][0-9]*=(?:ours|theirs|both))*|custody ' + path
+                         + r' [0-9a-f]{64} --decision ' + path + r' --decision-sha256 [0-9a-f]{64})', command)
+    words = command.split(' ')
+    if not exact or not all(map(protected_row_path, words[4:] if words[3] == 'list' else words[4:5])):
         deny('Row conflict gate: a command that names row_conflict must be one literal invocation, `python3 -I ' + tool
              + ' list <abs row file>...` or `python3 -I ' + tool + ' apply <abs row file> <file_sha256> --hunk '
-             '<n>=ours|theirs|both ...`, with canonical absolute tests/mutation paths and one row file per apply. '
+             '<n>=ours|theirs|both ...` or `python3 -I ' + tool + ' custody <abs row file> <file_sha256> '
+             '--decision <abs> --decision-sha256 <hex>`, with canonical absolute paths. '
              'To stage, test or read the resolver, name its folder or run unittest discover.')
-    step = exact[1] or exact[2]
+    step = words[3]
     agent_type = data.get('agent_type') or ''
     writer = agent_type.startswith('ship:writer--')
     if not (writer or step == 'list' and (not agent_type or re.fullmatch(r'ship:driver(?:--.+)?', agent_type))):
-        deny('Row conflict gate: `apply` runs only in a ship writer seat (`ship:writer--*`); `list` also runs for a '
+        deny(f'Row conflict gate: `{step}` runs only in a ship writer seat (`ship:writer--*`); `list` also runs for a '
              'ship driver and the main session. Reviewers, planners, triage, verifiers, researchers and other agents '
              f'do not run `{step}`. Report the conflict to the driver, who briefs a writer with a commit grant.')
+    if step == 'custody':
+        fields, unmet = row_record(data, 'row-custody')
+        if fields is None:
+            deny(unmet)
+        target, decision, digest = words[4], words[7], words[9]
+        expected = {'pr', 'agent_id', 'row_file', 'decision', 'decision_sha256', 'expires_at'}
+        if (fields.keys() != expected or fields['row_file'] != target or fields['decision'] != decision
+                or fields['decision_sha256'] != digest or not regular_file(target) or not target.endswith('.toml')):
+            deny(unmet + 'the row file, decision path and digest match the custody command.')
+        managed = Path.home() / '.vk-worktrees/.bettercoding-workspaces'
+        if (not canonical_row_path(decision) or not link_free_path(decision) or not regular_file(decision)
+                or re.search(PROTECTED_ROW, decision, re.I) or Path(decision).is_relative_to(STATE.resolve())
+                or not Path(decision).is_relative_to(managed)
+                or Path(decision).relative_to(managed).parts[1:4] != ('.scratch', 'coc', 'rows')):
+            deny(unmet + 'the decision is a canonical file under a managed workspace’s .scratch/coc/rows/.')
 
 
 def writer_row_merge_denial(command, cwd):
@@ -3142,16 +3163,18 @@ def checks(data):
     tool, tin = data.get('tool_name', ''), data.get('tool_input') or {}
     agent_type = data.get('agent_type') or ''
     if agent_type and not re.match(r'^(ship:)?driver(--|$)', agent_type):
-        if tool in ('Edit', 'Write', 'NotebookEdit'):
-            written = tin.get('file_path') or tin.get('notebook_path')
+        if tool in ('Read', 'Grep', 'Glob', 'Edit', 'Write', 'NotebookEdit'):
+            written = tin.get('file_path') or tin.get('notebook_path') or tin.get('path')
             if isinstance(written, str) and written:
                 written = os.path.join(data.get('cwd') or os.getcwd(), os.path.expanduser(written))
-                for folder in ROW_RECORD_FOLDERS:
+                reading = tool in ('Read', 'Grep', 'Glob')
+                for folder in ('row-custody',) if reading else ROW_RECORD_FOLDERS:
                     records = os.path.realpath(STATE / folder).casefold()
                     for path in (os.path.abspath(written).casefold(), os.path.realpath(written).casefold()):
                         if (path == records or path.startswith(records + '/')
                                 or re.search(r'/\.scratch/ultraship/' + folder + r'(?:/|$)', path)):
-                            deny('Only the driver and the main session write ' + folder + ' admission records. '
+                            action = 'read' if reading else 'write'
+                            deny(f'Only the driver and the main session {action} {folder} admission records. '
                                  'Report the blocked scope to the driver.')
         # shortcut: Bash matches state and workspace paths as text, so a path built from pieces slips past it.
         # Upgrade path: record folders that non-driver agents cannot reach.

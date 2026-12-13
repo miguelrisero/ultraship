@@ -2252,6 +2252,76 @@ class WriterRowLookupTests(unittest.TestCase):
             self.assertEqual(output, '2:id = "R1"\n')
 
 
+class RowCustodyTests(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve()
+        self.enterContext(patch.dict(os.environ, {'HOME': str(self.home), 'XDG_STATE_HOME': str(self.home / 'state')}))
+        self.enterContext(patch.object(ultraship, 'STATE', self.home / 'state/ultraship'))
+        self.record = ultraship.STATE / 'row-custody/w1.json'
+        self.record.parent.mkdir(parents=True)
+        self.row = self.home / 'repo/tests/mutation/rows.toml'
+        self.row.parent.mkdir(parents=True)
+        self.row.touch()
+        self.decision = self.home / '.vk-worktrees/.bettercoding-workspaces/w/.scratch/coc/rows/decision.json'
+        self.decision.parent.mkdir(parents=True)
+        self.decision.write_text('{}')
+        self.decision.chmod(0o400)
+        digest = hashlib.sha256(self.decision.read_bytes()).hexdigest()
+        self.fields = {'pr': 'https://github.com/o/r/pull/42', 'agent_id': 'w1', 'row_file': str(self.row),
+                       'decision': str(self.decision), 'decision_sha256': digest, 'expires_at': self.expiry(600)}
+        tool = HOOK.parents[1] / 'skills/ship/scripts/row_conflict.py'
+        self.command = (f'python3 -I {tool} custody {self.row} {"a" * 64} --decision {self.decision} '
+                        f'--decision-sha256 {digest}')
+
+    def expiry(self, seconds):
+        return time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime(time.time() + seconds))
+
+    def admit(self, **fields):
+        self.record.write_text(json.dumps({**self.fields, **fields}))
+        self.record.chmod(0o600)
+
+    def refused(self, command=None, caller='ship:writer--opus', tool='Bash'):
+        event = {'tool_name': tool, 'agent_type': caller, 'agent_id': 'w1', 'cwd': str(self.home),
+                 'tool_input': {'command': command or self.command} if tool == 'Bash' else {'file_path': str(self.record)}}
+        with redirect_stdout(io.StringIO()) as output:
+            try:
+                ultraship.guarded_pre(event)
+            except SystemExit as error:
+                self.assertEqual(error.code, 0)
+        return denied(json.loads(output.getvalue() or 'null'))
+
+    def test_only_the_admitted_writer_and_exact_command_pass(self):
+        self.admit()
+        self.assertFalse(self.refused())
+        for caller in ('', 'ship:driver', 'ship:reviewer--opus', 'writer--opus'):
+            with self.subTest(caller=caller):
+                self.assertTrue(self.refused(caller=caller))
+        for command in (self.command + ' && true', self.command + ' --hunk 1=both', self.command[:-1],
+                        self.command.replace(' -I ', ' '), self.command.replace('--decision ', '--patch '),
+                        self.command.replace(str(self.decision), 'decision.json'),
+                        self.command.replace(' --decision ', '  --decision '),
+                        self.command.replace('/rows/', '/rows/../rows/')):
+            with self.subTest(command=command):
+                self.assertTrue(self.refused(command))
+
+    def test_admission_record_is_private_current_and_matches(self):
+        self.assertTrue(self.refused())
+        for fields in ({'agent_id': 'other'}, {'expires_at': self.expiry(-1)}, {'expires_at': self.expiry(15000)},
+                       {'decision_sha256': '0' * 64}, {'decision': str(self.row)}, {'row_file': str(self.decision)},
+                       {'extra': True}):
+            with self.subTest(field=next(iter(fields))):
+                self.admit(**fields)
+                self.assertTrue(self.refused())
+        self.admit()
+        for mode in (0o620, 0o604):
+            self.record.chmod(mode)
+            self.assertTrue(self.refused())
+        for tool in ('Read', 'Write', 'Edit'):
+            self.assertTrue(self.refused(tool=tool))
+            self.assertFalse(self.refused(tool=tool, caller='ship:driver'))
+        self.assertTrue(self.refused('cat ' + str(self.record)))
+
+
 class PrStateReadTests(unittest.TestCase):
     """The shared PR reader and the waits built on it pass every Bash guard. For a writer, the GitHub read-only rule
     refuses `gh-wait` only in the variable-path form; the literal-path form passes."""
