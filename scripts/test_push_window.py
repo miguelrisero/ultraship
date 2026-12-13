@@ -4,6 +4,7 @@ configuration or a PR file, or when main's Alembic heads change.
 Each test builds real local repositories: a seed repository that owns main, a bare origin, and a lane clone on a
 feature branch. Main advances when the bare origin fetches the seed's main, so no test needs a network.
 """
+import ast
 import contextlib
 import errno
 import importlib.util
@@ -19,6 +20,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+import warnings
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'plugins/ship/skills/ship/scripts/push_window.py'
@@ -103,10 +105,10 @@ class PushWindowTest(unittest.TestCase):
     def main_sha(self):
         return self.git(self.origin, 'rev-parse', 'refs/heads/main')
 
-    def run_window(self, command, worktree=None, record_file=None, env=None):
+    def run_window(self, command, worktree=None, record_file=None, env=None, cwd=None):
         return subprocess.run([sys.executable, '-I', str(SCRIPT), command, str(worktree or self.lane),
                                str(record_file or self.record_file)], env=env or self.env, stdin=subprocess.DEVNULL,
-                              capture_output=True, text=True, timeout=300, check=False)
+                              capture_output=True, text=True, timeout=300, check=False, cwd=cwd)
 
     def recorded(self):
         result = self.run_window('record')
@@ -358,6 +360,26 @@ class PushWindowTest(unittest.TestCase):
                 self.assertNotIn('SYNTHETIC_SECRET', result.stdout + result.stderr)
         self.assertFalse(fresh.exists())
 
+    def test_parser_warning_prints_no_migration_text(self):
+        # The invalid escape `\I` makes the parser warn, and Python's warning printer quotes the source line when the
+        # migration's path resolves from the current folder. The migration still parses.
+        old = self.recorded()
+        name = f'{VERSIONS}/0003_connection.py'
+        content = migration('0003', '0002') + 'DB = "Server=host\\INSTANCE;Password=SYNTHETIC_SECRET"\n'
+        new = self.advance_main({name: content})
+        (self.lane / name).write_text(content)
+        fresh = self.tmp / 'run' / 'fresh.json'
+        void = (f'push word void: main changed migration files since the word: {name} (main {old}..{new})\n'
+                f"push word void: main's Alembic heads changed from 0002 to 0003 (main {old}..{new})\n")
+        recorded = f'push window: recorded main {new}, Alembic heads 0003 and 2 PR files in {fresh}\n'
+        for command, record_file, outcome in (('check', self.record_file, (1, void, '')),
+                                              ('record', fresh, (0, recorded, ''))):
+            with self.subTest(command=command):
+                result = self.run_window(command, record_file=record_file, cwd=self.lane)
+                self.assertNotIn('SYNTHETIC_SECRET', result.stdout + result.stderr)
+                self.assertNotIn('Warning', result.stdout + result.stderr)
+                self.assertEqual((result.returncode, result.stdout, result.stderr), outcome)
+
     def test_rewritten_main_without_the_recorded_main_voids_the_word(self):
         self.advance_main({'docs/a.md': 'a\n'})
         old = self.recorded()
@@ -584,6 +606,23 @@ class PushWindowTest(unittest.TestCase):
                          (2, '', f'push window: cannot write record {self.record_file}: {os.strerror(errno.ENOSPC)}\n'))
         self.assertFalse(os.path.lexists(self.record_file))
 
+    def test_entry_point_prints_no_python_warning(self):
+        def warn(worktree, path):
+            warnings.warn('SYNTHETIC_SECRET', UserWarning)
+            return 0
+
+        for command in ('record', 'check'):
+            with self.subTest(command=command):
+                stdout, stderr = (io.TextIOWrapper(io.BytesIO(), encoding='utf-8') for _ in range(2))
+                with warnings.catch_warnings(), mock.patch.object(push_window, command, side_effect=warn), \
+                        contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                    warnings.simplefilter('always')
+                    code = push_window.main([command, str(self.lane), str(self.record_file)])
+                stdout.flush()
+                stderr.flush()
+                self.assertEqual((code, stdout.buffer.getvalue().decode(), stderr.buffer.getvalue().decode()),
+                                 (0, '', ''))
+
     def test_fetch_reads_only_origin_main_without_tags_or_submodules(self):
         real = shutil.which('git', path=self.env['PATH'])
         self.assertIsNotNone(real)
@@ -743,6 +782,17 @@ class MigrationEntryTest(unittest.TestCase):
                 with self.assertRaises(push_window.Refusal) as caught:
                     push_window.migration_entry('versions/x.py', content, SHA)
                 self.assertEqual(str(caught.exception), f'unparseable migration versions/x.py at {SHA}: {reason}')
+
+    def test_parser_warnings_stay_inside_a_direct_call(self):
+        content = b"revision = 'b'\ndown_revision = 'a'\nDB = \"Server=host\\INSTANCE;Password=SYNTHETIC_SECRET\"\n"
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('always')
+            ast.parse(content, filename='versions/x.py')
+        self.assertEqual([warning.category for warning in caught], [SyntaxWarning])
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter('error')
+            self.assertEqual(push_window.migration_entry('versions/x.py', content, SHA), ('b', ('a',)))
+        self.assertEqual(caught, [])
 
     def test_heads_ignore_init_and_lock_files(self):
         for name in ('__init__.py', '.#0001.py', 'notes.txt', 'module.pyc'):

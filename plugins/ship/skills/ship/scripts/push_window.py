@@ -40,7 +40,9 @@ a remote URL with its credentials. A config or migration that cannot be parsed p
 exception type and the line numbers the exception carries, because a parser's text can quote the file and the file can
 hold credentials; a config refusal names an option, never its value, and a folder refusal names the ini, the section
 and the option, never the folder that the value builds. Each other printed line shows `<url>` in place of each URL,
-also an scp-like `user@host:path`. The script changes nothing in the repository except what the fetch updates.
+also an scp-like `user@host:path`. The run ignores every Python warning, because a parser warning can quote a
+migration's source line, so stdout and stderr carry only the script's own lines. The script changes nothing in the
+repository except what the fetch updates.
 """
 import ast
 from collections import namedtuple
@@ -53,6 +55,7 @@ import posixpath
 import re
 import subprocess
 import sys
+import warnings
 
 USAGE = 'usage: push_window.py record|check <worktree> <record-file>'
 FETCH_TIMEOUT = 180
@@ -335,7 +338,11 @@ def literal(path, sha, name, node):
 def migration_entry(path, content, sha):
     """Return (revision, down revisions) from one migration's module-level assignments."""
     try:
-        tree = ast.parse(content, filename=path)
+        # A parser warning, such as one for an invalid escape, prints the source line when the path resolves from the
+        # current folder, and the line can hold credentials.
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            tree = ast.parse(content, filename=path)
     except (SyntaxError, ValueError, RecursionError) as error:
         raise Refusal(f'unparseable migration {path} at {sha}: {parse_failure(error)}') from None
     nodes = {}
@@ -503,17 +510,21 @@ def check(worktree, path):
 
 
 def main(argv):
-    if len(argv) != 3 or argv[0] not in ('record', 'check') or not all(argv[1:]):
-        print(USAGE, file=sys.stderr)
-        return 2
-    for stream in (sys.stdout, sys.stderr):
-        stream.reconfigure(errors='backslashreplace')
-    command, worktree, path = argv
-    try:
-        return (record if command == 'record' else check)(worktree, os.path.abspath(path))
-    except Refusal as refusal:
-        say('push window: ' + str(refusal).replace('\r', ' ').replace('\n', ' '), sys.stderr)
-        return 2
+    # Python's warning printer writes past `say` and `redact` and can quote a source line, so the run ignores every
+    # warning and prints only its own lines.
+    with warnings.catch_warnings():
+        warnings.simplefilter('ignore')
+        if len(argv) != 3 or argv[0] not in ('record', 'check') or not all(argv[1:]):
+            print(USAGE, file=sys.stderr)
+            return 2
+        for stream in (sys.stdout, sys.stderr):
+            stream.reconfigure(errors='backslashreplace')
+        command, worktree, path = argv
+        try:
+            return (record if command == 'record' else check)(worktree, os.path.abspath(path))
+        except Refusal as refusal:
+            say('push window: ' + str(refusal).replace('\r', ' ').replace('\n', ' '), sys.stderr)
+            return 2
 
 
 if __name__ == '__main__':
