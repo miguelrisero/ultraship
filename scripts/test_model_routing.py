@@ -35,52 +35,6 @@ def packaging_git_context():
             yield
 
 
-PIPELINE_WRITER_RECORD = (
-    'Keep the [commit record](#commit-record) for every writer you dispatch and every commit the lane adds.',
-    'Keep one commit record on the run board for the lane. It covers every commit that the lane adds to the branch, '
-    'from writers, the Neon writer and the driver. Ship and Chief read this same record.',
-    "1. At each writer dispatch, record the dispatched seat, its agent ID, and its resolved model from the seat's "
-    'agent definition. A continued writer keeps its entry.',
-    '2. Bind each lane-added commit SHA to the resolved model of every contributor of content in that commit:',
-    '   - A dispatched writer: the model of its dispatch entry.',
-    '   - A [Neon writer](neon-seat.md#writer) run: `gemini-4-neon-xhigh`. '
-    "Add the driver's model when the driver also changes content in that commit.",
-    '   - The driver: its own resolved model for every commit in which it adds or changes content.',
-    '   - A merge with conflict resolution or other original content: the model of each contributor of that content.',
-    '3. Record a commit as integration-only, with no model, only with proof that it adds no content. '
-    'Proof is one of these tree ID matches:',
-    "   - The commit's tree ID equals the tree ID of its first parent.",
-    "   - The commit merges the base branch cleanly: its tree ID equals the tree ID of a clean automatic merge of its parents.",
-    '4. Bind the commit SHAs before you dispatch any review or verification of those commits.',
-    'A lane-added commit with no entry, or with an entry whose attribution or proof is not verified, '
-    'has a missing attribution.',
-)
-ROSTER_WRITER_SKIP = (
-    "Resolve each seat's model from its agent definition.\n"
-    'Apply the contributor rule to slice, verification, completion-gate and lane-owned protected-row reviewers '
-    'and to billing and authorization verifiers.\n'
-    'Use the [commit record](pipeline.md#commit-record) on the run board for the reviewed range.\n'
-    'Skip each seat whose resolved model contributed to any commit in that range. Keep the chain order for the eligible seats.'
-)
-ROSTER_VERIFIER_HOLD = (
-    'Take the billing and authorization verifier from the chain `verifier--opus`, `verifier--astra`, `verifier--sonnet`. '
-    'Hold the verification when a commit that the lane added to the reviewed range has a missing attribution in the '
-    'commit record, or when no eligible registered verifier remains. '
-    'Resume it when the commit record attributes every such commit and an eligible registered verifier is available.'
-)
-LANDING_WRITER_RECORD = (
-    'The rule skips a verifier whose resolved model is a contributor model that the commit record binds to a commit '
-    'in the verified range.',
-    "Read the commit record of the verified range from the run board. The installed ship plugin's "
-    '`skills/ship/references/pipeline.md` Commit record section defines it; keep no second copy.',
-    'If a commit that the lane added to the verified range has a missing attribution in the commit record, '
-    'or no eligible registered verifier remains, hold verification and record its status on the run board.',
-    'Resume verification when the commit record attributes every such commit and an eligible registered verifier '
-    'is available.',
-    'Record each substitution on the run board.',
-)
-
-
 def roster_rows(section):
     roster = (ROOT / 'plugins/ship/skills/ship/references/roster.md').read_text()
     body = roster.split(f'## {section}\n', 1)[1].split('\n## ', 1)[0]
@@ -404,7 +358,9 @@ class ModelRoutingTests(unittest.TestCase):
         hold = 'If all admitted writer or planner seats are unavailable, retain the task as pending and report the missing seat.'
         self.assertIn(hold, roster)
         self.assertIn('[roster rule](references/roster.md#peak-window-rule)', (skill_dir / 'SKILL.md').read_text())
-        route = (skill_dir / 'references/neon-seat.md').read_text().split('## Writer\n', 1)[1].split('\n## ', 1)[0]
+        neon = (skill_dir / 'references/neon-seat.md').read_text()
+        self.assertIn('`gemini-4-neon-xhigh`', neon)
+        route = neon.split('## Writer\n', 1)[1].split('\n## ', 1)[0]
         self.assertEqual(route.split('```bash\n', 1)[1].split('\n', 1)[0].strip(),
                          'AGY_SEAT_WRITE=1 AGY_SEAT_TIMEOUT=1800 bash <wrapper> <workspace-root> <worktree-root> '
                          'gemini-4-neon-xhigh "$(cat <brief-file>)" <slice-path>...')
@@ -653,9 +609,8 @@ class ModelRoutingTests(unittest.TestCase):
                 self.assertEqual(len(models), 3)
                 self.assertNotIn(down, models)
 
-    def test_reviewers_skip_the_model_that_wrote_the_reviewed_commits_in_both_windows(self):
+    def test_fresh_reviewers_keep_chain_order_in_both_windows(self):
         roster = (ROOT / 'plugins/ship/skills/ship/references/roster.md').read_text()
-        self.assertIn(ROSTER_WRITER_SKIP, roster)
         chains = {row[0]: row for row in roster_rows('Peak-window rule')}
         writers, reviewers = chains['Writer'], chains['Slice and verification reviewer']
         gate = chains['Completion-gate review (exact pushed head before merge)']
@@ -663,7 +618,7 @@ class ModelRoutingTests(unittest.TestCase):
         rule = roster.split('### Exact-head reviews\n', 1)[1].split('\n## ', 1)[0]
         for requirement in (
             'For completion-gate and lane-owned protected-row review, use the applicable [chain above](#peak-window-rule).',
-            'Apply the contributor rule to every candidate, including owner selections and fallbacks.',
+            'Require session independence for every candidate, including owner selections and fallbacks.',
             'Treat each seat under an active runway hold as unavailable.',
             'For row review, require a reviewer independent of both the PR author and the writer.',
             'Skip unavailable or ineligible seats in order. Use `reviewer--luna` only as the last eligible fallback.',
@@ -673,37 +628,26 @@ class ModelRoutingTests(unittest.TestCase):
 
         claude_hold = {seat_model('reviewer--opus'), seat_model('reviewer--sonnet')}
 
-        def first_eligible(row, column, written, held=(), owner_named_sol=False):
-            excluded = {seat_model(seat) for seat in written}.union(held)
+        def first_eligible(row, column, held=(), owner_named_sol=False):
             seats = seat_names(row[column]) + seat_names(row[3])
             if owner_named_sol:
                 seats.insert(0, 'reviewer--sol')
-            return next((seat for seat in seats if seat_model(seat) not in excluded), None)
+            return next((seat for seat in seats if seat_model(seat) not in held), None)
 
-        for column, window, writer, reviewer in ((1, 'inside', 'writer--astra', 'reviewer--opus'),
-                                                 (2, 'outside', 'writer--opus', 'reviewer--astra')):
+        for column, window, reviewer in ((1, 'inside', 'reviewer--astra'), (2, 'outside', 'reviewer--opus')):
             with self.subTest(window=window):
-                self.assertEqual(seat_names(writers[column])[0], writer)
-                self.assertEqual(first_eligible(reviewers, column, {writer}), reviewer)
-                self.assertNotEqual(seat_model(reviewer), seat_model(writer))
-                self.assertEqual(first_eligible(gate, column, {writer}),
-                                 'reviewer--astra' if writer == 'writer--opus' else 'reviewer--opus')
-                self.assertEqual(first_eligible(gate, column, {'writer--astra', 'writer--opus'}), 'reviewer--sonnet')
-                self.assertEqual(first_eligible(reviewers, column, {'writer--astra', 'writer--opus'}), 'reviewer--sonnet')
-                self.assertEqual(first_eligible(gate, column, {'writer--fable52'}), 'reviewer--opus')
-                self.assertEqual(first_eligible(rows, column, {'writer--astra', 'writer--opus'}), 'reviewer--luna')
+                self.assertEqual(first_eligible(reviewers, column), reviewer)
+                self.assertEqual(seat_model(reviewer), seat_model(seat_names(writers[column])[0]))
             for route in (gate, rows):
                 with self.subTest(window=window, route=route[0]):
-                    self.assertEqual(first_eligible(route, column, ()), 'reviewer--opus')
-                    self.assertEqual(first_eligible(route, column, {'writer--opus'}), 'reviewer--astra')
-                    self.assertEqual(first_eligible(route, column, (), claude_hold), 'reviewer--astra')
-                    self.assertEqual(first_eligible(route, column, {'writer--astra'}, claude_hold), 'reviewer--luna')
-                    self.assertIsNone(first_eligible(route, column, {'writer--astra', 'researcher--luna'}, claude_hold))
-                    self.assertIsNone(first_eligible(route, column, {'writer--astra'},
-                                                     claude_hold | {seat_model('reviewer--luna')}))
-                    self.assertEqual(first_eligible(route, column, (), owner_named_sol=True), 'reviewer--sol')
-                    self.assertEqual(first_eligible(route, column, {'writer--sol'}, owner_named_sol=True), 'reviewer--opus')
-        self.assertEqual(seat_model('writer--astra'), seat_model('reviewer--astra'))
+                    self.assertEqual(first_eligible(route, column), 'reviewer--opus')
+                    self.assertEqual(first_eligible(route, column, claude_hold), 'reviewer--astra')
+                    held = claude_hold | {seat_model('reviewer--astra')}
+                    self.assertEqual(first_eligible(route, column, held), 'reviewer--luna')
+                    self.assertIsNone(first_eligible(route, column, held | {seat_model('reviewer--luna')}))
+                    self.assertEqual(first_eligible(route, column, owner_named_sol=True), 'reviewer--sol')
+                    self.assertEqual(first_eligible(route, column, {seat_model('reviewer--sol')}, owner_named_sol=True),
+                                     'reviewer--opus')
 
     def test_sol_seats_run_only_when_the_owner_names_sol(self):
         for row in roster_rows('Peak-window rule'):
@@ -782,12 +726,14 @@ class ModelRoutingTests(unittest.TestCase):
         self.assertIn('Report that the session needs Ship and Chief from the same marketplace release.', check)
         self.assertNotRegex(check, r'`\d+\.\d+\.\d+`')
         for sentence in (
-            "Select the verifier with the roster rule in the installed ship plugin's `skills/ship/references/roster.md`.",
+            "Apply the session independence rule in the installed Ship plugin's `skills/ship/references/roster.md`.",
             'The chain is `ship:verifier--opus`, `ship:verifier--astra`, then `ship:verifier--sonnet`.',
             'Dispatch only a registered verifier, with the Agent `model` field unset.',
             'Use a fallback only when the exact Opus route is registered and every earlier verifier in the chain '
             'is unavailable or ineligible.',
-            *LANDING_WRITER_RECORD,
+            'If no eligible registered verifier remains, hold verification and record its status on the run board.',
+            'Resume verification when an eligible registered verifier is available.',
+            'Record each substitution on the run board.',
         ):
             with self.subTest(sentence=sentence):
                 self.assertIn(sentence, check)
@@ -797,10 +743,11 @@ class ModelRoutingTests(unittest.TestCase):
                                                    'Ship roster verifier, starting with `ship:verifier--opus` |')):
             self.assertIn(line, (ROOT / 'plugins/chief' / file).read_text(), file)
 
-    def test_verifiers_skip_the_writer_model_and_hold_without_an_eligible_registered_seat(self):
+    def test_fresh_verifiers_hold_without_an_eligible_registered_seat(self):
         roster = (ROOT / 'plugins/ship/skills/ship/references/roster.md').read_text()
-        self.assertIn(ROSTER_WRITER_SKIP, roster)
-        self.assertIn(ROSTER_VERIFIER_HOLD, roster)
+        self.assertIn('Take the billing and authorization verifier from the chain `verifier--opus`, '
+                      '`verifier--astra`, `verifier--sonnet`. Hold verification until an eligible registered verifier '
+                      'is available.', roster)
         details = roster_details()
         chain = ['verifier--opus', *details['verifier--opus'][3]]
         self.assertEqual(chain, ['verifier--opus', 'verifier--astra', 'verifier--sonnet'])
@@ -819,103 +766,36 @@ class ModelRoutingTests(unittest.TestCase):
         self.assertEqual(checks.inspect_text((agents / 'verifier--sonnet.md').read_text(), agents / 'verifier--sonnet.md'), [])
         registered_all = tuple(chain)
 
-        def verifier(written, unavailable=(), registered=registered_all):
-            if written is None or 'verifier--opus' not in registered:
+        def verifier(unavailable=(), registered=registered_all):
+            if 'verifier--opus' not in registered:
                 return None
-            authors = {seat_model(seat) for seat in written}
-            return next((seat for seat in chain if seat in registered and seat not in unavailable
-                         and seat_model(seat) not in authors), None)
+            return next((seat for seat in chain if seat in registered and seat not in unavailable), None)
 
-        self.assertEqual(verifier({'writer--astra'}), 'verifier--opus')
-        self.assertEqual(verifier({'writer--opus'}), 'verifier--astra')
-        self.assertEqual(verifier({'writer--opus'}, unavailable={'verifier--astra'}), 'verifier--sonnet')
-        self.assertEqual(verifier({'writer--astra', 'writer--opus'}), 'verifier--sonnet')
-        self.assertEqual(verifier({'writer--astra'}, unavailable={'verifier--opus'}), 'verifier--sonnet')
-        self.assertIsNone(verifier({'writer--astra'}, unavailable={'verifier--opus'},
-                                   registered=('verifier--opus', 'verifier--astra')))
-        self.assertIsNone(verifier({'writer--astra', 'writer--opus'}, unavailable={'verifier--sonnet'}))
-        self.assertIsNone(verifier({'writer--fable52'}, unavailable=set(chain)))
-        self.assertIsNone(verifier(None))
-        self.assertIsNone(verifier({'writer--fable52'}, registered=('verifier--astra', 'verifier--sonnet')))
-        self.assertEqual(verifier({'writer--fable52'}), 'verifier--opus')
+        self.assertEqual(verifier(), 'verifier--opus')
+        self.assertEqual(seat_model(verifier()), seat_model('writer--opus'))
+        self.assertEqual(verifier({'verifier--opus'}), 'verifier--astra')
         self.assertEqual(seat_model('verifier--astra'), seat_model('writer--astra'))
+        self.assertEqual(verifier({'verifier--opus', 'verifier--astra'}), 'verifier--sonnet')
+        self.assertIsNone(verifier({'verifier--opus'}, registered=('verifier--opus',)))
+        self.assertIsNone(verifier(set(chain)))
+        self.assertIsNone(verifier(registered=('verifier--astra', 'verifier--sonnet')))
 
-    def test_writer_records_bind_the_producer_to_review_and_verification(self):
-        pipeline = (ROOT / 'plugins/ship/skills/ship/references/pipeline.md').read_text()
-        slices = pipeline.split('## 3. Slices\n', 1)[1].split('\n## ', 1)[0]
-        self.assertIn('\n### Commit record\n', slices)
-        push = pipeline.split('## 9. Push and PR\n', 1)[1].split('\n## ', 1)[0]
-        self.assertIn('   Add the merge commit to the [commit record](#commit-record).', push)
-        neon = 'gemini-4-neon-xhigh'
-        self.assertIn(f'`{neon}`', (ROOT / 'plugins/ship/skills/ship/references/neon-seat.md').read_text())
-        for sentence in PIPELINE_WRITER_RECORD:
-            with self.subTest(producer=sentence):
-                self.assertIn(sentence, slices)
-        roster = (ROOT / 'plugins/ship/skills/ship/references/roster.md').read_text()
+    def test_session_independence_for_reviewers_and_verifiers(self):
+        refs = ROOT / 'plugins/ship/skills/ship/references'
+        roster = (refs / 'roster.md').read_text()
+        self.assertIn('Require session independence for slice, verification, completion-gate and lane-owned '
+                      'protected-row reviewers and for billing and authorization verifiers.\n'
+                      "Dispatch a fresh session that wrote no commit in the reviewed range. The session may use the writer's model.\n"
+                      'Start from the frozen diff with no writer context. Never continue a writer session or let the driver '
+                      'review or verify its own commits.', roster)
         landing = (ROOT / 'plugins/chief/skills/run/references/landing.md').read_text()
         check = landing.split('## Verifier dispatch check\n', 1)[1].split('\n## ', 1)[0]
-        for sentence in (ROSTER_WRITER_SKIP, ROSTER_VERIFIER_HOLD):
-            with self.subTest(consumer=sentence):
-                self.assertIn(sentence, roster)
-        for sentence in LANDING_WRITER_RECORD:
-            with self.subTest(consumer=sentence):
-                self.assertIn(sentence, check)
         for name, text in (('roster', roster), ('landing', check)):
             with self.subTest(board=name):
                 self.assertIn('run board', text)
                 self.assertNotRegex(text, r'(?<!run )board')
-
-        dispatches = {agent_id: {'seat': seat, 'agent_id': agent_id, 'model': seat_model(seat)}
-                      for agent_id, seat in (('agent-1', 'writer--astra'), ('agent-2', 'writer--opus'))}
-        driver = seat_model('driver')
-        self.assertEqual((dispatches['agent-1']['model'], driver), ('gpt-6.3-astra', 'claude-opus-5-5'))
-
-        def entry(*contributors, proof=None, verified=True):
-            models = {dispatches[name]['model'] if name in dispatches else name for name in contributors}
-            return {'models': models, 'proof': proof, 'verified': verified}
-
-        commit_record = {
-            'astra-writer': entry('agent-1'),
-            'opus-writer': entry('agent-2'),
-            'driver-commit': entry(driver),
-            'neon-and-driver': entry(neon, driver),
-            'neon-only': entry(neon),
-            'unchanged-tree': entry(proof='tree ID equals the first parent tree ID'),
-            'clean-base-merge': entry(proof='tree ID equals the clean automatic merge tree ID'),
-            'astra-driver-conflict-merge': entry(seat_model('driver--astra')),
-            'unverified': entry('agent-1', verified=False),
-        }
-        for sha, item in commit_record.items():
-            with self.subTest(integration_only=sha):
-                self.assertEqual(not item['models'], item['proof'] is not None)
-
-        def pick(seats, reviewed):
-            if any(sha not in commit_record or not commit_record[sha]['verified'] for sha in reviewed):
-                return None
-            models = set().union(*(commit_record[sha]['models'] for sha in reviewed))
-            return next((seat for seat in seats if seat_model(seat) not in models), None)
-
-        chain = ['verifier--opus', *roster_details()['verifier--opus'][3]]
-        reviewers = {row[0]: row for row in roster_rows('Peak-window rule')}['Slice and verification reviewer']
-        inside = seat_names(reviewers[1]) + seat_names(reviewers[3])
-        outside = seat_names(reviewers[2]) + seat_names(reviewers[3])
-        for reviewed, slice_inside, slice_outside, verifier in (
-            ({'astra-writer'}, 'reviewer--opus', 'reviewer--opus', 'verifier--opus'),
-            ({'opus-writer'}, 'reviewer--astra', 'reviewer--astra', 'verifier--astra'),
-            ({'driver-commit'}, 'reviewer--astra', 'reviewer--astra', 'verifier--astra'),
-            ({'neon-and-driver'}, 'reviewer--astra', 'reviewer--astra', 'verifier--astra'),
-            ({'neon-only'}, 'reviewer--astra', 'reviewer--opus', 'verifier--opus'),
-            ({'unchanged-tree'}, 'reviewer--astra', 'reviewer--opus', 'verifier--opus'),
-            ({'astra-writer', 'clean-base-merge'}, 'reviewer--opus', 'reviewer--opus', 'verifier--opus'),
-            ({'driver-commit', 'astra-driver-conflict-merge'}, 'reviewer--sonnet', 'reviewer--sonnet', 'verifier--sonnet'),
-            ({'astra-writer', 'opus-writer'}, 'reviewer--sonnet', 'reviewer--sonnet', 'verifier--sonnet'),
-        ):
-            with self.subTest(reviewed=sorted(reviewed)):
-                self.assertEqual((pick(inside, reviewed), pick(outside, reviewed), pick(chain, reviewed)),
-                                 (slice_inside, slice_outside, verifier))
-        for reviewed in ({'astra-writer', 'missing'}, {'unverified'}, {'clean-base-merge', 'missing'}):
-            with self.subTest(hold=sorted(reviewed)):
-                self.assertIsNone(pick(chain, reviewed))
+        for text in (roster, landing, (refs / 'pipeline.md').read_text()):
+            self.assertNotRegex(text.lower(), r'commit[ -]record|missing attribution|resolved model contributed')
 
     def test_sol_validator_requires_explicit_xhigh_and_rejects_retired_models(self):
         cases = (
