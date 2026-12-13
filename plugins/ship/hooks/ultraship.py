@@ -3202,7 +3202,7 @@ def checks(data):
         if owner_data_denial(command, data.get('cwd') or os.getcwd()):
             deny(OWNER_DATA_RULE)
         # shortcut: substitutions or variables can build option names; upgrade to driver-only record folders and a tool-side record check.
-        trigger = command.translate(str.maketrans('', '', "'\"\\")).casefold()
+        trigger = command.replace('\\\n', '').translate(str.maketrans('', '', "'\"\\")).casefold()
         if '--row-file' in trigger or '--row-id' in trigger or 'row_reanchor' in trigger and '--row-' in trigger:
             row_reanchor_gate(data, command)
         # A variable or substitution can build the step word, so any text that names the resolver takes the gate.

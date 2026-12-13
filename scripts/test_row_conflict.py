@@ -635,33 +635,94 @@ class CustodyTests(Case):
         args = self.args()
         self.assert_refused([*args[:3], *args[5:]], 'invalid arguments')
 
-    def test_replaced_result_restores_all_stages_and_conflict_bytes(self):
-        before = self.git('ls-files', '-u', '-z', '--', ROWS).stdout
+    def during_git(self, command, change):
+        git_in = rc.git_in
+
+        def wrap(folder):
+            git = git_in(folder)
+
+            def run(*words, **kwargs):
+                if words[:len(command)] == command:
+                    change()
+                return git(*words, **kwargs)
+            return run
+
+        with patch.dict(os.environ, self.env), patch.object(rc, 'git_in', wrap):
+            return self.in_process(*self.args())
+
+    def test_custody_refuses_merge_quit_during_hashing(self):
+        before = self.git('ls-files', '-s', '-z', '--', ROWS).stdout
+        conflict = self.path.read_bytes()
+        result = self.during_git(('hash-object', '--path=' + ROWS), lambda: self.git('merge', '--quit'))
+        self.assertEqual(result, (2, ['refused: row file changed during apply']))
+        self.assertEqual(self.git('ls-files', '-s', '-z', '--', ROWS).stdout, before)
+        self.assertEqual(self.path.read_bytes(), conflict)
+
+    def test_custody_rechecks_merge_before_staging(self):
+        before = self.git('ls-files', '-s', '-z', '--', ROWS).stdout
+        conflict = self.path.read_bytes()
         replace = os.replace
-        swapped = False
+
+        def quit_after_write(source, target):
+            replace(source, target)
+            if target == self.path and target.read_bytes() == self.data:
+                self.git('merge', '--quit')
+
+        with patch.dict(os.environ, self.env), patch.object(rc.os, 'replace', quit_after_write):
+            result = self.in_process(*self.args())
+        self.assertEqual(result, (2, ['refused: row file changed during apply']))
+        self.assertEqual(self.git('ls-files', '-s', '-z', '--', ROWS).stdout, before)
+        self.assertEqual(self.path.read_bytes(), conflict)
+
+    def test_custody_preserves_concurrent_resolution(self):
+        conflict = self.path.read_bytes()
+        result = self.during_git(('hash-object', '--path=' + ROWS), lambda: self.git('reset', 'HEAD', '--', ROWS))
+        self.assertEqual(result, (2, ['refused: row file changed during apply']))
+        self.assertEqual(self.git('show', ':' + ROWS).stdout, self.git('show', 'HEAD:' + ROWS).stdout)
+        self.assertEqual(self.path.read_bytes(), conflict)
+
+    def test_failed_verification_restores_owned_stages_and_bytes(self):
+        before = self.git('ls-files', '-s', '-z', '--', ROWS).stdout
+        conflict = self.path.read_bytes()
+
+        def fail():
+            raise rc.Refused('git command failed')
+
+        result = self.during_git(('cat-file', 'blob', ':' + ROWS), fail)
+        self.assertEqual(result, (2, ['refused: git command failed']))
+        self.assertEqual(self.git('ls-files', '-s', '-z', '--', ROWS).stdout, before)
+        self.assertEqual(self.path.read_bytes(), conflict)
+
+    def test_custody_preserves_newer_working_bytes(self):
+        newer = self.data + b'# another writer\n'
+        result = self.during_git(('cat-file', 'blob', ':' + ROWS), lambda: self.path.write_bytes(newer))
+        self.assertEqual(result, (2, ['refused: row file changed during apply']))
+        self.assertEqual(self.path.read_bytes(), newer)
+        self.assertEqual(self.git('show', ':' + ROWS).stdout, self.data)
+
+    def test_custody_preserves_newer_index_entry(self):
+        result = self.during_git(('cat-file', 'blob', ':' + ROWS), lambda: self.git('reset', 'HEAD', '--', ROWS))
+        self.assertEqual(result, (2, ['refused: row file changed during apply']))
+        self.assertEqual(self.path.read_bytes(), self.data)
+        self.assertEqual(self.git('show', ':' + ROWS).stdout, self.git('show', 'HEAD:' + ROWS).stdout)
+
+    def test_replaced_result_keeps_only_verified_bytes_in_index(self):
+        replace = os.replace
+        newer = self.data + b'# unapproved\n'
 
         def swap_result(source, target):
-            nonlocal swapped
-            if target == self.path and not swapped:
-                swapped = True
+            if target == self.path and source.read_bytes() == self.data:
                 replacement = self.repo / 'replacement'
-                replacement.write_bytes(self.data + b'# unapproved\n')
+                replacement.write_bytes(newer)
                 replace(replacement, source)
             replace(source, target)
 
-        read = rc.read_regular
-        staged = []
-
-        def observe_index(path):
-            if swapped and path == self.path:
-                staged.append(self.git('show', ':' + ROWS).stdout)
-            return read(path)
-
-        with (patch.dict(os.environ, self.env), patch.object(rc.os, 'replace', swap_result),
-              patch.object(rc, 'read_regular', observe_index)):
-            self.assert_refused(self.args(), 'custody result invalid', run=self.in_process)
-        self.assertEqual(staged, [self.data])
-        self.assertEqual(self.git('ls-files', '-u', '-z', '--', ROWS).stdout, before)
+        with patch.dict(os.environ, self.env), patch.object(rc.os, 'replace', swap_result):
+            result = self.in_process(*self.args())
+        self.assertEqual(result, (2, ['refused: row file changed during apply']))
+        self.assertEqual(self.git('show', ':' + ROWS).stdout, self.data)
+        self.assertEqual(self.path.read_bytes(), newer)
+        self.assert_clean_folder(self.path)
 
     def test_failed_add_restores_the_conflict(self):
         lock = self.repo / '.git/index.lock'

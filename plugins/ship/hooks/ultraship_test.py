@@ -261,7 +261,7 @@ class ShipPackagingTests(unittest.TestCase):
         marketplace = json.loads((ship.parents[1] / '.claude-plugin/marketplace.json').read_text())
         entry, = [item for item in marketplace['plugins'] if item['name'] == 'ship']
         self.assertEqual(manifest['version'], entry['version'])
-        self.assertEqual(manifest['version'], '1.23.18')
+        self.assertEqual(manifest['version'], '1.23.17')
         self.assertEqual((marketplace['name'], manifest['name'], entry['source']),
                          ('ultraship', 'ship', './plugins/ship'))
         self.assertEqual(manifest['repository'], 'https://github.com/miguelrisero/ultraship')
@@ -2313,6 +2313,12 @@ class RowCustodyTests(unittest.TestCase):
         self.admit()
         self.assertTrue(self.refused(self.command.replace(self.pr, other)))
         self.assertTrue(self.refused(self.command.replace(f' --pr {self.pr}', '')))
+
+    def test_continued_resolver_name_requires_a_literal_command(self):
+        command = self.command.replace('row_conflict.py', 'row_con\\\nflict.py')
+        self.assertTrue(self.refused(command))
+        self.admit()
+        self.assertTrue(self.refused(command))
 
     def test_admission_record_is_private_current_and_matches(self):
         self.assertTrue(self.refused())

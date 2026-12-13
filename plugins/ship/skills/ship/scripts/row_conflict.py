@@ -305,7 +305,8 @@ def analyze(path, custody=False):
              'repeats': {key for stage in (b'2', b'3') for key, count in parents[stage].items() if count > 1},
              'main_shared': {pair for pair in main_sibling_ids(git, main, relative) if pair[1] in parents[b'3']}}
     if custody:  # A frozen whole file needs the conflict proof, but no per-block renderings.
-        return dict(found, git=git, relative=relative, head=head.decode(), merge_head=main.decode(), unmerged=unmerged)
+        return dict(found, git=git, relative=relative, head=head.decode(), merge_head=main.decode(),
+                    merge_path=merge_head, unmerged=unmerged)
     try:
         source = lines(data.decode('utf-8'))
     except UnicodeDecodeError:
@@ -556,26 +557,43 @@ def custody_result(item, pr, decision, digest):
     return data, set(counts), [field('file_sha256', result['sha256']), field('ids', sorted(counts))]
 
 
-def stage_custody(item, data):
-    """Publish only the verified bytes, or put the conflict back under the folder lock."""
+def stage_custody(item, data, stage):
+    """Publish only the verified bytes. Undo only writes that custody still owns."""
     git, relative, path = item['git'], item['relative'], item['path']
+    changed = 'row file changed during apply'
+    oid = git('hash-object', '-w', '--stdin', input=data).strip()
+    # Keep refusing clean filters or newline conversions that change the approved bytes.
+    require(git('hash-object', '--path=' + relative, '--stdin', input=data).strip() == oid,
+            'custody result invalid')
+    mode = '100755' if item['mode'] & stat.S_IXUSR else '100644'
+    entry = b'%s %s 0\t%s\0' % (mode.encode(), oid, relative.encode())
+
     try:
-        oid = git('hash-object', '-w', '--stdin', input=data).strip()
-        # Keep refusing clean filters or newline conversions that change the approved bytes.
-        require(git('hash-object', '--path=' + relative, '--stdin', input=data).strip() == oid,
-                'custody result invalid')
-        mode = '100755' if item['mode'] & stat.S_IXUSR else '100644'
+        current = analyze(path, custody=True)
+    except Refused:
+        raise Refused(changed) from None
+    require(all(current[key] == item[key] for key in ('head', 'merge_head', 'unmerged'))
+            and read_regular(path) == item['data'], changed)
+    staged = False
+    os.replace(stage, path)
+    try:
+        require(git('rev-parse', '--verify', '-q', 'HEAD', codes=(0, 1)).strip() == item['head'].encode()
+                and read_regular(item['merge_path']) == item['merge_head'].encode() + b'\n'
+                and git('ls-files', '-u', '-z', '--', relative) == item['unmerged'], changed)
         git('update-index', '--cacheinfo', mode, oid, relative)
+        staged = True
         require(git('cat-file', 'blob', ':' + relative) == data and read_regular(path) == data,
                 'custody result invalid')
     except BaseException:
-        try:
-            # Clear stage zero and restore the three validated entries in one index transaction.
-            remove = b'0 ' + b'0' * len(item['head']) + b'\t' + relative.encode() + b'\0'
-            git('update-index', '-z', '--index-info', input=remove + item['unmerged'])
-        finally:
-            with staged_bytes(path, item['data'], item['mode']) as original:
-                os.replace(original, path)
+        with staged_bytes(path, item['data'], item['mode']) as original:
+            expected = entry if staged else item['unmerged']
+            require(git('ls-files', '-s', '-z', '--', relative) == expected and read_regular(path) == data
+                    and stat.S_IMODE(os.lstat(path).st_mode) == item['mode'], changed)
+            if staged:
+                # Clear stage zero and restore the three validated entries in one index transaction.
+                remove = b'0 ' + b'0' * len(item['head']) + b'\t' + relative.encode() + b'\0'
+                git('update-index', '-z', '--index-info', input=remove + item['unmerged'])
+            os.replace(original, path)
         raise
 
 
@@ -633,13 +651,10 @@ def run(argv, out):
             require(result_ids == item['parent_ids'], 'row id dropped', ids=sorted(item['parent_ids'] - result_ids))
             with staged_bytes(item['path'], data, item['mode']) as stage:
                 if custody:
-                    current = analyze(item['path'], custody=True)
-                    require(current['head'] == item['head'] and current['merge_head'] == item['merge_head'],
-                            'custody parents differ')
-                unchanged()
-                os.replace(stage, item['path'])
-                if custody:
-                    stage_custody(item, data)
+                    stage_custody(item, data, stage)
+                else:
+                    unchanged()
+                    os.replace(stage, item['path'])
                 written = True
     except Refused:
         raise
