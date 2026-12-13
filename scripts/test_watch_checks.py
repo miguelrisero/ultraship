@@ -39,9 +39,10 @@ def check(bucket, name, run=None, required=True, created='2026-11-30T09:00:00Z',
                                          'cancel': 'CANCELLED'}.get(bucket)}
 
 
-def snapshot(checks=(), draft=True, ready=None, mergeable='MERGEABLE', state='CLEAN', rollup=None, suites=()):
+def snapshot(checks=(), draft=True, ready=None, mergeable='MERGEABLE', state='CLEAN', rollup=None, suites=(),
+             base='main'):
     return {'out': json.dumps({
-        'url': 'https://github.com/example/repo/pull/7349', 'number': 7349, 'baseRefName': 'main', 'headRefOid': 'abc123',
+        'url': 'https://github.com/example/repo/pull/7349', 'number': 7349, 'baseRefName': base, 'headRefOid': 'abc123',
         'isDraft': draft, 'mergeable': mergeable, 'mergeStateStatus': state, 'readyAt': ready, 'rollupState': rollup,
         'checks': list(checks), 'suites': list(suites)})}
 
@@ -404,6 +405,36 @@ class WatchChecksTests(unittest.TestCase):
         result = self.watch(green, start='600', timeout='600', fresh=[hard])
         self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
         self.assertEqual(result.stdout, 'head abc123\ncannot determine required contexts: HTTP 401: Bad credentials\n')
+
+    def test_a_pass_after_a_base_change_reads_the_new_base_required_list(self):
+        # The list for main read past the cache adds ci-gate. The PR then targets release, whose list read past the
+        # cache adds deploy, and neither deploy nor the queue gate reports. The last cached answer repeats for release.
+        cached = [required('build', 'Merge Queue Gate')]
+        fresh = [required('build', 'Merge Queue Gate', 'ci-gate'),
+                 required('build', 'Merge Queue Gate', 'ci-gate', 'deploy')]
+        first = snapshot([check('pass', 'build')], draft=False)
+        moved = snapshot([check('pass', 'build'), check('pass', 'ci-gate')], draft=False, base='release')
+        lists = ['required example/repo main', 'PR_STATE_SOURCE=github required example/repo main',
+                 'required example/repo release', 'PR_STATE_SOURCE=github required example/repo release']
+        result = self.watch([first, moved], cached, start='600', timeout='600', fresh=fresh)
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines[:-1], ['head abc123', 'pass\tbuild\turl', 'pass\tci-gate\turl', 'pending\tdeploy\t',
+                                      'queue-only, not awaited: Merge Queue Gate'])
+        self.assertRegex(lines[-1], r'^checks still pending after [0-9]+s$')
+        self.assertEqual([call for call in result.calls if 'required' in call], lists)
+        # A pass on a base that the run already read past the cache ends pending, with no second read for that base.
+        back = snapshot([check('pass', 'build'), check('pass', 'ci-gate')], draft=False)
+        result = self.watch([first, moved, back], cached, start='900', timeout='900', fresh=fresh)
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        lines = result.stdout.splitlines()
+        self.assertEqual(lines[:-2], ['head abc123', 'pass\tbuild\turl', 'pass\tci-gate\turl',
+                                      'queue-only, not awaited: Merge Queue Gate'])
+        self.assertRegex(lines[-2], r'^checks still pending after [0-9]+s$')
+        self.assertEqual(lines[-1], 'required contexts for base main were read past the cache once in this run; '
+                                    'start a new wait')
+        self.assertEqual(len(result.sleeps), 2, result.sleeps)
+        self.assertEqual([call for call in result.calls if 'required' in call], [*lists, 'required example/repo main'])
 
     def test_a_lone_required_context_with_no_report_is_no_check_started(self):
         # With no other required report, a context with no report fails closed as no check started.

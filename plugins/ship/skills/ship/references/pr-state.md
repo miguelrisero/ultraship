@@ -131,7 +131,7 @@ The reader ignores a recorded reset more than 3700 seconds ahead, because a budg
 A 404 for an unprotected branch, or for a branch without required status checks, gives an empty classic set. Every other read error is a hard or temporary error.
 The reader keeps the list for one hour in `${XDG_STATE_HOME:-$HOME/.local/state}/ultraship/pr-state/required-<owner>-<repo>-<base>.json`. It writes a temporary file, then renames it.
 A snapshot check with `isRequired: true` covers a required check that the cached list does not name yet.
-Before `watch-checks.sh` exits 0, it reads the list once with `PR_STATE_SOURCE=github` and judges the same snapshot again. A newly required context with no report keeps the wait pending.
+Before `watch-checks.sh` exits 0, it reads the list for the snapshot's current base with `PR_STATE_SOURCE=github`, at most once per base in a run, and judges the same snapshot again. A newly required context with no report keeps the wait pending.
 
 ## Snapshot fields
 

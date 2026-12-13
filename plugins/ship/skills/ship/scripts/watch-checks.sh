@@ -8,7 +8,8 @@
 # A required context in QUEUE_ONLY_CONTEXTS is not awaited while the head has no report for it: the output prints
 # `queue-only, not awaited: <context>`, and the other required contexts decide. Once it reports, it is awaited.
 # Polls read pr_state.py snapshots as references/ci-and-locks.md#github-quota describes; PR_STATE_CMD is a test hook.
-# Before exit 0, the script reads the required list once past its one-hour cache and judges the same snapshot again.
+# Before exit 0, the script reads the snapshot base's required list past its one-hour cache and judges the same
+# snapshot again. A run does that once per base, so a later pass on a base it read before ends still pending (exit 3).
 # After a good read, the output starts with `head <SHA>`, the head that the result judges.
 # Usage: watch-checks.sh <PR URL or number> [start-timeout-seconds] [timeout-seconds]
 set -euo pipefail
@@ -65,7 +66,11 @@ good=
 known=
 every=
 listed=
-confirmed=
+# `confirmed_base` names the base whose list, read past the cache, is in `listed`. `confirmed_bases` holds every
+# base that the run read past the cache, one per line.
+confirmed_base=
+confirmed_bases=
+spent=
 head=
 cache=()
 while :; do # bound: the start and remaining deadlines exit the loop
@@ -93,15 +98,19 @@ while :; do # bound: the start and remaining deadlines exit the loop
       <<<"$(head -n 1 <<<"$parsed")"
     checks="$(tail -n +2 <<<"$parsed")"
     if [ "$mergeable" = CONFLICTING ] || [ "$merge_state" = DIRTY ]; then conflict="branch conflicts with $base"; fi
-    # The required list comes from classic protection and branch rules, read once per run through a one-hour cache.
-    if [ -z "$known" ]; then
+    # The required list comes from classic protection and branch rules, read once per base through a one-hour cache.
+    # `known` names the base of `listed`, so a PR whose base changes gets the new base's list.
+    if [ "$known" != "$base" ]; then
       status=0
       listed="$("${reader[@]}" required "$repo" "$base" 2>"$err")" || status=$?
       if [ "$status" -eq 0 ]; then
-        known=1
+        known=$base
+        confirmed_base=
+        every=
         # Both reads succeeded with no contexts: the base requires nothing, so every reported check must pass.
         [ -n "$listed" ] || every=1
       elif [ "$status" -eq 75 ]; then
+        known=
         note="required contexts read failed: $(reason)"
       else
         judged
@@ -111,7 +120,7 @@ while :; do # bound: the start and remaining deadlines exit the loop
     fi
   fi
   # A pass judges the same snapshot once more, against a required list read past the cache.
-  while [ -n "$known" ] && [ -z "$note" ]; do # bound: the second judgement has confirmed set and exits or breaks
+  while [ -n "$known" ] && [ -z "$note" ]; do # bound: the second judgement has confirmed_base set and exits or breaks
     shown="$(cut -f2 <<<"$checks" | sed '/^$/d')"
     if [ -n "$every" ]; then
       required="$(sort -u <<<"$shown")"
@@ -198,12 +207,19 @@ while :; do # bound: the start and remaining deadlines exit the loop
       fi
       # gh puts skipped and neutral conclusions in `skipping`; GitHub accepts both for a required check.
       if ! grep -qvxE 'pass|skipping' <<<"$buckets"; then
-        if [ -z "$confirmed" ]; then
+        if [ "$confirmed_base" != "$base" ]; then
           # The cached list can predate a newly required context that has no report yet.
+          if grep -Fxq -- "$base" <<<"$confirmed_bases"; then
+            # The run read this base's list past the cache before, and another base came between.
+            spent=1
+            note="required contexts for base $base were read past the cache once in this run; start a new wait"
+            break
+          fi
           status=0
           fresh="$(PR_STATE_SOURCE=github "${reader[@]}" required "$repo" "$base" 2>"$err")" || status=$?
           if [ "$status" -eq 0 ]; then
-            confirmed=1
+            confirmed_base=$base
+            confirmed_bases+="$base"$'\n'
             listed=$fresh
             every=
             [ -n "$listed" ] || every=1
@@ -235,7 +251,7 @@ while :; do # bound: the start and remaining deadlines exit the loop
   fi
   elapsed=$(($(date +%s) - started))
   [ "$elapsed" -le "$waited" ] || waited=$elapsed
-  if [ "$waited" -ge "$timeout" ]; then
+  if [ "$waited" -ge "$timeout" ] || [ -n "$spent" ]; then
     judged
     [ -z "$rows" ] || printf '%s\n' "$rows"
     echo "checks still pending after ${waited}s"
