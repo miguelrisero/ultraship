@@ -1222,7 +1222,9 @@ def writer_write_denial(command, cwd):
 
 
 OWNER_DATA_RULE = ('Files under ~/.claude/projects are owner data: never delete, move or overwrite them, '
-                   'also after a remote copy. Read them, or copy them out.')
+                   'also after a remote copy. Read them, or copy them out. If a refused write target lies outside '
+                   'that folder and the hook cannot resolve it, resolve its folder in an earlier command and write '
+                   'the target as a literal absolute path.')
 
 
 def owner_data_root():
