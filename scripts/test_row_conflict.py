@@ -236,10 +236,55 @@ class ApplyTests(Case):
         self.assertEqual([block['kept_ids'] for block in result['_blocks']], ['C,A,B', 'C,A,B'])
         self.assertEqual(path.read_text(), BASE + table('C') + table('A') + table('B'))
 
+    def test_identical_retired_tables_in_one_block(self):
+        shared = table('R', 'retired') + table('S', 'retired')
+        path, = self.conflict({ROWS: (BASE, BASE + shared + table('A'), BASE + table('B') + shared)}, 'diff3')
+        block, = self.listed(path)[0]['_blocks']
+        self.assertEqual(block['shared_ids'], 'R,S')
+        result, = self.applied(self.apply_args(path, 'both'))
+        self.assertEqual(result['_blocks'][0]['kept_ids'], 'R,S,A,B')
+        self.assertEqual(path.read_bytes(), (BASE + shared + table('A') + table('B')).encode())
+
+    def separated(self, first, last):
+        middle = table('X') + table('Y')
+        base = PROJECT + table('L') + middle + table('M')
+        lane = PROJECT + first + middle + table('A')
+        main = PROJECT + table('B') + middle + last
+        path, = self.conflict({ROWS: (base, lane, main)}, 'diff3')
+        self.assertEqual(self.listed(path)[0]['blocks'], '2')
+        return path
+
+    def test_identical_retired_tables_in_separate_blocks(self):
+        shared = table('R', 'retired') + table('S', 'retired')
+        for choices in (('both', 'both'), ('ours', 'theirs')):
+            with self.subTest(choices=choices):
+                path = self.separated(shared, shared)
+                self.applied(self.apply_args(path, *choices))
+                self.assertEqual(ids_by_kind(path), {'row': ['B', 'X', 'Y', 'A'] if choices[0] == 'both' else ['X', 'Y'],
+                                                      'retired': ['R', 'S']})
+
+    def test_identical_row_in_a_block_and_a_clean_merge(self):
+        shared = table('K')
+        lane = PROJECT + shared + table('X') + table('Y') + table('A')
+        path, = self.conflict({ROWS: (BASE, lane, BASE + shared)}, 'diff3')
+        self.applied(self.apply_args(path, 'both'))
+        self.assertEqual(path.read_bytes(), lane.encode())
+
+    def test_separate_blocks_name_only_differing_ids(self):
+        shared = table('R', 'retired')
+        path = self.separated(table('K') + shared + table('Z'),
+                              table('K', old='other') + shared + table('Z').replace('id =', 'id  ='))
+        self.assert_refused(['apply', *self.apply_args(path, 'both', 'both')], 'row id differs on both sides',
+                            'ids=K,Z')
+
+    def test_identical_repeat_in_one_parent_is_refused_even_inside_one_block(self):
+        path, = self.conflict({ROWS: (BASE, BASE + table('A') * 2, BASE + table('B'))}, 'diff3')
+        self.assert_refused(['apply', *self.apply_args(path, 'both')], 'duplicate row id', 'ids=A')
+
     def test_t5_differing_shared_id_refuses_both_and_passes_one_side(self):
         files = {ROWS: (BASE, PROJECT + table('X', old='o2') + table('Y'), PROJECT + table('X', old='o3') + table('Y'))}
         path, = self.conflict(files)
-        self.assert_refused(['apply', *self.apply_args(path, 'both')], 'both needs identical shared tables',
+        self.assert_refused(['apply', *self.apply_args(path, 'both')], 'row id differs on both sides',
                             'block=1', 'ids=X')
         for choice in ('ours', 'theirs'):
             with self.subTest(choice=choice):
@@ -273,7 +318,7 @@ class ApplyTests(Case):
         path, = self.conflict({ROWS: (BASE, BASE + table('Z'), BASE + table('Z', kind='retired'))})
         block, = self.listed(path)[0]['_blocks']
         self.assertEqual((block['shared_ids'], block['differing_ids']), ('Z', 'Z'))
-        self.assert_refused(['apply', *self.apply_args(path, 'both')], 'both needs identical shared tables',
+        self.assert_refused(['apply', *self.apply_args(path, 'both')], 'row id differs on both sides',
                             'block=1', 'ids=Z')
         block, = self.applied(self.apply_args(path, 'theirs'))[0]['_blocks']
         self.assertEqual((block['dropped_ids'], block['changed_ids']), ('', 'Z'))
@@ -493,7 +538,7 @@ class ApplyTests(Case):
                     expected.setdefault(kind, []).append(row_id)
                 self.assertEqual(ids_by_kind(path), expected)
                 path, = self.conflict({ROWS: (BASE, BASE + table('Z', kind=first), BASE + table('Z', kind=second))})
-                self.assert_refused(['apply', *self.apply_args(path, 'both')], 'both needs identical shared tables',
+                self.assert_refused(['apply', *self.apply_args(path, 'both')], 'row id differs on both sides',
                                     'block=1', 'ids=Z')
 
     def test_a6_bytes_outside_raw_blocks_stay_exact(self):

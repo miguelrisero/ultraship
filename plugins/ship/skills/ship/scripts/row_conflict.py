@@ -2,11 +2,12 @@
 """Resolve the conflict blocks of protected mutation row files in an origin/main merge, with one choice per block.
 
 `list` prints each block's row IDs. `apply` writes one row file with `ours`, `theirs` or `both` per block; `both` keeps
-the complete tables of both sides once per ID. `apply` refuses a row ID that the result repeats, and a row ID that the
-result shares with a sibling row file unless origin/main's file already shares it with origin/main's sibling of that
-name. A sibling row file that cannot be read refuses `apply`. Output holds counts, yes/no, choices, SHA-256 digests
-and the row IDs of the parent commits only, never row text.
+the complete tables of both sides. Across the file, `apply` keeps one copy of identical tables shared by the parents.
+It refuses differing copies, repeats within a parent, and IDs shared with a sibling row file unless origin/main's file
+already shares them with origin/main's sibling of that name. A sibling row file that cannot be read refuses `apply`.
+Output holds counts, yes/no, choices, SHA-256 digests and the row IDs of the parent commits only, never row text.
 """
+from collections import Counter
 import hashlib
 import importlib.util
 import os
@@ -41,7 +42,7 @@ REASONS = frozenset((
     'working file differs from the Git conflict image', 'malformed conflict markers', 'row file is not UTF-8',
     'row file does not parse', 'unsupported table header', 'conflict outside row tables', 'row without id',
     'unsafe row id', 'unverified row id', 'row file digest differs', 'hunk choices do not match blocks',
-    'repeated hunk', 'mixed choices in one table span', 'both needs identical shared tables', 'row table ends without a newline',
+    'repeated hunk', 'mixed choices in one table span', 'row id differs on both sides', 'row table ends without a newline',
     'result does not parse', 'table inventory differs from the parsed document', 'emitted table differs from its side',
     'duplicate row id', 'sibling row file unreadable', 'row file changed during apply', 'write failed',
     'internal error'))
@@ -129,9 +130,9 @@ def verify(found, verified, advisory=False):
 
 
 def table_ids(document):
-    """The string IDs of a parsed document's row, hand_run and retired tables."""
+    """Count the string IDs of a parsed document's row, hand_run and retired tables."""
     tables = [table for kind in KINDS if isinstance(document.get(kind), list) for table in document[kind]]
-    return {table['id'] for table in tables if isinstance(table, dict) and isinstance(table.get('id'), str)}
+    return Counter(table['id'] for table in tables if isinstance(table, dict) and isinstance(table.get('id'), str))
 
 
 def core(source, unit):
@@ -310,6 +311,8 @@ def analyze(path):
         require(all(unit[0] for side in (ours, theirs) for unit in side.within(start, end)), 'conflict outside row tables')
     return {'path': path, 'data': data, 'digest': hashlib.sha256(data).hexdigest(), 'source': source, 'blocks': blocks,
             'verified': verified, 'ours': ours, 'theirs': theirs, 'base': base, 'spans': spans, 'mode': stat.S_IMODE(os.lstat(path).st_mode),
+            # Git includes clean additions from either parent in both renderings. Count the actual stage IDs.
+            'shared_once': {key for key, count in parents[b'2'].items() if count == parents[b'3'][key] == 1},
             'main_shared': {pair for pair in main_sibling_ids(git, main, relative) if pair[1] in parents[b'3']}}
 
 
@@ -359,6 +362,37 @@ def list_file(found):
     return out
 
 
+def splice(source, replaced):
+    """Apply ordered line replacements and verify every gap byte for byte."""
+    pieces, cursor = [], 0
+    for start, end, text in replaced:
+        pieces += [''.join(source[cursor:start]), text]
+        cursor = end
+    result = ''.join(pieces + [''.join(source[cursor:])])
+    offset, cursor = 0, 0
+    for start, end, text in replaced:
+        gap = ''.join(source[cursor:start])
+        require(result[offset:offset + len(gap)] == gap, 'internal error')
+        offset, cursor = offset + len(gap) + len(text), end
+    require(result[offset:] == ''.join(source[cursor:]), 'internal error')
+    return result
+
+
+def unique_tables(found, tables, **context):
+    """Keep the first copy only when each parent supplies the ID once and the table bytes match."""
+    kept, repeats, differing = {}, set(), set()
+    for key, value, table in tables:
+        if key not in kept:
+            kept[key] = (key, value, table)
+        elif key not in found['shared_once']:
+            repeats.add(key)
+        elif kept[key][2] != table:
+            differing.add(key)
+    require(not repeats, 'duplicate row id', ids=sorted(repeats))
+    require(not differing, 'row id differs on both sides', **context, ids=sorted(differing))
+    return list(kept.values())
+
+
 def resolve(found, choices):
     """Build the resolved text and its report lines; raise before any write on a failed check."""
     blocks, source, ours, theirs = found['blocks'], found['source'], found['ours'], found['theirs']
@@ -374,16 +408,10 @@ def resolve(found, choices):
         members = [number for number, block in enumerate(blocks, 1) if start <= block['start'] < end]
         for number in members:
             require(choices[number] == 'both', 'mixed choices in one table span', block=number)
-        emitted, seen, differing = [], {}, []
-        for side in (ours, theirs):
-            for unit in side.within(start, end):
-                table = core(side.lines, unit)
-                if unit[1] in seen:
-                    differing += [unit[1]] if seen[unit[1]] != table else []
-                    continue
-                seen[unit[1]] = table
-                emitted.append((unit[1], ''.join(side.lines[unit[2]:unit[3]]), table))
-        require(not differing, 'both needs identical shared tables', block=members[0], ids=differing)
+        emitted = unique_tables(found, (
+            (unit[1], ''.join(side.lines[unit[2]:unit[3]]), core(side.lines, unit))
+            for side in (ours, theirs) for unit in side.within(start, end)
+        ), block=members[0])
         for index, (_, text, _) in enumerate(emitted):
             require(text.endswith('\n') or index == len(emitted) - 1 and end == len(source),
                     'row table ends without a newline')
@@ -393,33 +421,31 @@ def resolve(found, choices):
         if choices[number] != 'both':
             replaced.append((block['start'], block['end'], ''.join(block[choices[number]])))
     replaced.sort()
-    pieces, cursor = [], 0
-    for start, end, text in replaced:
-        pieces += [''.join(source[cursor:start]), text]
-        cursor = end
-    result = ''.join(pieces + [''.join(source[cursor:])])
-    offset, cursor = 0, 0
-    for start, end, text in replaced:  # every byte outside the replaced ranges equals the conflict image
-        gap = ''.join(source[cursor:start])
-        require(result[offset:offset + len(gap)] == gap, 'internal error')
-        offset, cursor = offset + len(gap) + len(text), end
-    require(result[offset:] == ''.join(source[cursor:]), 'internal error')
-
+    result = splice(source, replaced)
     require(not MARKER_LINE.search(result.encode()), 'malformed conflict markers')
     after, document = inventory(result)
     verify(after, found['verified'])
+    # Separate spans, single-side choices and clean Git additions meet only in the assembled file.
+    keys = ids(after)
+    if len(keys) != len(set(keys)):
+        result_lines = lines(result)
+        kept = unique_tables(found, ((unit[1], unit, core(result_lines, unit)) for unit in after if unit[0]))
+        starts = {unit[2] for _, unit, _ in kept}
+        redundant = [(start, end, '') for kind, _, start, end in after if kind and start not in starts]
+        result = splice(result_lines, redundant)
+        after, document = inventory(result)
+        verify(after, found['verified'])
+        require(ids(after) == [key for key, _, _ in kept], 'table inventory differs from the parsed document')
     result_lines, by_id, counts = lines(result), {}, {kind: 0 for kind in KINDS}
     for unit in after:
         if unit[0]:
             isolated = tomllib.loads(''.join(result_lines[unit[2]:unit[3]]))[unit[0]][0]
             require(isolated == document[unit[0]][counts[unit[0]]], 'table inventory differs from the parsed document')
             counts[unit[0]] += 1
-            by_id.setdefault(unit[1], []).append(unit)
-    duplicates = [key for key, found_units in by_id.items() if len(found_units) > 1]
-    require(not duplicates, 'duplicate row id', ids=sorted(duplicates))
+            by_id[unit[1]] = core(result_lines, unit)
     for emitted in emitted_by_block.values():
         for key, _, table in emitted:
-            require(key in by_id and core(result_lines, by_id[key][0]) == table, 'emitted table differs from its side')
+            require(by_id.get(key) == table, 'emitted table differs from its side')
 
     out = []
     for number, block in enumerate(blocks, 1):
@@ -433,7 +459,7 @@ def resolve(found, choices):
                     continue
                 if unit[1] not in by_id:
                     dropped.append(unit[1])
-                elif core(result_lines, by_id[unit[1]][0]) != core(lose.lines, unit):
+                elif by_id[unit[1]] != core(lose.lines, unit):
                     changed.append(unit[1])
         out += [field('block', number), field('choice', choice), field('kept_ids', kept),
                 field('dropped_ids', dropped), field('changed_ids', changed)]
