@@ -1774,9 +1774,9 @@ class WriterGuardedWriteTests(unittest.TestCase):
 class OwnerDataGuardTests(unittest.TestCase):
     """Bash never deletes, moves or overwrites session transcripts and tool results, for any caller."""
     rule = ('Files under ~/.claude/projects are owner data: never delete, move or overwrite them, '
-            'also after a remote copy. Read them, or copy them out. A command that names ~/.claude makes '
-            'each write target the hook cannot resolve count as inside: resolve the folder in an earlier '
-            'command, then write the target as a literal absolute path.')
+            'also after a remote copy. Read them, or copy them out. If a refused write target lies outside '
+            'that folder and the hook cannot resolve it, resolve its folder in an earlier command and write '
+            'the target as a literal absolute path.')
     callers = ('', 'ship:driver', 'ship:writer--sol', 'general-purpose')
     forms = ('rm {p}', 'rm -f -- {p}', 'unlink {p}', "sh -c 'unlink {p}'", 'shred -u {p}', 'truncate -s 0 {p}',
              'find {p} -delete', 'find -L {p} -delete', 'find {p} -name x -exec rm -f {{}} \\;', 'mv {p} {repo}/moved',
