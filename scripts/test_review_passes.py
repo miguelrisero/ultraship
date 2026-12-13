@@ -23,7 +23,7 @@ class ReviewPassesTests(unittest.TestCase):
             'of the whole diff by a fresh session with no commits in the PR',
             '5 | CodeRabbit | — | not-run - CodeRabbit decommissioned by owner policy, 28 Sep | —',
             'Fix findings in new commits',
-            'maintain one ledger comment', 'one row per pass',
+            'post a new one after each pass and push; the newest ledger comment counts', 'one row per pass',
             'pass | seat (engine + effort, session) | range reviewed base..sha | '
             'status (ran / incomplete / not-run + reason) | findings and disposition (fixed in <sha> / rejected + reason)',
             'Ledger at <head>: NO REVIEW OWED - 0 unread units',
@@ -36,7 +36,7 @@ class ReviewPassesTests(unittest.TestCase):
         skill = (SHIP / 'SKILL.md').read_text()
         gate = skill.split('## Completion gate\n', 1)[1].split('### Completion-gate review\n', 1)[0]
         self.assertIn('When the [review passes trigger](references/pipeline.md#5-review-passes) applies', gate)
-        self.assertIn('one ledger comment with a row for each of the five passes', gate)
+        self.assertIn("the PR's newest ledger comment has a row for each of the five passes", gate)
         self.assertIn('Passes 1–4 have status `ran`, and pass 5 has its fixed not-run row', gate)
         self.assertIn('An `incomplete` or `not-run` row for passes 1–4 blocks merge', gate)
         self.assertIn('last line names the current head with zero unread units or only the last fix commit unread', gate)

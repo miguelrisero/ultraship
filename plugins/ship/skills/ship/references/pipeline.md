@@ -146,7 +146,7 @@ Recheck the trigger when the base or head changes.
 
 Fix findings in new commits. Only the last fix commit may stay unreviewed for the ledger. Keep all exact-head reviews.
 
-For triggered PRs, maintain one ledger comment from step 9 onward. Refresh it after each pass and push. Use one row per pass:
+For triggered PRs, post a ledger comment from step 9 onward, and post a new one after each pass and push; the newest ledger comment counts. Use one row per pass:
 
 ```text
 pass | seat (engine + effort, session) | range reviewed base..sha | status (ran / incomplete / not-run + reason) | findings and disposition (fixed in <sha> / rejected + reason)
