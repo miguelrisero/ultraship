@@ -1,5 +1,6 @@
 """Synthetic row conflict resolution: per-block choices, merge-state proofs, and a closed output grammar."""
 import contextlib
+import errno
 import hashlib
 import importlib.util
 import io
@@ -447,6 +448,38 @@ class ApplyTests(Case):
                 path = self.conflict(files)[0]
                 self.assert_refused(['apply', *self.apply_args(path, choice)], 'duplicate row id', 'ids=K')
         path = self.conflict(files)[0]
+        self.applied(self.apply_args(path, 'theirs'))
+        self.assertEqual(path.read_text(), BASE + table('B'))
+
+    def test_an_unreadable_sibling_refuses_the_resolution(self):
+        files = {ROWS: (BASE, BASE + table('K'), BASE + table('B')), OTHER: (PROJECT + table('K'),) * 3}
+        path, other = self.conflict(files)
+        self.assert_refused(['apply', *self.apply_args(path, 'both')], 'duplicate row id', 'ids=K')
+        opened = os.open
+
+        def failing_open(target, *args, **kwargs):
+            if os.fspath(target) == str(other):
+                raise PermissionError(errno.EACCES, SENTINEL)
+            return opened(target, *args, **kwargs)
+
+        class FailingRead(io.FileIO):
+            def read(self, *args):
+                raise OSError(errno.EIO, SENTINEL)
+
+        def failing_read(handle, mode):
+            if os.path.samestat(os.fstat(handle), os.stat(other)):
+                return FailingRead(handle, 'r')
+            return open(handle, mode)
+        for step, seam in (('open', patch.object(rc.os, 'open', failing_open)),
+                           ('read', patch.object(rc, 'open', failing_read, create=True))):
+            for choice in ('ours', 'both', 'theirs'):  # the sibling's IDs are unknown, so every choice refuses
+                with self.subTest(step=step, choice=choice):
+                    path, other = self.conflict(files)
+                    with seam:
+                        self.assert_refused(['apply', *self.apply_args(path, choice)], 'sibling row file unreadable',
+                                            run=self.in_process)
+                    self.assertEqual(other.read_text(), PROJECT + table('K'))
+        path, _ = self.conflict(files)
         self.applied(self.apply_args(path, 'theirs'))
         self.assertEqual(path.read_text(), BASE + table('B'))
 

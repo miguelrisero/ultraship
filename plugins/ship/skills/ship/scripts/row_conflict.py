@@ -4,7 +4,8 @@
 `list` prints each block's row IDs. `apply` writes one row file with `ours`, `theirs` or `both` per block; `both` keeps
 the complete tables of both sides once per ID. `apply` refuses a row ID that the result repeats, and a row ID that the
 result shares with a sibling row file unless origin/main's file already shares it with origin/main's sibling of that
-name. Output holds counts, yes/no, choices, SHA-256 digests and the row IDs of the parent commits only, never row text.
+name. A sibling row file that cannot be read refuses `apply`. Output holds counts, yes/no, choices, SHA-256 digests
+and the row IDs of the parent commits only, never row text.
 """
 import hashlib
 import importlib.util
@@ -42,7 +43,8 @@ REASONS = frozenset((
     'unsafe row id', 'unverified row id', 'row file digest differs', 'hunk choices do not match blocks',
     'repeated hunk', 'mixed choices in one table span', 'both needs identical shared tables', 'row table ends without a newline',
     'result does not parse', 'table inventory differs from the parsed document', 'emitted table differs from its side',
-    'duplicate row id', 'row file changed during apply', 'write failed', 'internal error'))
+    'duplicate row id', 'sibling row file unreadable', 'row file changed during apply', 'write failed',
+    'internal error'))
 
 
 class Refused(Exception):
@@ -450,12 +452,17 @@ def file_ids(data):
 
 
 def sibling_ids(path):
-    """(file name, row ID) pairs of the other row files in the working tree folder."""
+    """(file name, row ID) pairs of the other row files in the working tree folder.
+
+    A regular row file that cannot be opened or read refuses, because its row IDs are unknown.
+    """
     found = set()
     for entry in sorted(os.scandir(path.parent), key=lambda item: item.name):
         if not entry.name.endswith('.toml') or entry.name == path.name or not entry.is_file(follow_symlinks=False):
             continue
-        found |= {(entry.name, key) for key in file_ids(read_regular(entry.path))}
+        data = read_regular(entry.path)
+        require(data is not None, 'sibling row file unreadable')
+        found |= {(entry.name, key) for key in file_ids(data)}
     return found
 
 
