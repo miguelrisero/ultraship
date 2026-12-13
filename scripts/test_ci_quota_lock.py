@@ -58,7 +58,7 @@ esac
                             'readyAt': '2026-11-30T10:00:00Z', 'rollupState': None, 'checks': checks,
                             'suites': []}
                 env = {**os.environ, 'PR_STATE_CMD': str(reader), 'CALLS': str(calls),
-                       'SNAPSHOT': json.dumps(snapshot), 'WATCH_CHECKS_IGNORE': ''}
+                       'SNAPSHOT': json.dumps(snapshot)}
                 result = subprocess.run(
                     ['bash', str(SHIP / 'skills/ship/scripts/watch-checks.sh'), '123', '0', '0'],
                     env=env, capture_output=True, text=True, timeout=10,

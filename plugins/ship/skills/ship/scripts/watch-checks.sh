@@ -5,11 +5,13 @@
 # check has no report, because no new run starts on a conflicting PR. A conflicting PR whose required checks
 # all pass exits 0 with a conflict line. A base branch that requires no check makes every check reported on the head
 # required; exit 4 when the head then reports none within the start timeout.
+# A required context is queue-only when the head has no check run and no status for it, no workflow run on the head
+# is unfinished, and every other required context has a result: it reports only in the merge queue after `/merge`.
+# One queue-only context is not awaited and prints `queue-only, not awaited: <context>`; the other contexts decide.
+# Two or more exit 1 with `required contexts never reported: <contexts>`.
 # Polls read pr_state.py snapshots as references/ci-and-locks.md#github-quota describes; PR_STATE_CMD is a test hook.
 # After a good read, the output starts with `head <SHA>`, the head that the result judges.
 # Usage: watch-checks.sh <PR URL or number> [start-timeout-seconds] [timeout-seconds]
-# WATCH_CHECKS_IGNORE: exact context names, one per line; empty by default.
-# Example: WATCH_CHECKS_IGNORE="Merge Queue Gate" watch-checks.sh 123
 set -euo pipefail
 . "$(dirname -- "${BASH_SOURCE[0]}")/installed-copy.sh"
 
@@ -33,11 +35,6 @@ reason() {
 }
 judged() {
   [ -z "${head:-}" ] || echo "head $head"
-}
-unignored() {
-  while IFS= read -r name; do
-    if [ -n "$name" ] && ! grep -Fxq -- "$name" <<<"${WATCH_CHECKS_IGNORE:-}"; then printf '%s\n' "$name"; fi
-  done
 }
 # Print the snapshot on stdin as one PR line (fields joined by \x1f, so an empty field keeps its place),
 # then one tab-separated line per check: bucket, name, link, isRequired, runId, runCreatedAt, draft-dependent skip.
@@ -101,11 +98,6 @@ while :; do # bound: the start and remaining deadlines exit the loop
         known=1
         # Both reads succeeded with no contexts: the base requires nothing, so every reported check must pass.
         [ -n "$listed" ] || every=1
-        if [ -z "$every" ] && [ -z "$(unignored <<<"$listed")" ]; then
-          judged
-          echo "cannot determine required contexts for $repo base $base: WATCH_CHECKS_IGNORE removed every required context"
-          exit 4
-        fi
       elif [ "$status" -eq 75 ]; then
         note="required contexts read failed: $(reason)"
       else
@@ -118,18 +110,17 @@ while :; do # bound: the start and remaining deadlines exit the loop
   if [ -n "$known" ] && [ -z "$note" ]; then
     shown="$(cut -f2 <<<"$checks" | sed '/^$/d')"
     if [ -n "$every" ]; then
-      required="$(unignored <<<"$shown" | sort -u)"
+      required="$(sort -u <<<"$shown")"
     else
       # A check that GitHub marks required counts too, so a list cached before a protection change misses nothing.
       required="$(printf '%s\n%s\n' "$listed" "$(awk -F'\t' '$4 == "True" {print $2}' <<<"$checks")" |
-        unignored | sort -u)"
+        sed '/^$/d' | sort -u)"
     fi
     # A PR can have been a draft, and some workflows start no run on ready_for_review. So on a ready PR, a green
     # row from an Actions run counts when the run was created at or after the latest ready_for_review event,
     # or skipped no job. A re-run keeps created_at and replays the draft payload.
     # On a base that requires no check, an unfinished workflow run can still add checks, so it holds the
-    # wait unless all its visible checks are ignored, and a run that failed at startup reports no check, so its
-    # check suite fails the wait.
+    # wait, and a run that failed at startup reports no check, so its check suite fails the wait.
     rows="$(REQUIRED="$required" DRAFT="$draft" READY="$ready" SKIPS="$skips" EVERY="$every" REPO="$repo" \
       STARTUP="$startup" UNFINISHED="$unfinished" awk -F'\t' -v OFS='\t' '
       BEGIN { n = split(ENVIRON["REQUIRED"], names, "\n"); for (i = 1; i <= n; i++) required[names[i]] = 1 }
@@ -137,7 +128,6 @@ while :; do # bound: the start and remaining deadlines exit the loop
       {
         row[++count] = $0
         if ($7 == "True") skipped[$5] = 1
-        if ($5 != "") { visible[$5] = 1; if ($2 in required) held[$5] = 1 }
       }
       END {
         file = ENVIRON["SKIPS"]
@@ -166,16 +156,10 @@ while :; do # bound: the start and remaining deadlines exit the loop
           else print "fail", "workflow run " failed[i], runs failed[i]
         }
         n = split(ENVIRON["UNFINISHED"], active, " ")
-        for (i = 1; i <= n; i++)
-          if (!(active[i] in visible) || (active[i] in held)) print "pending", "workflow run " active[i], runs active[i]
+        for (i = 1; i <= n; i++) print "pending", "workflow run " active[i], runs active[i]
       }' <<<"$checks")"
     # A conflicting PR starts no new run, so a required check with no report never arrives: skip the start wait.
     if [ -z "$rows" ] && [ -z "$conflict" ]; then
-      if [ "$waited" -ge "$start_timeout" ] && [ -n "$every" ] && [ -n "$shown" ]; then
-        judged
-        echo "cannot determine required contexts for $repo base $base: WATCH_CHECKS_IGNORE removed every required context"
-        exit 4
-      fi
       if [ "$waited" -ge "$start_timeout" ] && [ -n "$every" ]; then
         judged
         echo "cannot determine required contexts for $repo base $base: the base requires no check and the head reports none"
@@ -190,17 +174,37 @@ while :; do # bound: the start and remaining deadlines exit the loop
       [ -n "$rows" ] || missing=1
       # GitHub starts no ready-state run on a conflicting PR, so a draft-era run that skipped a job never counts.
       [ -z "$conflict" ] || [ ! -s "$skips" ] || missing=1
+      results="$rows"
       reported="$(cut -f2 <<<"$rows")"
+      # Required contexts with no counted report; unseen stays set while none of them has any report on the head.
+      absent=()
+      unseen=1
       while IFS= read -r name; do
         if [ -n "$name" ] && ! grep -Fxq -- "$name" <<<"$reported"; then
           rows+=$'\n'"pending"$'\t'"$name"$'\t'
           missing=1
+          absent+=("$name")
+          ! grep -Fxq -- "$name" <<<"$shown" || unseen=
         fi
       done <<<"$required"
       buckets="$(cut -f1 <<<"$rows")"
       if grep -qxE 'fail|cancel' <<<"$buckets"; then
         judged
         printf '%s\n' "$rows"
+        exit 1
+      fi
+      # A context with no report reports only in the merge queue when no run on the head can still add it and
+      # every other required context passed. More than one such context is a check that never ran.
+      if [ "${#absent[@]}" -gt 0 ] && [ -n "$unseen" ] && [ -z "$conflict$unfinished" ] &&
+        ! grep -qvxE 'pass|skipping' <<<"$(cut -f1 <<<"$results")"; then
+        judged
+        printf '%s\n' "$results"
+        if [ "${#absent[@]}" -eq 1 ]; then
+          echo "queue-only, not awaited: ${absent[0]}"
+          exit 0
+        fi
+        printf -v names '%s, ' "${absent[@]}"
+        echo "required contexts never reported: ${names%, }"
         exit 1
       fi
       # gh puts skipped and neutral conclusions in `skipping`; GitHub accepts both for a required check.

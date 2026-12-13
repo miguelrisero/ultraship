@@ -86,7 +86,7 @@ def required(*names):
 
 
 class WatchChecksTests(unittest.TestCase):
-    def watch(self, snapshots, listed=(required('build'),), ignore='', start='0', timeout='0', reset=''):
+    def watch(self, snapshots, listed=(required('build'),), start='0', timeout='0', reset=''):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             reader = folder / 'pr_state'
@@ -102,7 +102,7 @@ class WatchChecksTests(unittest.TestCase):
             (folder / 'snapshot').write_text(json.dumps(list(snapshots)))
             (folder / 'required').write_text(json.dumps(list(listed)))
             env = {**os.environ, 'PATH': f'{folder}{os.pathsep}{os.environ["PATH"]}', 'PR_STATE_CMD': str(reader),
-                   'FAKE_READER': str(folder), 'WATCH_CHECKS_IGNORE': ignore, 'FAKE_RESET': reset,
+                   'FAKE_READER': str(folder), 'FAKE_RESET': reset,
                    'XDG_STATE_HOME': str(folder / 'state')}
             result = subprocess.run(['bash', str(WATCH), '7349', start, timeout],
                                     env=env, capture_output=True, text=True, timeout=20)
@@ -113,10 +113,12 @@ class WatchChecksTests(unittest.TestCase):
             return result
 
     def test_missing_required_aggregate_stays_pending(self):
-        result = self.watch([snapshot([check('pass', 'build')])],
-                            [required('build', 'ci-gate · required aggregate')])
+        # While another required context has no result, a context with no report can still start.
+        result = self.watch([snapshot([check('pass', 'build'), check('pending', 'lint')])],
+                            [required('build', 'lint', 'ci-gate · required aggregate')])
         self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
         self.assertIn('pending\tci-gate · required aggregate', result.stdout)
+        self.assertNotIn('queue-only', result.stdout)
 
     def test_all_required_contexts_pass(self):
         result = self.watch([snapshot([check('pass', 'build'), check('pass', 'rules-only')])],
@@ -159,8 +161,7 @@ class WatchChecksTests(unittest.TestCase):
                 env = {key: value for key, value in os.environ.items()
                        if key not in ('PR_STATE_CMD', 'PR_STATE_SOURCE', 'BC_BACKEND_URL', 'GH_REPO')}
                 env.update(PATH=f'{folder}{os.pathsep}{os.environ["PATH"]}', ANSWER=str(folder / 'answer.json'),
-                           CLASSIC=classic, XDG_STATE_HOME=str(folder / 'state'), TMPDIR=str(folder),
-                           WATCH_CHECKS_IGNORE='')
+                           CLASSIC=classic, XDG_STATE_HOME=str(folder / 'state'), TMPDIR=str(folder))
                 result = subprocess.run(['bash', str(WATCH), 'https://github.com/o/r/pull/7', '0', '0'],
                                         env=env, capture_output=True, text=True, timeout=30)
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
@@ -229,50 +230,47 @@ class WatchChecksTests(unittest.TestCase):
 
     def test_a_base_that_requires_no_check_requires_every_reported_check(self):
         unfinished = check('pending', 'Merge Queue Gate', run=9)
-        for name, snapshots, ignore, code, extra in (
-                ('skipped counts', [snapshot([check('pass', 'build'), check('skipping', 'lint')])], '', 0, {}),
-                ('failure', [snapshot([check('pass', 'build'), check('fail', 'lint')])], '', 1, {}),
-                ('pending', [snapshot([check('pass', 'build'), check('pending', 'lint')])], '', 3, {}),
-                ('ignored pending', [snapshot([check('pass', 'build'), check('pending', 'Merge Queue Gate')])],
-                 'Merge Queue Gate', 0, {}),
-                ('none reported', [snapshot()], '', 4, {}),
-                ('all ignored', [snapshot([check('pending', 'Merge Queue Gate')])], 'Merge Queue Gate', 4, {}),
+        for name, snapshots, code, extra in (
+                ('skipped counts', [snapshot([check('pass', 'build'), check('skipping', 'lint')])], 0, {}),
+                ('failure', [snapshot([check('pass', 'build'), check('fail', 'lint')])], 1, {}),
+                ('pending', [snapshot([check('pass', 'build'), check('pending', 'lint')])], 3, {}),
+                # A queue gate that reports on the head is required like any other reported check.
+                ('reported queue gate', [snapshot([check('pass', 'build'), check('pending', 'Merge Queue Gate')])],
+                 3, {}),
+                ('none reported', [snapshot()], 4, {}),
                 # An unfinished run between jobs has no pending check; its suite holds the wait, whatever the rollup.
                 ('run between jobs', [snapshot([check('pass', 'build', run=4)], rollup='SUCCESS',
-                                               suites=[suite(None, run=4, status='IN_PROGRESS')])], '', 3, {}),
+                                               suites=[suite(None, run=4, status='IN_PROGRESS')])], 3, {}),
                 ('queued run with no check yet', [snapshot([check('pass', 'build', run=4)],
-                                                           suites=[suite(None, run=5, status='QUEUED')])], '', 3, {}),
-                # A run whose visible checks are all ignored, such as a queue gate, holds nothing.
-                ('ignored run', [snapshot([check('pass', 'build', run=4), unfinished],
-                                          suites=[suite(None, run=9, status='IN_PROGRESS')])],
-                 'Merge Queue Gate', 0, {}),
-                # An unfinished run with any other check can still add checks.
+                                                           suites=[suite(None, run=5, status='QUEUED')])], 3, {}),
+                # An unfinished run can still add checks.
                 ('unfinished run', [snapshot([check('pass', 'build', run=9), unfinished],
-                                             suites=[suite(None, run=9, status='IN_PROGRESS')])],
-                 'Merge Queue Gate', 3, {}),
+                                             suites=[suite(None, run=9, status='IN_PROGRESS')])], 3, {}),
                 # A suite without a workflow run, such as an app's queued suite, and a finished run hold nothing.
                 ('suites with no open run', [snapshot([check('pass', 'build', run=4)],
                                                       suites=[suite(None, run=None, status='QUEUED'),
-                                                              suite('CANCELLED', run=4)])], '', 0, {}),
+                                                              suite('CANCELLED', run=4)])], 0, {}),
                 # Checks that first report on a later poll are required, and the start bound waits for them.
-                ('later report', [snapshot(), snapshot([check('pass', 'build')])], '', 0,
+                ('later report', [snapshot(), snapshot([check('pass', 'build')])], 0,
                  {'start': '600', 'timeout': '600'}),
                 ('later failure', [snapshot([check('pass', 'build', run=4)],
                                             suites=[suite(None, run=4, status='IN_PROGRESS')]),
-                                   snapshot([check('pass', 'build'), check('fail', 'lint')])], '', 1,
+                                   snapshot([check('pass', 'build'), check('fail', 'lint')])], 1,
                  {'start': '600', 'timeout': '600'})):
             with self.subTest(name=name):
-                result = self.watch(snapshots, [required()], ignore=ignore, **extra)
+                result = self.watch(snapshots, [required()], **extra)
                 self.assertEqual(result.returncode, code, result.stdout + result.stderr)
+                self.assertNotIn('queue-only', result.stdout)
                 if name == 'unfinished run':
                     self.assertIn(f'pending\tworkflow run 9\t{RUN}9', result.stdout.splitlines())
                 if name == 'run between jobs':
                     self.assertIn(f'pending\tworkflow run 4\t{RUN}4', result.stdout.splitlines())
                 if name == 'queued run with no check yet':
                     self.assertIn(f'pending\tworkflow run 5\t{RUN}5', result.stdout.splitlines())
+                if name == 'reported queue gate':
+                    self.assertIn('pending\tMerge Queue Gate\turl', result.stdout.splitlines())
                 if code == 4:
-                    self.assertIn('WATCH_CHECKS_IGNORE removed every required context' if ignore
-                                  else 'the base requires no check and the head reports none', result.stdout)
+                    self.assertIn('the base requires no check and the head reports none', result.stdout)
         # A draft-era run that skipped a job holds its checks on a ready PR, as on a protected base.
         result = self.watch([snapshot([check('pass', 'ci-gate', run=111),
                                        check('skipping', 'integration', run=111)], draft=False, ready=READY)],
@@ -297,28 +295,69 @@ class WatchChecksTests(unittest.TestCase):
         result = self.watch([snapshot([check('pass', 'build')], suites=[suite('STARTUP_FAILURE')])])
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
-    def test_ignore_uses_exact_newline_separated_names(self):
-        listed = [required('build', 'Merge Queue Gate', 'other queue')]
-        result = self.watch([snapshot([check('pass', 'build')])], listed, ignore='Merge Queue Gate\nother queue')
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        result = self.watch([snapshot([check('pass', 'build')])], listed, ignore='Merge Queue')
-        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+    def test_two_required_contexts_that_never_report_fail(self):
+        # One context with no report can be a queue gate; two mean a check that never ran.
+        listed = [required('build', 'Merge Queue Gate', 'ci-gate · required aggregate')]
+        result = self.watch([snapshot([check('pass', 'build')], draft=False)], listed)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertNotIn('queue-only', result.stdout)
+        line = result.stdout.splitlines()[-1]
+        prefix = 'required contexts never reported: '
+        self.assertTrue(line.startswith(prefix), result.stdout)
+        self.assertEqual(sorted(line[len(prefix):].split(', ')), ['Merge Queue Gate', 'ci-gate · required aggregate'])
+        self.assertIn('pass\tbuild\turl', result.stdout.splitlines())
 
     def test_a_stale_queue_gate_never_holds_a_merge_and_a_red_required_check_still_does(self):
-        # A cancelled queue entry leaves its gate pending with no run link on the head.
-        listed = [required('build', 'Merge Queue Gate')]
-        stale = check('pending', 'Merge Queue Gate')
-        result = self.watch([snapshot([check('pass', 'build'), stale], draft=False)], listed, ignore='Merge Queue Gate')
+        # The queue gate reports only inside the merge queue, so the head has no check run and no status for it.
+        listed = [required('Commit stage tests', 'ci-gate · required aggregate', 'Merge Queue Gate')]
+        others = [check('pass', 'Commit stage tests', run=4), check('pass', 'ci-gate · required aggregate', run=4)]
+        result = self.watch([snapshot(others, draft=False, suites=[suite('SUCCESS', run=4)])], listed)
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        self.assertNotIn('Merge Queue Gate', result.stdout)
-        result = self.watch([snapshot([check('fail', 'build'), stale], draft=False)], listed, ignore='Merge Queue Gate')
+        self.assertEqual(result.stdout, f'head abc123\npass\tCommit stage tests\t{RUN}4/job/1\n'
+                                        f'pass\tci-gate · required aggregate\t{RUN}4/job/1\n'
+                                        'queue-only, not awaited: Merge Queue Gate\n')
+        red = [check('fail', 'Commit stage tests', run=4), others[1]]
+        result = self.watch([snapshot(red, draft=False, suites=[suite('FAILURE', run=4)])], listed)
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-        self.assertIn('fail\tbuild', result.stdout)
+        self.assertIn(f'fail\tCommit stage tests\t{RUN}4/job/1', result.stdout.splitlines())
+        self.assertNotIn('queue-only', result.stdout)
 
-    def test_ignore_that_empties_the_required_set_fails_closed(self):
-        result = self.watch([snapshot()], [required('Merge Queue Gate')], ignore='Merge Queue Gate')
-        self.assertEqual(result.returncode, 4, result.stdout + result.stderr)
-        self.assertIn('WATCH_CHECKS_IGNORE removed every required context', result.stdout)
+    def test_a_context_with_no_report_waits_while_a_workflow_run_on_the_head_is_unfinished(self):
+        listed = [required('build', 'Merge Queue Gate')]
+        running = snapshot([check('pass', 'build', run=4)], draft=False,
+                           suites=[suite('SUCCESS', run=4), suite(None, run=5, status='IN_PROGRESS')])
+        finished = snapshot([check('pass', 'build', run=4)], draft=False,
+                            suites=[suite('SUCCESS', run=4), suite('SUCCESS', run=5)])
+        result = self.watch([running], listed)
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn('pending\tMerge Queue Gate\t', result.stdout.splitlines())
+        self.assertNotIn('queue-only', result.stdout)
+        # The next poll after the run finishes judges the context queue-only.
+        result = self.watch([running, finished], listed, start='600', timeout='600')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.sleeps, [300])
+        self.assertIn('queue-only, not awaited: Merge Queue Gate', result.stdout.splitlines())
+
+    def test_a_required_context_with_a_pending_report_is_awaited(self):
+        # A check run or a status that is pending, queued or in progress is always awaited, with or without a run.
+        listed = [required('build', 'Merge Queue Gate')]
+        result = self.watch([snapshot([check('pass', 'build'), check('pending', 'Merge Queue Gate')], draft=False)],
+                            listed)
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn('pending\tMerge Queue Gate\turl', result.stdout.splitlines())
+        self.assertNotIn('queue-only', result.stdout)
+        # A same-named report that GitHub does not count is a report too, so the context stays pending.
+        result = self.watch([snapshot([check('pass', 'build'), check('pass', 'Merge Queue Gate', required=False)],
+                                      draft=False)], listed)
+        self.assertEqual(result.returncode, 3, result.stdout + result.stderr)
+        self.assertIn('pending\tMerge Queue Gate\t', result.stdout.splitlines())
+        self.assertNotIn('queue-only', result.stdout)
+
+    def test_a_lone_required_context_with_no_report_is_no_check_started(self):
+        # With no other required report, a context with no report fails closed as no check started.
+        result = self.watch([snapshot()], [required('Merge Queue Gate')])
+        self.assertEqual(result.returncode, 2, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, 'head abc123\nno required checks started after 0s\n')
 
     def test_conflicted_pr_stops_the_wait_only_for_a_required_check_with_no_report(self):
         outage = {'exit': 75, 'err': 'pr_state.py: gh: Server Error (HTTP 502)\n'}

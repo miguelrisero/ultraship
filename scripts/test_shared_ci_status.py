@@ -106,7 +106,7 @@ class SharedCIStatusTests(unittest.TestCase):
         self.state = self.tmp / 'state/ultraship/pr-state'
         self.env = {key: value for key, value in os.environ.items() if key not in (
             'BC_BACKEND_URL', 'PR_STATE_SOURCE', 'PR_STATE_CMD', 'GH_REPO', 'SLEEP_HOOK', 'LANE',
-            'WATCH_CHECKS_IGNORE', 'GH_WAIT_INTERVAL', 'GH_WAIT_TIMEOUT')}
+            'GH_WAIT_INTERVAL', 'GH_WAIT_TIMEOUT')}
         self.env.update(PATH=f'{self.tmp}{os.pathsep}{os.environ["PATH"]}', FAKE_GH=str(self.tmp),
                         XDG_STATE_HOME=str(self.tmp / 'state'), TMPDIR=str(self.tmp), BC_DATA_DIR=str(self.tmp))
 
