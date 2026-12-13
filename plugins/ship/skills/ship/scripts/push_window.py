@@ -11,28 +11,32 @@ Usage:
 (`git diff --name-only <merge-base(origin/main, HEAD)> HEAD`) and the UTC time. An existing record file refuses, so
 each word needs a new record file.
 `check` runs in the push minute. It fetches `origin main` again. When main is unchanged, the window is open. When main
-moved, the word is void if main's history does not contain the recorded main. Otherwise main's commits since the
-record void the word when they:
+moved, the word is void if main's history does not contain the recorded main, or if the recorded main is not among
+the newest 5,000 commits of main's first-parent chain. Each commit on that chain is one state of main, so main's
+first-parent commits since the record are every state main had since the word. They void the word when they:
 - add a migration file to a version folder of the recorded or the current main, also when a later commit removes it;
-- add or remove an Alembic configuration (an `alembic.ini` section with a `script_location`);
+- add, remove or change a file named `alembic.ini`, also when a later commit restores it;
 - change the heads of a configuration that both SHAs have;
 - touch a file in the recorded or the current PR file list, also when a later commit restores it.
 Each reason prints on its own line.
 
-Alembic configurations come from the commit's tree, without a checkout. Each configuration names its version folders:
-`version_locations` split by `path_separator` (or `version_path_separator`), else `<script_location>/versions`.
-`%(here)s` is the ini's folder, and a relative path starts there. The `script_location` must resolve inside the
-repository in both cases. Each configuration's migrations make their own graph from their module-level `revision`
-and `down_revision`; its heads are the revisions that no `down_revision` in that graph names.
+Alembic configurations (an `alembic.ini` section with a `script_location`) come from the commit's tree, without a
+checkout. Each configuration names its version folders: `version_locations` split by `path_separator` (or
+`version_path_separator`), else `<script_location>/versions`. `%(here)s` is the ini's folder, and a relative path
+starts there. The `script_location` must resolve to a folder in the commit's tree in both cases. Each configuration's
+migrations make their own graph from their module-level `revision` and `down_revision`; its heads are the revisions
+that no `down_revision` in that graph names.
 
 Exit 0: the window is open. Exit 1: the word is void; the reasons go to stdout.
-Exit 2: a usage error, an unreadable record or another worktree's record, a Git failure, a commit without an
-`alembic.ini`, a version folder with zero migration files, or an unparseable config or migration.
+Exit 2: a usage error, an unreadable record or another worktree's record, a record that cannot be written, a Git
+failure, a commit without an `alembic.ini`, a script location that is not a folder, a version folder with zero
+migration files, or an unparseable config or migration.
 The reason goes to stderr. The script changes nothing in the repository except what the fetch updates.
 """
 import ast
 from collections import namedtuple
 import configparser
+import contextlib
 from datetime import datetime, timezone
 import json
 import os
@@ -44,6 +48,8 @@ import sys
 USAGE = 'usage: push_window.py record|check <worktree> <record-file>'
 FETCH_TIMEOUT = 180
 GIT_TIMEOUT = 60
+# The recorded main must be among this many commits of main's first-parent chain.
+FIRST_PARENT_LIMIT = 5000
 # Git reads these to choose the repository, index or objects; only `-C <worktree>` may choose them here.
 REPOSITORY_ENV = frozenset((
     'GIT_DIR', 'GIT_WORK_TREE', 'GIT_COMMON_DIR', 'GIT_INDEX_FILE', 'GIT_OBJECT_DIRECTORY',
@@ -62,6 +68,8 @@ SHA = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 FILE_MODES = ('100644', '100755')
 # A URL in Git's error text can carry credentials; the reason keeps only the scheme and host.
 URL_USERINFO = re.compile(r'(://)[^/@\s]+@')
+# One `alembic.ini` section: its script location and its (folder, recursive) version folders.
+Section = namedtuple('Section', 'script folders')
 # One Alembic configuration at one commit: its (folder, recursive) version folders and its sorted heads.
 Config = namedtuple('Config', 'folders heads')
 
@@ -127,6 +135,16 @@ def contains(top, old, new):
     return result.returncode == 0
 
 
+def on_first_parent_chain(top, old, new):
+    """Return whether commit `old` is among the newest FIRST_PARENT_LIMIT commits of `new`'s first-parent chain.
+
+    A merge can move main onto a commit whose first parent is another branch. Then the recorded main is only in a
+    merged branch's history, and main's states since the word are unknown.
+    """
+    chain = git(top, 'rev-list', '--first-parent', f'--max-count={FIRST_PARENT_LIMIT}', new)
+    return old in text(chain).split()
+
+
 def names(output):
     return {name for name in output.decode('utf-8', 'surrogateescape').split('\0') if name}
 
@@ -143,25 +161,28 @@ def pr_files(top, main, head):
 def main_paths(top, old, new, *flags):
     """Return every path that main's commits from `old` to `new` changed, also when a later commit reverted it.
 
-    Main's states are its first-parent commits: each push or merge to main adds one. `--first-parent` walks those
-    states, and `--diff-merges=first-parent` lists each merge's paths against the main state it merged into, which is
-    what the merge brought to main. A merged branch's own commits were never main's state, so the walk skips them.
-    The endpoint diff adds the net change when main moved onto a merge whose first parent is another branch.
+    `old` is on `new`'s first-parent chain, and main's states are those first-parent commits: each push or merge to
+    main adds one. `--first-parent` walks those states, and `--diff-merges=first-parent` lists each merge's paths
+    against the main state it merged into, which is what the merge brought to main. A merged branch's own commits were
+    never main's state, so the walk skips them.
     """
-    history = git(top, 'log', '--no-color', '--no-ext-diff', '--no-renames', '--no-show-signature', '--first-parent',
-                  '--diff-merges=first-parent', '--format=', '--name-only', '-z', *flags, f'{old}..{new}')
-    return names(history) | changed_files(top, old, new, *flags)
+    return names(git(top, 'log', '--no-color', '--no-ext-diff', '--no-renames', '--no-show-signature', '--first-parent',
+                     '--diff-merges=first-parent', '--format=', '--name-only', '-z', *flags, f'{old}..{new}'))
 
 
 def tree_entries(top, sha):
-    """Map each path in the commit's tree to (mode, object ID)."""
-    entries = {}
-    for entry in git(top, 'ls-tree', '-r', '-z', '--full-tree', sha).split(b'\0'):
+    """Return the commit's tree: a map of each non-folder path to (mode, object ID), and the set of folder paths."""
+    entries, directories = {}, set()
+    for entry in git(top, 'ls-tree', '-r', '-t', '-z', '--full-tree', sha).split(b'\0'):
         if entry:
             metadata, _, path = entry.partition(b'\t')
-            mode, _, oid = metadata.decode('ascii').split()
-            entries[path.decode('utf-8', 'surrogateescape')] = (mode, oid)
-    return entries
+            mode, kind, oid = metadata.decode('ascii').split()
+            name = path.decode('utf-8', 'surrogateescape')
+            if kind == 'tree':
+                directories.add(name)
+            else:
+                entries[name] = (mode, oid)
+    return entries, directories
 
 
 def read_blobs(top, entries, paths, sha):
@@ -210,7 +231,7 @@ def repository_path(ini, sha, value):
 
 
 def version_folders(ini, content, sha):
-    """Map each section of one alembic.ini that has a script location to its (folder, recursive) version folders."""
+    """Map each section of one alembic.ini that has a script location to its Section."""
     here = posixpath.normpath(posixpath.join(ROOT, posixpath.dirname(ini)))
     parser = configparser.ConfigParser(defaults={'here': here})
     sections = {}
@@ -243,7 +264,7 @@ def version_folders(ini, content, sha):
             if not folders:
                 raise Refusal(f'cannot parse {ini} at {sha}: no version folder in [{section}]')
             recursive = parser.get(section, 'recursive_version_locations', fallback='false').strip() == 'true'
-            sections[section] = [(folder, recursive) for folder in folders]
+            sections[section] = Section(posixpath.dirname(default), [(folder, recursive) for folder in folders])
     except (UnicodeDecodeError, configparser.Error) as error:
         raise Refusal(f'cannot parse {ini} at {sha}: {one_line(error)}') from None
     return sections
@@ -312,20 +333,25 @@ def alembic_configs(top, sha):
     Each configuration's migrations form a separate graph, so a revision ID that two configurations share joins
     nothing.
     """
-    entries = tree_entries(top, sha)
+    entries, directories = tree_entries(top, sha)
     inis = sorted(path for path in entries if posixpath.basename(path) == 'alembic.ini')
     if not inis:
         raise Refusal(f'no Alembic config at {sha}')
     texts = read_blobs(top, entries, inis, sha)
     found = {}
     for ini in inis:
-        for section, folders in version_folders(ini, texts[ini], sha).items():
+        for section, (script, folders) in version_folders(ini, texts[ini], sha).items():
             paths = set()
             for folder in folders:
+                # A version folder that holds a migration file is a folder in the tree.
                 files = {path for path in entries if migration_path(path, [folder])}
                 if not files:
                     raise Refusal(f'zero migration files in {folder[0] or "."} at {sha}')
                 paths |= files
+            # Alembic loads the script location as a folder, also when `version_locations` names the version folders.
+            # The empty path is the repository root.
+            if script and script not in directories:
+                raise Refusal(f'{script} is not a directory at {sha}')
             found[f'{ini} [{section}]'] = (tuple(folders), paths)
     every = sorted(set().union(*(paths for _, paths in found.values())))
     contents = read_blobs(top, entries, every, sha)
@@ -357,13 +383,19 @@ def record(worktree, path):
     except FileExistsError:
         raise Refusal(f'record file exists: {path}') from None
     except OSError as error:
-        raise Refusal(f'cannot create {path}: {error.strerror}') from None
-    os.fchmod(descriptor, 0o600)
-    with os.fdopen(descriptor, 'w', encoding='utf-8') as handle:
-        json.dump(saved, handle, indent=2, sort_keys=True)
-        handle.write('\n')
-        handle.flush()
-        os.fsync(handle.fileno())
+        raise Refusal(f'cannot write record {path}: {error.strerror or one_line(error)}') from None
+    try:
+        with os.fdopen(descriptor, 'w', encoding='utf-8') as handle:
+            os.fchmod(descriptor, 0o600)
+            json.dump(saved, handle, indent=2, sort_keys=True)
+            handle.write('\n')
+            handle.flush()
+            os.fsync(descriptor)
+    except OSError as error:
+        # The exclusive open above created the file, so the partial record is this invocation's to remove.
+        with contextlib.suppress(OSError):
+            os.unlink(path)
+        raise Refusal(f'cannot write record {path}: {error.strerror or one_line(error)}') from None
     print(f'push window: recorded main {main}, Alembic heads {heads_text(heads)} and {len(files)} PR files '
           f'in {path}')
     return 0
@@ -397,16 +429,21 @@ def check(worktree, path):
     if not contains(top, old, new):
         print(f"push word void: main's history does not contain the recorded main {old} {span}")
         return 1
+    if not on_first_parent_chain(top, old, new):
+        print(f"push word void: the recorded main {old} is not on main's first-parent history {span}")
+        return 1
     before, after = alembic_configs(top, old), alembic_configs(top, new)
     reasons = []
     folders = [folder for config in (*before.values(), *after.values()) for folder in config.folders]
     gained = sorted(name for name in main_paths(top, old, new, '--diff-filter=A') if migration_path(name, folders))
     if gained:
         reasons.append(f'push word void: main gained migration files since the word: {", ".join(gained)} {span}')
-    added, removed = sorted(after.keys() - before.keys()), sorted(before.keys() - after.keys())
-    if added or removed:
-        changes = [f'{verb} {", ".join(labels)}' for verb, labels in (('added', added), ('removed', removed)) if labels]
-        reasons.append(f"push word void: main's Alembic configurations changed: {'; '.join(changes)} {span}")
+    changed = main_paths(top, old, new)
+    # Each configuration and its version folders come from the `alembic.ini` files alone, so this rule covers every
+    # added, removed or changed configuration, also one that a later commit restores.
+    inis = sorted(name for name in changed if posixpath.basename(name) == 'alembic.ini')
+    if inis:
+        reasons.append(f'push word void: main changed Alembic configuration since the word: {", ".join(inis)} {span}')
     # With several configurations, each heads line names its configuration.
     several = len(before.keys() | after.keys()) > 1
     for label in sorted(before.keys() & after.keys()):
@@ -416,7 +453,7 @@ def check(worktree, path):
                            f'{heads_text(before[label].heads)} to {heads_text(after[label].heads)} {span}')
     # The word covered the PR files at the record, so a file the lane later dropped from the PR still counts.
     files = set(saved['pr_files']) | set(pr_files(top, new, commit(top, 'HEAD')))
-    touched = sorted(main_paths(top, old, new) & files)
+    touched = sorted(changed & files)
     if touched:
         reasons.append(f'push word void: main changed PR files since the word: {", ".join(touched)} {span}')
     if not reasons:

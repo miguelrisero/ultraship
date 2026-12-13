@@ -4,7 +4,10 @@ configuration or head, or touches a PR file.
 Each test builds real local repositories: a seed repository that owns main, a bare origin, and a lane clone on a
 feature branch. Main advances when the bare origin fetches the seed's main, so no test needs a network.
 """
+import contextlib
+import errno
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -15,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / 'plugins/ship/skills/ship/scripts/push_window.py'
@@ -89,8 +93,12 @@ class PushWindowTest(unittest.TestCase):
     def advance_main(self, files=None, remove=(), move=None):
         """Commit on the seed's main and let the bare origin fetch it; return the new main SHA."""
         sha = self.commit(self.seed, files or {}, remove, move)
-        self.git(self.origin, 'fetch', '-q', str(self.seed), '+refs/heads/main:refs/heads/main')
+        self.publish_main()
         return sha
+
+    def publish_main(self):
+        """Let the bare origin fetch the seed's main as it is."""
+        self.git(self.origin, 'fetch', '-q', str(self.seed), '+refs/heads/main:refs/heads/main')
 
     def main_sha(self):
         return self.git(self.origin, 'rev-parse', 'refs/heads/main')
@@ -297,7 +305,7 @@ class PushWindowTest(unittest.TestCase):
         self.assertEqual(result.stdout.splitlines(), [
             'push word void: main gained migration files since the word: other/migrations/versions/0001_other.py '
             f'(main {old}..{new})',
-            f"push word void: main's Alembic configurations changed: added other/alembic.ini [alembic] "
+            'push word void: main changed Alembic configuration since the word: other/alembic.ini '
             f'(main {old}..{new})'])
 
     def test_heads_line_names_the_configuration_when_there_are_several(self):
@@ -332,6 +340,60 @@ class PushWindowTest(unittest.TestCase):
         self.assertEqual(result.stdout.splitlines(), [
             f"push word void: main's history does not contain the recorded main {old} (main {old}..{new})"])
 
+    def test_main_moved_onto_a_merge_off_the_recorded_main_voids_the_word(self):
+        base = self.main_sha()
+        self.advance_main({'docs/a.md': 'a\n'})
+        old = self.recorded()
+        # Main changes a PR file and restores it; a branch from before the recorded main merges that history as its
+        # second parent, and main fast-forwards to the merge.
+        self.commit(self.seed, {'app/models.py': 'MODELS = 3\n'})
+        restored = self.commit(self.seed, {'app/models.py': 'MODELS = 1\n'})
+        self.git(self.seed, 'switch', '-q', '-c', 'side', base)
+        side = self.commit(self.seed, {'docs/side.md': 'side\n'})
+        self.git(self.seed, 'merge', '-q', '--no-ff', '--no-edit', 'main')
+        self.git(self.seed, 'switch', '-q', 'main')
+        self.git(self.seed, 'merge', '-q', '--ff-only', 'side')
+        self.publish_main()
+        new = self.main_sha()
+        self.assertEqual(self.git(self.seed, 'rev-parse', f'{new}^1', f'{new}^2').split(), [side, restored])
+        result = self.run_window('check')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            f"push word void: the recorded main {old} is not on main's first-parent history (main {old}..{new})"])
+
+    def test_alembic_section_added_then_removed_on_main_voids_the_word(self):
+        old = self.recorded()
+        self.advance_main({INI: ALEMBIC_INI + '\n[second]\nscript_location = %(here)s/migrations/postgresql\n'})
+        new = self.advance_main({INI: ALEMBIC_INI})
+        result = self.run_window('check')
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertEqual(result.stdout.splitlines(), [
+            f'push word void: main changed Alembic configuration since the word: {INI} (main {old}..{new})'])
+
+    def test_script_location_that_is_a_file_exits_2(self):
+        sha = self.advance_main({INI: '[alembic]\nscript_location = %(here)s/env.txt\n'
+                                      'version_locations = %(here)s/migrations/postgresql/versions\n',
+                                 'backend/api/env.txt': 'not a folder\n'})
+        result = self.run_window('record')
+        self.assertEqual((result.returncode, result.stdout, result.stderr),
+                         (2, '', f'push window: backend/api/env.txt is not a directory at {sha}\n'))
+        self.assertFalse(self.record_file.exists())
+
+    def test_record_write_failure_exits_2_and_leaves_no_file(self):
+        # The script reconfigures its streams, so they are text wrappers over bytes.
+        stdout, stderr = (io.TextIOWrapper(io.BytesIO(), encoding='utf-8') for _ in range(2))
+        full = OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        with mock.patch.dict(os.environ, self.env, clear=True), \
+                mock.patch.object(push_window.os, 'fsync', side_effect=full) as fsync, \
+                contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+            code = push_window.main(['record', str(self.lane), str(self.record_file)])
+        stdout.flush()
+        stderr.flush()
+        self.assertEqual(fsync.call_count, 1)
+        self.assertEqual((code, stdout.buffer.getvalue().decode(), stderr.buffer.getvalue().decode()),
+                         (2, '', f'push window: cannot write record {self.record_file}: {os.strerror(errno.ENOSPC)}\n'))
+        self.assertFalse(os.path.lexists(self.record_file))
+
     def test_fetch_reads_only_origin_main_without_tags_or_submodules(self):
         real = shutil.which('git', path=self.env['PATH'])
         self.assertIsNotNone(real)
@@ -356,7 +418,7 @@ class PushWindowTest(unittest.TestCase):
 class AlembicConfigTest(unittest.TestCase):
     def folders(self, body, ini=INI):
         sections = push_window.version_folders(ini, ('[alembic]\n' + body).encode(), SHA)
-        return [folder for folders in sections.values() for folder in folders]
+        return [folder for section in sections.values() for folder in section.folders]
 
     def refusal(self, body, ini=INI):
         with self.assertRaises(push_window.Refusal) as caught:
