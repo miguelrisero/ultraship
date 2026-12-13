@@ -3172,7 +3172,7 @@ def checks(data):
                     records = os.path.realpath(STATE / folder).casefold()
                     for path in (os.path.abspath(written).casefold(), os.path.realpath(written).casefold()):
                         if (path == records or path.startswith(records + '/')
-                                or re.search(r'/\.scratch/ultraship/' + folder + r'(?:/|$)', path)):
+                                or f'/.scratch/ultraship/{folder}/' in path + '/'):
                             action = 'read' if reading else 'write'
                             deny(f'Only the driver and the main session {action} {folder} admission records. '
                                  'Report the blocked scope to the driver.')
