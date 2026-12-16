@@ -1,5 +1,7 @@
 # ultraship
 
+> **Archived.** This repository is read-only. The ultraship marketplace lives in [`marketplaces/ultraship`](https://github.com/bettergroupinc/patricia-coding/tree/main/marketplaces/ultraship) in [bettergroupinc/patricia-coding](https://github.com/bettergroupinc/patricia-coding). Install it from `bettergroupinc/patricia-coding` with ref `marketplace/ultraship`.
+
 How I ship code with Claude Code: a model-pinned review pipeline (`ship`) and a multi-lane coordinator (`chief`).
 
 ## Install
